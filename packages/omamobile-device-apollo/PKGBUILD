@@ -6,7 +6,8 @@ pkgdesc="Omamobile support for the Xiaomi Mi 10T and Mi 10T Pro (apollo): firmwa
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(MIT)
-depends=(bash systemd omamobile-keyring alsa-ucm-conf alsa-utils linux-firmware-qcom
+# Arch Linux ARM's Mesa: Omamobile's (1:26.2) has no freedreno, the Adreno 650's driver
+depends=('mesa>=1:26.3' vulkan-freedreno bash systemd omamobile-keyring alsa-ucm-conf alsa-utils linux-firmware-qcom
          linux-firmware-atheros python device-mapper lz4 util-linux)
 provides=(omamobile-device)
 conflicts=(omamobile-device)

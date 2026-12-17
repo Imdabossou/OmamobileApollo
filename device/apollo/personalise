@@ -13,6 +13,11 @@ die() { echo "error: $*" >&2; exit 1; }
 src=$1 out=$2; shift 2
 umask 077
 mkdir -p "$out"
+# The key this build's packages are signed with (its public half): firstboot's
+# "pacman-key --populate" trusts every keyring in the image, and without it
+# pacman refuses the image's own [omamobile] repository
+here=$(cd "$(dirname "$0")/../.." && pwd)/keys/apollo
+[[ -f $here/public.asc && -f $here/fingerprint ]] || die "no $here/public.asc (tools/local-key-init apollo)"
 read -rp "User name: " user
 [[ $user =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "lower-case letters, digits, - and _ only"
 read -rsp "PIN (digits, at least 4): " pin; echo
@@ -24,9 +29,11 @@ read -rp "Wi-Fi name (empty: none): " ssid
 psk=""
 [[ -z $ssid ]] || { read -rsp "Wi-Fi password: " psk; echo; }
 
-raw=$out/root.img conf=$out/firstboot.conf keys=$out/authorized_keys
-trap 'rm -f "$conf" "$keys"; [[ ${RAW:-} == 1 ]] || rm -f "$raw"' EXIT
+raw=$out/root.img conf=$out/firstboot.conf keys=$out/authorized_keys ring=$out/apollo-local
+trap 'rm -f "$conf" "$keys" "$ring.gpg" "$ring-trusted"; [[ ${RAW:-} == 1 ]] || rm -f "$raw"' EXIT
 : > "$keys"
+gpg --batch --yes --dearmor -o "$ring.gpg" "$here/public.asc"
+echo "$(tr -d '[:space:]' < "$here/fingerprint"):4:" > "$ring-trusted"
 {
   echo "USERNAME=$user"
   echo "PASSWORD_HASH=$(openssl passwd -6 -stdin <<<"$pin")"
@@ -54,9 +61,20 @@ write "$keys" /root/.ssh/authorized_keys
 sif /root/.ssh/authorized_keys mode 0100600
 sif /root/.ssh/authorized_keys uid 0
 sif /root/.ssh/authorized_keys gid 0
+write "$ring.gpg" /usr/share/pacman/keyrings/apollo-local.gpg
+sif /usr/share/pacman/keyrings/apollo-local.gpg mode 0100644
+sif /usr/share/pacman/keyrings/apollo-local.gpg uid 0
+sif /usr/share/pacman/keyrings/apollo-local.gpg gid 0
+write "$ring-trusted" /usr/share/pacman/keyrings/apollo-local-trusted
+sif /usr/share/pacman/keyrings/apollo-local-trusted mode 0100644
+sif /usr/share/pacman/keyrings/apollo-local-trusted uid 0
+sif /usr/share/pacman/keyrings/apollo-local-trusted gid 0
 D
 cmp -s <(debugfs -R "cat /etc/omamobile/firstboot.conf" "$raw" 2>/dev/null) "$conf" || die "writing the answers failed"
 cmp -s <(debugfs -R "cat /root/.ssh/authorized_keys" "$raw" 2>/dev/null) "$keys" || die "writing the SSH keys failed"
+for x in .gpg -trusted; do
+  cmp -s <(debugfs -R "cat /usr/share/pacman/keyrings/apollo-local$x" "$raw" 2>/dev/null) "$ring$x" || die "writing the package key failed"
+done
 e2fsck -fn "$raw" >/dev/null 2>&1 || die "the image doesn't check clean"
 [[ ${RAW:-} == 1 ]] || img2simg "$raw" "$out/userdata.img"
 ls -lh "$out"

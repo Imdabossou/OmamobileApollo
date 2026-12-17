@@ -50,9 +50,12 @@ off the blacklist: a checked backup of `NV_PARTS`, kept off the phone.
     tools/local-key-init apollo
     tools/fetch-published --channel stable PKGS
     tools/build-packages --local apollo --import PKGS packages/omamobile-device-apollo
-    KERNEL_OUT=DIR/out tools/build-rootfs --local apollo --allow-missing "mesa vulkan-panfrost vulkan-freedreno"
+    KERNEL_OUT=DIR/out tools/build-rootfs --local apollo --allow-missing "mesa vulkan-panfrost"
 
-Mesa comes from Arch Linux ARM: Omamobile's own build has no Adreno driver.
+Take `mesa`, `vulkan-panfrost` and `vulkan-mesa-implicit-layers` out of PKGS
+first: Omamobile's Mesa has no Adreno driver, and would win over Arch Linux
+ARM's. The device package asks for `mesa>=1:26.3`, so an image with the wrong one
+doesn't build.
 
 `device/apollo/personalise ROOT.img.zst OUTDIR` adds the owner's name, PIN and
 Wi-Fi and writes `userdata.img`.
@@ -63,6 +66,18 @@ The guard holds (persist, EFS and boot read-only). First boot finishes, the
 firewall is up and no unit fails. The second boot comes up on the lock screen;
 a wrong PIN is refused, the right one opens the home screen. This says nothing
 about the panel, touch, GPU, Wi-Fi, sound or the bootloader.
+
+## Checked against Xiaomi's own ROM (V14.0.3.0.SJDEUXM), off the phone
+
+- `boot.img`: same header version, page size and addresses as stock's, same OS
+  version and patch level, and it fits the 128 MiB partition.
+- The one `apollo` overlay in stock's `dtbo` applies to our DTB and changes
+  nothing outside `xiaomi-dtbo-dummies`.
+- Every partition `device.conf` backs up is in the GPT, once.
+- First boot in QEMU with stock's modem, bluetooth, super and recovery: all the
+  firmware is copied, the touch firmware by its known SHA-256.
+- `tools/nv-backup` from `boot-probe.img` in QEMU: copies match byte for byte, a
+  write to an EFS stand-in is refused, and so is another phone.
 
 ## First time on the phone
 

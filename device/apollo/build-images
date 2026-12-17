@@ -62,6 +62,6 @@ PYTHONPATH=$mkb python3 "$mkb/mkbootimg.py" --header_version 2 \
   --pagesize "$(val PAGESIZE)" --base "$(val BASE)" --kernel_offset "$(val KERNEL_OFFSET)" \
   --ramdisk_offset "$(val RAMDISK_OFFSET)" --second_offset "$(val SECOND_OFFSET)" \
   --tags_offset "$(val TAGS_OFFSET)" --dtb_offset 0x01f00000 \
-  --os_version 13.0.0 --os_patch_level 2024-01 -o "$out/$name"
+  --os_version 11.0.0 --os_patch_level 2023-06 -o "$out/$name"
 echo "$rel" > "$out/$name.release"
 echo "$out/$name: $rel, sha256 $(sha256 "$out/$name")"

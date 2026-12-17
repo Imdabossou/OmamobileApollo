@@ -1,0 +1,58 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Runs on any Linux machine; touches no phone.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+bash -n PKGBUILD
+for f in bin/apollo-* bin/*-display-wait reboot; do sh -n "$f"; done
+echo ok scripts
+python3 -I - bin/omamobile-apollo-firmware <<'PY'
+import gzip, hashlib, importlib.machinery, importlib.util, io, struct, sys
+sys.dont_write_bytecode = True
+l = importlib.machinery.SourceFileLoader("fw", sys.argv[1])
+fw = importlib.util.module_from_spec(importlib.util.spec_from_loader("fw", l)); l.exec_module(fw)
+
+# A super with an empty "odm" and a "vendor" of two linear extents
+def super_img(kind=0, spoil=False):
+    p = struct.Struct("<36sIIII")
+    parts = p.pack(b"odm", 0, 0, 0, 0) + p.pack(b"vendor", 0, 0, 2, 0)
+    ext = struct.pack("<QIQI", 8, kind, 2048, 0) + struct.pack("<QIQI", 16, kind, 9000, 0)
+    t = parts + ext
+    h = bytearray(256)
+    struct.pack_into("<IHHI", h, 0, 0x414C5030, 10, 2, 256)
+    struct.pack_into("<I", h, 44, len(t))
+    h[48:80] = hashlib.sha256(t).digest()
+    struct.pack_into("<6I", h, 80, 0, 2, p.size, len(parts), 2, 24)
+    img = bytearray(4096 * 4)
+    struct.pack_into("<I", img, 4096, 0x616C4467)
+    img[12288:12288 + 256] = h
+    img[12544:12544 + len(t)] = t
+    if spoil: img[12544] ^= 1
+    return io.BytesIO(bytes(img))
+assert fw.lp_table(super_img(), ("vendor",)) == [(0, 8, 2048), (8, 16, 9000)]
+for bad in (super_img(kind=1), super_img(spoil=True), io.BytesIO(bytes(20000)), io.BytesIO(b"")):
+    try: fw.lp_table(bad, ("vendor",)); sys.exit("a bad super was accepted")
+    except RuntimeError: pass
+for empty in ("odm", "system"):
+    try: fw.lp_table(super_img(), (empty,)); sys.exit("no error for " + empty)
+    except RuntimeError: pass
+
+# Touch firmware inside a gzip kernel with a DTB after it, behind a decoy
+head = fw.TOUCH[0][2]
+blob = head + bytes(range(256)) * 8
+fw.TOUCH = [(len(blob), hashlib.sha256(blob).hexdigest(), head)]
+k = gzip.compress(b"x" * 999 + head + b"decoy" + blob + b"tail") + b"\xd0\x0d\xfe\xed dtb"
+img = bytearray(4096) + k
+img[:8] = b"ANDROID!"
+struct.pack_into("<I", img, 8, len(k)); struct.pack_into("<II", img, 36, 4096, 2)
+assert fw.find_touch(fw.boot_kernel(bytes(img))) == blob
+assert fw.find_touch(b"nothing") is None
+PY
+echo ok firmware-parsers
+# nothing but userdata may be writable; Android partitions are opened read-only
+grep -q 'ENV{PARTNAME}!="userdata", RUN+="/usr/bin/blockdev --setro' udev/10-omamobile-storage.rules
+grep -q 'opts = "ro,nodev,nosuid,noexec"' bin/omamobile-apollo-firmware
+grep -q '"create", "--readonly"' bin/omamobile-apollo-firmware
+grep -q 'mount -t ext4 -o ro,noload' bin/apollo-speaker-cal
+grep -q 'blacklist sdx55m_pon' modprobe.d/omamobile-apollo.conf
+echo ok storage

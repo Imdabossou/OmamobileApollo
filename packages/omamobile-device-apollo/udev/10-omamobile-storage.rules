@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+# The initramfs's storage guard, continued in Arch: the main LUN's whole-disk
+# node stays unusable, desktop tools see no Android partition, and every
+# partition but userdata is set read-only again whenever udev sees
+# it. Matches the kernel's PARTNAME: with /dev/sda unusable udev can't read
+# that LUN's partition table.
+SUBSYSTEM=="block", KERNEL=="sda", MODE="0000", ENV{UDISKS_IGNORE}="1"
+SUBSYSTEM=="block", KERNEL=="sd[a-z][0-9]*", ENV{PARTNAME}!="userdata", ENV{UDISKS_IGNORE}="1"
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="sd[a-z][0-9]*", ENV{DEVTYPE}=="partition", ENV{PARTNAME}!="userdata", RUN+="/usr/bin/blockdev --setro $devnode"

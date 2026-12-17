@@ -1,0 +1,39 @@
+From: Clap404 <clap404@gmail.com>
+Subject: [PATCH] soc: qcom: ubwc_config, pd_mapper, cpufreq-dt-platdev: also match "qcom,kona"
+
+Xiaomi's ABL applies the stock dtbo overlay whose root fragment replaces the
+root compatible with "qcom,kona-mtp", "qcom,kona", "qcom,mtp". Root-compatible
+lookups for "qcom,sm8250" then fail: msm-mdss probe returns -EINVAL from
+qcom_ubwc_config_get_data(), cpufreq-dt is not blocklisted, and the in-kernel
+pd-mapper serves no domains (ADSP audio PD never starts).
+---
+--- a/drivers/cpufreq/cpufreq-dt-platdev.c
++++ b/drivers/cpufreq/cpufreq-dt-platdev.c
+@@ -181,6 +181,7 @@
+ 	{ .compatible = "qcom,sm7325", },
+ 	{ .compatible = "qcom,sm8150", },
+ 	{ .compatible = "qcom,sm8250", },
++	{ .compatible = "qcom,kona", },
+ 	{ .compatible = "qcom,sm8350", },
+ 	{ .compatible = "qcom,sm8450", },
+ 	{ .compatible = "qcom,sm8550", },
+--- a/drivers/soc/qcom/ubwc_config.c
++++ b/drivers/soc/qcom/ubwc_config.c
+@@ -290,6 +290,7 @@
+ 	{ .compatible = "qcom,sm7325", .data = &sc7280_data, },
+ 	{ .compatible = "qcom,sm8150", .data = &sm8150_data, },
+ 	{ .compatible = "qcom,sm8250", .data = &sm8250_data, },
++	{ .compatible = "qcom,kona", .data = &sm8250_data, },
+ 	{ .compatible = "qcom,sm8350", .data = &sm8350_data, },
+ 	{ .compatible = "qcom,sm8450", .data = &sm8350_data, },
+ 	{ .compatible = "qcom,sm8550", .data = &sm8550_data, },
+--- a/drivers/soc/qcom/qcom_pd_mapper.c
++++ b/drivers/soc/qcom/qcom_pd_mapper.c
+@@ -620,6 +620,7 @@
+ 	{ .compatible = "qcom,sm7325", .data = sc7280_domains, },
+ 	{ .compatible = "qcom,sm8150", .data = sm8150_domains, },
+ 	{ .compatible = "qcom,sm8250", .data = sm8250_domains, },
++	{ .compatible = "qcom,kona", .data = sm8250_domains, },
+ 	{ .compatible = "qcom,sm8350", .data = sm8350_domains, },
+ 	{ .compatible = "qcom,sm8450", .data = sm8350_domains, },
+ 	{ .compatible = "qcom,sm8550", .data = sm8550_domains, },

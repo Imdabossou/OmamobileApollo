@@ -1,0 +1,48 @@
+#!/bin/sh
+# Load the CS35L41 protection firmware and give it the factory speaker calibration
+# Xiaomi stores on persist (the Android audio HAL does the same at boot). Without it the
+# protection DSP models the wrong coil resistance and pumps the bottom speaker.
+# persist "left" PA = SPK (bottom, 0x40), "right" PA = RCV (earpiece, 0x42).
+MNT=/run/apollo-persist
+CARD=X10T
+
+for i in $(seq 1 60); do
+	amixer -c "$CARD" cget name='SPK DSP1 Preload Switch' >/dev/null 2>&1 && break
+	sleep 1
+done
+
+for a in SPK RCV; do
+	amixer -c "$CARD" -q cset name="$a DSP1 Preload Switch" 1 || exit 1
+done
+# the coefficient controls appear once the firmware is loaded
+for i in $(seq 1 30); do
+	amixer -c "$CARD" cget name='RCV DSP1 Protection cd CAL_R' >/dev/null 2>&1 && break
+	sleep 1
+done
+
+mkdir -p "$MNT"
+mount -t ext4 -o ro,noload "$(/usr/bin/omamobile-apollo-firmware --part persist)" "$MNT" || exit 1
+
+be() {
+	printf '0x%02x,0x%02x,0x%02x,0x%02x' $(($1 >> 24 & 255)) $(($1 >> 16 & 255)) \
+		$(($1 >> 8 & 255)) $(($1 & 255))
+}
+
+cal() {
+	[ -s "$2.bin" ] || return 1
+	r=$(od -An -t u4 -N 4 "$2.bin" | tr -d ' ')
+	[ "$r" -gt 0 ] || return 1
+	t=$(sed -n 's/.*ambient = \([0-9]*\).*/\1/p' "$2.txt" 2>/dev/null)
+	p="$1 DSP1 Protection cd"
+	amixer -c "$CARD" -q cset name="$p CAL_R" "$(be "$r")" &&
+	amixer -c "$CARD" -q cset name="$p CAL_AMBIENT" "$(be "${t:-30}")" &&
+	amixer -c "$CARD" -q cset name="$p CAL_STATUS" "$(be 1)" &&
+	amixer -c "$CARD" -q cset name="$p CAL_CHECKSUM" "$(be $((r + 1)))" &&
+	echo "$1: CAL_R $r ambient ${t:-30}"
+}
+
+ret=0
+cal SPK "$MNT/audio/cs35l41_cal" || ret=1
+cal RCV "$MNT/audio/cs35l41_cal_right" || ret=1
+umount "$MNT"
+exit $ret

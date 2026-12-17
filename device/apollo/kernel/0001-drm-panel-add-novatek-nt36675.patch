@@ -1,0 +1,38 @@
+From: Clap404 <clap404@gmail.com>
+Subject: [PATCH] drm/panel: add Novatek NT36675 (Xiaomi apollo) Kconfig/Makefile entries
+
+The driver itself is copied in by the APKBUILD prepare() step.
+---
+ drivers/gpu/drm/panel/Kconfig  | 10 ++++++++++
+ drivers/gpu/drm/panel/Makefile |  1 +
+ 2 files changed, 11 insertions(+)
+
+--- a/drivers/gpu/drm/panel/Kconfig
++++ b/drivers/gpu/drm/panel/Kconfig
+@@ -655,6 +655,16 @@ config DRM_PANEL_NOVATEK_NT36672E
+ 	  LCD panel module. The panel has a resolution of 1080x2408 and uses 24 bit
+ 	  RGB per pixel.
+ 
++config DRM_PANEL_NOVATEK_NT36675
++	tristate "Novatek NT36675 DSC video mode DSI panel"
++	depends on GPIOLIB
++	depends on OF
++	depends on DRM_MIPI_DSI
++	depends on BACKLIGHT_CLASS_DEVICE
++	help
++	  Say Y here if you want to enable support for the Novatek NT36675 TDDI
++	  1080x2400 DSC video mode LCD panel found in the Xiaomi Mi 10T.
++
+ config DRM_PANEL_NOVATEK_NT37700F
+ 	tristate "Novatek NT37700F DSI panel"
+ 	depends on OF
+--- a/drivers/gpu/drm/panel/Makefile
++++ b/drivers/gpu/drm/panel/Makefile
+@@ -65,6 +65,7 @@ obj-$(CONFIG_DRM_PANEL_NOVATEK_NT36523) += panel-novatek-nt36523.o
+ obj-$(CONFIG_DRM_PANEL_NOVATEK_NT36532) += panel-novatek-nt36532.o
+ obj-$(CONFIG_DRM_PANEL_NOVATEK_NT36672A) += panel-novatek-nt36672a.o
+ obj-$(CONFIG_DRM_PANEL_NOVATEK_NT36672E) += panel-novatek-nt36672e.o
++obj-$(CONFIG_DRM_PANEL_NOVATEK_NT36675) += panel-novatek-nt36675.o
+ obj-$(CONFIG_DRM_PANEL_NOVATEK_NT37700F) += panel-novatek-nt37700f.o
+ obj-$(CONFIG_DRM_PANEL_NOVATEK_NT37801) += panel-novatek-nt37801.o
+ obj-$(CONFIG_DRM_PANEL_NOVATEK_NT39016) += panel-novatek-nt39016.o

@@ -1,0 +1,61 @@
+<!-- SPDX-License-Identifier: MIT -->
+# Xiaomi Mi 10T / Mi 10T Pro (apollo) bring-up notes
+
+**Status: built, never run on a phone.** Everything marked [P] is what another
+port reports for the Mi 10T, not something seen here. The Mi 10T Pro is said to
+share the board; nobody has confirmed it.
+
+## Sources
+
+- [Clap404/pmos-xiaomi-apollo](https://github.com/Clap404/pmos-xiaomi-apollo)
+  (postmarketOS, commit 9984e92): the device tree, panel, touch and modem
+  drivers, kernel patches and config (GPL-2.0), and the firmware and audio
+  scripts (MIT). Copied into `kernel/` unchanged; our options are in
+  `kernel/apollo.config`.
+- Omamobile's OnePlus 8T port (PR #1138, MIT): the image packer, display
+  hand-over and USB files.
+- The kernel tree: postmarketOS's SM8250 fork, tag `sm8250-7.2.0_git20261010`,
+  pinned by SHA-512 in `kernel/build`.
+
+## The phone
+
+- One set of boot partitions, no A/B slots. Stock can't stay beside this; the
+  way back is fastboot and Xiaomi's fastboot ROM.
+- The bootloader [P] takes a header v2 `boot.img` with the DTB at 0x01f00000,
+  refuses a kernel that starts with EFI's `MZ` (the build puts a nop there),
+  and applies the stock `dtbo` to our DTB, so the DTB carries a dummy for every
+  label the overlay names (`sm8250-xiaomi-apollo-abl.dtsi`). **Keep stock's
+  dtbo, super and recovery**: firmware is copied from them.
+- Verified boot must be off (`vbmeta` flashed with the disable flags) [P].
+
+## Storage guard
+
+The shared init sets every partition but `userdata` read-only. `boot` is
+written only from fastboot. `INITRAMFS_USB_RECOVERY=no`: with one slot, the
+init's crash when no USB host appears would loop for ever.
+
+## The modem is off on purpose
+
+The SDX55M keeps its EFS (radio identity and calibration) in `mdm1m9kefs*`, and
+running it means writing them back. Before `sdx55m_pon` and `mhi_sahara` come
+off the blacklist: a checked backup of `NV_PARTS`, kept off the phone.
+
+## Build
+
+    WORK=DIR device/apollo/kernel/build
+    DEVICE=apollo KERNEL_OUT=DIR/out bin/omamobile initramfs
+    KERNEL_OUT=DIR/out device/apollo/build-images
+    tools/local-key-init apollo
+    tools/fetch-published --channel stable PKGS
+    tools/build-packages --local apollo --import PKGS packages/omamobile-device-apollo
+    KERNEL_OUT=DIR/out tools/build-rootfs --local apollo --allow-missing "mesa vulkan-panfrost vulkan-freedreno"
+
+Mesa comes from Arch Linux ARM: Omamobile's own build has no Adreno driver.
+
+## Gates
+
+1. `boot.img` with `omamobile.initramfs`: SSH over USB, guard holds, partitions listed
+2. Backup of every partition but `userdata` and `super`
+3. Root on `userdata`: lock screen, touch, GPU
+4. Wi-Fi, Bluetooth, sound
+5. Modem, after gate 2's backup is checked

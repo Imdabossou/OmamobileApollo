@@ -1,0 +1,242 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Copy the Mi 10T (Pro)'s own firmware from its Android partitions.
+
+Everything is opened read-only. Sources, as in Clap404/pmos-xiaomi-apollo,
+whose xiaomi-apollo-firmware this derives from:
+  modem (vfat)       audio DSP
+  bluetooth (vfat)   QCA6390 Bluetooth
+  vendor (in super)  GPU zap shader, speaker amplifier firmware and tuning
+  recovery           Novatek touch firmware, inside Xiaomi's kernel
+Goes to /usr/lib/firmware/updates, which the kernel searches first.
+
+  omamobile-apollo-firmware [--boot] [--force] [--touch-fw FILE]
+  omamobile-apollo-firmware --part NAME    print a partition's device
+
+--boot: do nothing once complete; after the first copy restart the phone
+once, so every driver starts with its firmware. A marker stops a loop.
+"""
+import argparse, glob, hashlib, os, struct, subprocess, sys, tempfile, zlib
+
+VERSION = "1"
+FW = "/usr/lib/firmware/updates"
+BOARD = "qcom/sm8250/xiaomi/apollo"
+STATE = "/var/lib/omamobile"
+DELTAS = STATE + "/apollo-cirrus"
+STAMP = STATE + "/apollo-firmware.stamp"
+REBOOTED = STATE + "/apollo-firmware.rebooted"
+# known builds of the touch firmware: size, sha256, first 16 bytes
+TOUCH = [(139264, "102440f51fe67920afef3362820746172cb43dc1f4a67502b459cfad3ac488b7",
+          bytes.fromhex("00010000000000003f3c010000810100"))]
+
+
+def log(*a):
+    print("omamobile-apollo-firmware:", *a, flush=True)
+
+
+def part(name):
+    """A GPT partition's device by the kernel's PARTNAME: udev has no
+    by-partlabel links on sda, whose whole-disk node the guard removes."""
+    for d in glob.glob("/sys/class/block/sd*"):
+        with open(d + "/uevent") as f:
+            if "PARTNAME=" + name in f.read().split("\n"):
+                return "/dev/" + os.path.basename(d)
+    raise RuntimeError("no partition " + name)
+
+
+def run(*cmd):
+    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if p.returncode:
+        raise RuntimeError("%s: %s" % (cmd[0], p.stdout.strip()))
+    return p.stdout.strip()
+
+
+class Mount:
+    def __init__(self, dev, *types):
+        self.dev, self.types = dev, types
+
+    def __enter__(self):
+        self.dir = tempfile.mkdtemp(prefix="apollo-fw-")
+        errors = []
+        for t in self.types:
+            opts = "ro,nodev,nosuid,noexec" + (",noload" if t == "ext4" else "")
+            try:
+                run("mount", "-t", t, "-o", opts, self.dev, self.dir)
+                return self.dir
+            except RuntimeError as e:
+                errors.append(str(e))
+        os.rmdir(self.dir)
+        raise RuntimeError("; ".join(errors))
+
+    def __exit__(self, *exc):
+        subprocess.run(["umount", self.dir])
+        os.rmdir(self.dir)
+
+
+def write(dst, data):
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    with open(dst + ".tmp", "wb") as f:
+        f.write(data)
+    os.chmod(dst + ".tmp", 0o644)
+    os.replace(dst + ".tmp", dst)
+
+
+def install(src, dst):
+    with open(src, "rb") as f:
+        write(dst, f.read())
+
+
+def from_modem():
+    with Mount(part("modem"), "vfat") as m:
+        files = sorted(glob.glob(m + "/image/adsp.*"))
+        if not any(p.endswith(".mdt") for p in files):
+            raise RuntimeError("no adsp.mdt on the modem partition")
+        for p in files + [m + "/image/adspr.jsn", m + "/image/adspua.jsn"]:
+            install(p, os.path.join(FW, BOARD, os.path.basename(p)))
+
+
+def from_bluetooth():
+    with Mount(part("bluetooth"), "vfat") as m:
+        for f in ("htbtfw20.tlv", "htnv20.bin"):
+            install(m + "/image/" + f, os.path.join(FW, "qca", f))
+
+
+def lp_table(f, want):
+    """device-mapper lines for a logical partition: [(start, sectors, offset)]
+    in 512-byte sectors (Android's liblp metadata, first slot)."""
+    def rd(off, n):
+        f.seek(off)
+        b = f.read(n)
+        if len(b) != n:
+            raise RuntimeError("super is too short")
+        return b
+    geo = rd(4096, 4096)
+    if struct.unpack_from("<I", geo)[0] != 0x616C4467:
+        raise RuntimeError("no logical partition geometry in super")
+    h = rd(4096 * 3, 256)
+    if struct.unpack_from("<I", h)[0] != 0x414C5030:
+        raise RuntimeError("no logical partition metadata in super")
+    hsize, = struct.unpack_from("<I", h, 8)
+    tsize, = struct.unpack_from("<I", h, 44)
+    t = rd(4096 * 3 + hsize, tsize)
+    if hashlib.sha256(t).digest() != h[48:80]:
+        raise RuntimeError("super's metadata does not match its checksum")
+    po, pn, ps, eo, en, es = struct.unpack_from("<6I", h, 80)
+    for i in range(pn):
+        e = t[po + i * ps:po + (i + 1) * ps]
+        if e[:36].split(b"\0")[0].decode("ascii", "replace") not in want:
+            continue
+        first, num = struct.unpack_from("<II", e, 40)
+        rows, at = [], 0
+        for x in range(first, first + num):
+            ns, kind, data, src = struct.unpack_from("<QIQI", t, eo + x * es)
+            if kind != 0 or src != 0:
+                raise RuntimeError("an extent of vendor is not linear on super")
+            rows.append((at, ns, data))
+            at += ns
+        if rows:
+            return rows
+    raise RuntimeError("no vendor partition in super")
+
+
+def from_vendor():
+    dev = part("super")
+    with open(dev, "rb") as f:
+        rows = lp_table(f, ("vendor", "vendor_a", "vendor_b"))
+    table = "\n".join("%d %d linear %s %d" % (a, n, dev, o) for a, n, o in rows)
+    run("modprobe", "dm_mod")
+    run("dmsetup", "create", "--readonly", "apollo-vendor", "--table", table)
+    try:
+        with Mount("/dev/mapper/apollo-vendor", "ext4", "erofs") as m:
+            fw = m + "/firmware/"
+            zap = sorted(glob.glob(fw + "a650_zap.*"))
+            if not any(p.endswith(".mdt") for p in zap):
+                raise RuntimeError("no a650_zap.mdt in vendor")
+            for p in zap:
+                install(p, os.path.join(FW, BOARD, os.path.basename(p)))
+            for src, dst in (("cs35l41-dsp1-spk-prot-revb2.wmfw", "cs35l41-dsp1-spk-prot.wmfw"),
+                             ("cs35l41-dsp1-spk-prot-revb2.bin", "cs35l41-dsp1-spk-prot-spk.bin"),
+                             ("cs35l41-dsp1-spk-prot-RCV-revb2.bin", "cs35l41-dsp1-spk-prot-rcv.bin")):
+                install(fw + src, os.path.join(FW, "cirrus", dst))
+            for p in glob.glob(fw + "*_delta.txt"):
+                install(p, os.path.join(DELTAS, os.path.basename(p)))
+    finally:
+        subprocess.run(["dmsetup", "remove", "--retry", "apollo-vendor"])
+
+
+def boot_kernel(img):
+    if img[:8] != b"ANDROID!":
+        raise RuntimeError("recovery is not an Android boot image")
+    ksize, = struct.unpack_from("<I", img, 8)
+    version, = struct.unpack_from("<I", img, 40)
+    page = 4096 if version >= 3 else struct.unpack_from("<I", img, 36)[0]
+    k = img[page:page + ksize]
+    if k[:2] == b"\x1f\x8b":
+        # a DTB may follow the gzip stream
+        return zlib.decompressobj(31).decompress(k)
+    if k[:4] == b"\x02\x21\x4c\x18":
+        return subprocess.run(["lz4", "-dc"], input=k, check=True, stdout=subprocess.PIPE).stdout
+    return k
+
+
+def find_touch(kernel):
+    for size, sha, head in TOUCH:
+        i = kernel.find(head)
+        while i >= 0:
+            blob = kernel[i:i + size]
+            if hashlib.sha256(blob).hexdigest() == sha:
+                return blob
+            i = kernel.find(head, i + 1)
+    return None
+
+
+def from_recovery(path=None):
+    dst = os.path.join(FW, "novatek/nt36675_j3s_fw01.bin")
+    if path:
+        return install(path, dst)
+    with open(part("recovery"), "rb") as f:
+        blob = find_touch(boot_kernel(f.read()))
+    if blob is None:
+        raise RuntimeError("the recovery's kernel holds no touch firmware known here "
+                           "(a Xiaomi-based recovery has it; or --touch-fw FILE)")
+    write(dst, blob)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--boot", action="store_true")
+    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--touch-fw")
+    ap.add_argument("--part")
+    a = ap.parse_args()
+    if a.part:
+        print(part(a.part))
+        return 0
+    if not a.force and os.path.exists(STAMP):
+        with open(STAMP) as f:
+            if f.read().strip() == VERSION:
+                return 0
+    os.makedirs(STATE, exist_ok=True)
+    failed, copied = [], 0
+    for name, fn in (("modem", from_modem), ("bluetooth", from_bluetooth), ("vendor", from_vendor),
+                     ("recovery", lambda: from_recovery(a.touch_fw))):
+        try:
+            fn()
+            copied += 1
+            log("copied firmware from", name)
+        except Exception as e:  # one missing source must not cost the others
+            log("FAILED on", name + ":", e)
+            failed.append(name)
+    if not failed:
+        write(STAMP, VERSION.encode() + b"\n")
+    if a.boot and copied and not os.path.exists(REBOOTED):
+        write(REBOOTED, b"")
+        os.sync()
+        log("restarting once, so the drivers start with their firmware")
+        subprocess.run(["systemctl", "reboot", "--no-block"])
+    # A failure is in the log and tried again next boot; it must not fail the boot
+    return 0 if a.boot else int(bool(failed))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

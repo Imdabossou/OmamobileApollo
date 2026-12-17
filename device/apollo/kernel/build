@@ -1,0 +1,48 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Build apollo's kernel: postmarketOS's SM8250 tree plus the patches here.
+#   WORK=DIR JOBS=N device/apollo/kernel/build
+# Source tarball and tree go in WORK; the build output in WORK/out, laid out
+# as bin/omamobile expects for KERNEL_OUT. Touches no phone.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+WORK=${WORK:?set WORK to a directory outside the repository}
+JOBS=${JOBS:-$(nproc)}
+tag=sm8250-7.2.0_git20261010
+sha=05df1589411d2817fecc403402f1dea2c405c5de102bf92e23089e430fc2c623702bd778fbea5b87f70ea02e9eff7f02a7de292f895d47ff40ae88dafdfbab58
+tar=$WORK/linux-$tag.tar.gz src=$WORK/linux-$tag out=$WORK/out
+mkdir -p "$out"
+[[ -f $tar ]] || curl -fL -o "$tar" "https://gitlab.postmarketos.org/soc/qualcomm-sm8250/linux/-/archive/$tag/linux-$tag.tar.gz"
+echo "$sha  $tar" | sha512sum -c --quiet
+if [[ ! -f $src/.apollo-patched ]]; then
+  rm -rf -- "$src"
+  tar -C "$WORK" -xzf "$tar"
+  for p in "$here"/0*.patch; do patch -d "$src" -p1 --fuzz=0 < "$p"; done
+  echo 'dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-xiaomi-apollo.dtb' >> "$src/arch/arm64/boot/dts/qcom/Makefile"
+  echo 'obj-m += sdx55m-pon.o' >> "$src/drivers/soc/qcom/Makefile"
+  echo 'obj-m += mhi_sahara.o' >> "$src/drivers/bus/mhi/host/Makefile"
+  touch "$src/.apollo-patched"
+fi
+# Copied every time (only when changed), so an edit here reaches the build
+cp -u "$here"/sm8250-xiaomi-apollo*.dts* "$src/arch/arm64/boot/dts/qcom/"
+cp -u "$here/panel-novatek-nt36675.c" "$src/drivers/gpu/drm/panel/"
+cp -u "$here/sdx55m-pon.c" "$src/drivers/soc/qcom/"
+cp -u "$here/mhi_sahara.c" "$src/drivers/bus/mhi/host/"
+mk() { make -C "$src" ARCH=arm64 LLVM=1 O="$out" "$@"; }
+cp "$here/config.base" "$out/.config"
+(cd "$src" && scripts/kconfig/merge_config.sh -m -O "$out" "$out/.config" "$here/apollo.config")
+mk olddefconfig
+# olddefconfig silently drops what it can't satisfy: check every wanted line
+bad=0
+while read -r line; do
+  case $line in
+    CONFIG_*=*) grep -qxF "$line" "$out/.config" || { echo "config: wanted $line, got $(grep -E "^(# )?${line%%=*}[ =]" "$out/.config" || echo nothing)" >&2; bad=1; } ;;
+    '# CONFIG_'*' is not set') n=${line#\# }; n=${n%% *}; ! grep -q "^$n=" "$out/.config" || { echo "config: wanted $n off" >&2; bad=1; } ;;
+  esac
+done < "$here/apollo.config"
+((bad == 0)) || exit 1
+mk -j"$JOBS" Image dtbs modules
+# Xiaomi's bootloader refuses an Image that starts with EFI's "MZ": a nop instead
+cp "$out/arch/arm64/boot/Image" "$out/arch/arm64/boot/Image.abl"
+printf '\x1f\x20\x03\xd5' | dd of="$out/arch/arm64/boot/Image.abl" bs=4 count=1 conv=notrunc status=none
+cat "$out/include/config/kernel.release"

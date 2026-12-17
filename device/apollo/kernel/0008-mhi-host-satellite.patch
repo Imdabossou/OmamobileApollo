@@ -1,0 +1,879 @@
+From: Clap404 <clap404@gmail.com>
+Subject: [PATCH] bus: mhi: host: add the MHI satellite driver for the ADSP
+
+On SM8250 phones the ADSP talks to the external SDX55M over its own MHI
+offload channels, whose rings and contexts belong to the ADSP. The ADSP asks
+the host over the "mhi_sat" GLINK channel to map its buffers for the device
+(IOMMU_MAP), point the channel and event contexts at its own (CTXT_UPDATE,
+generic context type) and start or reset the channels. Without it, the modem
+fails every VoLTE call at alerting ("Internal Codec Failure") once the ADSP
+is up. Port of the vendor mhi_satellite driver.
+---
+--- a/drivers/bus/mhi/host/Kconfig
++++ b/drivers/bus/mhi/host/Kconfig
+@@ -21,6 +21,13 @@
+ 	  reading and/or modifying some values within the MHI controller
+ 	  for debug and test purposes.
+ 
++config MHI_BUS_SATELLITE
++	tristate "MHI satellite (DSP-owned offload channels)"
++	depends on MHI_BUS && PCI && RPMSG
++	help
++	  Lets a Qualcomm DSP (ADSP/SLPI) drive offload channels of an MHI
++	  device, e.g. the ADSP voice path to an external SDX55M modem.
++
+ config MHI_BUS_PCI_GENERIC
+ 	tristate "MHI PCI controller driver"
+ 	depends on MHI_BUS
+--- a/drivers/bus/mhi/host/Makefile
++++ b/drivers/bus/mhi/host/Makefile
+@@ -4,3 +4,6 @@
+ 
+ obj-$(CONFIG_MHI_BUS_PCI_GENERIC) += mhi_pci_generic.o
+ mhi_pci_generic-y += pci_generic.o
++
++obj-$(CONFIG_MHI_BUS_SATELLITE) += mhi_satellite.o
++mhi_satellite-y += satellite.o
+--- /dev/null
++++ b/drivers/bus/mhi/host/satellite.c
+@@ -0,0 +1,840 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * MHI satellite: a DSP (ADSP/SLPI) owns offload channels of an MHI device and
++ * asks the host over GLINK to map, point and start them. Port of downstream.
++ */
++
++#include <linux/completion.h>
++#include <linux/dma-mapping.h>
++#include <linux/list.h>
++#include <linux/mhi.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/pci.h>
++#include <linux/rpmsg.h>
++#include <linux/slab.h>
++#include <linux/spinlock.h>
++#include <linux/workqueue.h>
++#include "internal.h"
++
++#define MHI_TRE_CMD_SYS_ERR_D1		(SAT_PKT_SYS_ERR_CMD << 16)
++#define MHI_TRE_EVT_STATE_D0(state)	((state) << 24)
++#define MHI_TRE_EVT_STATE_D1		(SAT_PKT_STATE_CHANGE_EVENT << 16)
++#define MHI_TRE_EVT_EE_D0(ee)		((ee) << 24)
++#define MHI_TRE_EVT_EE_D1		(SAT_PKT_EE_EVENT << 16)
++#define MHI_TRE_EVT_CFG_D0(base, num)	(((base) << 16) | ((num) & 0xffff))
++#define MHI_TRE_EVT_CFG_D1		(SAT_PKT_CFG_EVENT << 16)
++#define MHI_TRE_EVT_CMD_DONE_D0(code)	((code) << 24)
++#define MHI_TRE_EVT_CMD_DONE_D1		(SAT_PKT_CMD_COMPLETION_EVENT << 16)
++
++#define SAT_TRE_SIZE(tre)		((tre)->dword[0])
++#define SAT_TRE_CCS(tre)		(((tre)->dword[0] >> 24) & 0xff)
++#define SAT_TRE_ID(tre)			(((tre)->dword[1] >> 24) & 0xff)
++#define SAT_TRE_TYPE(tre)		(((tre)->dword[1] >> 16) & 0xff)
++#define SAT_TRE_IS_EVT_CTXT(tre)	((tre)->dword[1] & 0x1)
++
++#define SAT_DEVICE_ID(dev, domain, bus, slot) \
++	(((dev) & 0xffff) << 16 | ((domain) & 0xf) << 12 | \
++	 ((bus) & 0xff) << 4 | ((slot) & 0xf))
++
++#define MHI_CTXT_TYPE_GENERIC		0xa
++
++/* context pointing the device at a context owned by the satellite */
++struct mhi_generic_ctxt {
++	__le32 reserved0;
++	__le32 type;
++	__le32 reserved1;
++	__le64 ctxt_base;
++	__le64 ctxt_size;
++	__le64 reserved[2];
++} __packed;
++
++enum sat_pkt_type {
++	SAT_PKT_RESET_CHAN_CMD = 0x10,
++	SAT_PKT_START_CHAN_CMD = 0x12,
++	SAT_PKT_STATE_CHANGE_EVENT = 0x20,
++	SAT_PKT_CMD_COMPLETION_EVENT = 0x21,
++	SAT_PKT_EE_EVENT = 0x40,
++	SAT_PKT_CTXT_UPDATE_CMD = 0x64,
++	SAT_PKT_IOMMU_MAP_CMD = 0x65,
++	SAT_PKT_CFG_EVENT = 0x6e,
++	SAT_PKT_SYS_ERR_CMD = 0xff,
++};
++
++enum sat_ccs {
++	SAT_CCS_INVALID = 0x0,
++	SAT_CCS_SUCCESS = 0x1,
++};
++
++#define SAT_MAJOR_VERSION	1
++#define SAT_MINOR_VERSION	0
++#define SAT_RESERVED_SEQ	0xffff
++
++enum sat_msg_id {
++	SAT_MSG_ID_ACK = 0xa,
++	SAT_MSG_ID_CMD = 0xc,
++	SAT_MSG_ID_EVT = 0xe,
++};
++
++struct sat_tre {
++	__le64 ptr;
++	u32 dword[2];
++} __packed;
++
++struct sat_header {
++	u16 major_ver;
++	u16 minor_ver;
++	u16 msg_id;
++	u16 seq;
++	u16 reply_seq;
++	u16 payload_size;
++	u32 dev_id;
++	u8 reserved[8];
++} __packed;
++
++#define SAT_MSG_SIZE(n)		(sizeof(struct sat_header) + (n) * sizeof(struct sat_tre))
++#define SAT_NUM_TRES(payload)	((payload) / sizeof(struct sat_tre))
++#define SAT_TRES(msg)		((struct sat_tre *)((u8 *)(msg) + sizeof(struct sat_header)))
++
++enum sat_subsys_id {
++	SAT_SUBSYS_ADSP,
++	SAT_SUBSYS_SLPI,
++	SAT_SUBSYS_MAX,
++};
++
++enum sat_state {
++	SAT_READY,		/* devices present, link not connected yet */
++	SAT_RUNNING,		/* HELLO sent, commands accepted */
++	SAT_DISCONNECTED,	/* GLINK link went down */
++	SAT_FATAL_DETECT,	/* device fatal error, SYS_ERR being reported */
++	SAT_ERROR,		/* device going away */
++	SAT_DISABLED,
++};
++
++struct sat_subsys {
++	const char *name;
++	const char *prefix;	/* channel name prefix */
++	struct rpmsg_device *rpdev;
++	struct list_head cntrl_list;
++	struct mutex cntrl_mutex;
++	spinlock_t cntrl_lock;
++};
++
++struct sat_map {
++	struct list_head node;
++	phys_addr_t phys;
++	dma_addr_t iova;
++	size_t len;
++};
++
++struct sat_packet {
++	struct list_head node;
++	void *msg;
++};
++
++struct sat_cntrl {
++	struct list_head node;
++	struct mhi_controller *mhi_cntrl;
++	struct sat_subsys *subsys;
++	struct device *dev;
++
++	struct list_head dev_list;
++	struct list_head map_list;
++	struct mutex list_mutex;
++
++	struct list_head packet_list;
++	spinlock_t pkt_lock;
++
++	struct work_struct connect_work;
++	struct work_struct process_work;
++	struct work_struct error_work;
++
++	u32 dev_id;
++	int er_base;
++	int er_max;
++	int num_devices;
++	int max_devices;
++	u16 seq;
++	enum sat_state state;
++	spinlock_t state_lock;
++
++	u16 last_cmd_seq;
++	u8 last_cmd_ccs;
++	struct completion completion;
++	struct mutex cmd_mutex;
++};
++
++struct sat_device {
++	struct list_head node;
++	struct mhi_device *mhi_dev;
++	struct sat_cntrl *cntrl;
++	bool chan_started;
++};
++
++static struct sat_subsys sat_subsys[SAT_SUBSYS_MAX] = {
++	[SAT_SUBSYS_ADSP] = { .name = "adsp", .prefix = "ADSP_" },
++	[SAT_SUBSYS_SLPI] = { .name = "slpi", .prefix = "SLPI_" },
++};
++
++static bool sat_active(struct sat_cntrl *c)
++{
++	return c->state == SAT_RUNNING;
++}
++
++static struct sat_cntrl *sat_find_cntrl(struct sat_subsys *subsys, u32 dev_id)
++{
++	struct sat_cntrl *c;
++	unsigned long flags;
++
++	spin_lock_irqsave(&subsys->cntrl_lock, flags);
++	list_for_each_entry(c, &subsys->cntrl_list, node) {
++		if (c->dev_id == dev_id) {
++			spin_unlock_irqrestore(&subsys->cntrl_lock, flags);
++			return c;
++		}
++	}
++	spin_unlock_irqrestore(&subsys->cntrl_lock, flags);
++
++	return NULL;
++}
++
++static struct sat_device *sat_find_dev(struct sat_cntrl *c, int id, bool evt)
++{
++	struct sat_device *sd;
++
++	mutex_lock(&c->list_mutex);
++	list_for_each_entry(sd, &c->dev_list, node) {
++		struct mhi_chan *chan = sd->mhi_dev->dl_chan;
++
++		if ((evt ? chan->er_index : chan->chan) == id) {
++			mutex_unlock(&c->list_mutex);
++			return sd;
++		}
++	}
++	mutex_unlock(&c->list_mutex);
++
++	return NULL;
++}
++
++static int sat_send(struct sat_cntrl *c, enum sat_msg_id type, u16 reply_seq,
++		    void *msg, size_t size)
++{
++	struct sat_header *hdr = msg;
++
++	if (!c->subsys->rpdev)
++		return -ENODEV;
++
++	if (++c->seq == SAT_RESERVED_SEQ)
++		c->seq = 0;
++
++	hdr->major_ver = SAT_MAJOR_VERSION;
++	hdr->minor_ver = SAT_MINOR_VERSION;
++	hdr->msg_id = type;
++	hdr->seq = c->seq;
++	hdr->reply_seq = reply_seq;
++	hdr->payload_size = size - sizeof(*hdr);
++	hdr->dev_id = c->dev_id;
++	memset(hdr->reserved, 0, sizeof(hdr->reserved));
++
++	if (type == SAT_MSG_ID_CMD)
++		c->last_cmd_seq = c->seq;
++
++	return rpmsg_send(c->subsys->rpdev->ept, msg, size);
++}
++
++/* point the device's channel or event context at the satellite's context */
++static int sat_ctxt_update(struct sat_device *sd, bool evt, u64 base, u64 size)
++{
++	struct mhi_controller *mhi_cntrl = sd->mhi_dev->mhi_cntrl;
++	struct mhi_chan *chan = sd->mhi_dev->dl_chan;
++	struct mhi_generic_ctxt gen = {};
++	void *ctxt;
++
++	BUILD_BUG_ON(sizeof(gen) != sizeof(struct mhi_event_ctxt));
++	BUILD_BUG_ON(sizeof(gen) != sizeof(struct mhi_chan_ctxt));
++
++	if (!mhi_cntrl->mhi_ctxt)
++		return -ENODEV;
++
++	gen.type = cpu_to_le32(MHI_CTXT_TYPE_GENERIC);
++	gen.ctxt_base = cpu_to_le64(base);
++	gen.ctxt_size = cpu_to_le64(size);
++
++	if (evt)
++		ctxt = &mhi_cntrl->mhi_ctxt->er_ctxt[chan->er_index];
++	else
++		ctxt = &mhi_cntrl->mhi_ctxt->chan_ctxt[chan->chan];
++
++	memcpy(ctxt, &gen, sizeof(gen));
++	wmb();
++
++	return 0;
++}
++
++static void sat_process_cmds(struct sat_cntrl *c, struct sat_header *hdr,
++			     struct sat_tre *tre)
++{
++	int i, n = SAT_NUM_TRES(hdr->payload_size);
++
++	for (i = 0; i < n; i++, tre++) {
++		u8 code = SAT_CCS_INVALID;
++		u64 ptr = 0;
++
++		switch (SAT_TRE_TYPE(tre)) {
++		case SAT_PKT_IOMMU_MAP_CMD: {
++			struct device *ddev = c->mhi_cntrl->cntrl_dev;
++			struct sat_map *map;
++
++			map = kzalloc(sizeof(*map), GFP_KERNEL);
++			if (!map)
++				break;
++
++			map->phys = le64_to_cpu(tre->ptr);
++			map->len = SAT_TRE_SIZE(tre);
++			map->iova = dma_map_resource(ddev, map->phys, map->len,
++						     DMA_BIDIRECTIONAL, 0);
++			if (dma_mapping_error(ddev, map->iova)) {
++				kfree(map);
++				dev_err(c->dev, "IOMMU map %pa+%zu failed\n",
++					&map->phys, map->len);
++				break;
++			}
++
++			mutex_lock(&c->list_mutex);
++			list_add_tail(&map->node, &c->map_list);
++			mutex_unlock(&c->list_mutex);
++
++			ptr = map->iova;
++			code = SAT_CCS_SUCCESS;
++			dev_dbg(c->dev, "IOMMU map %pa+%zu -> %pad\n", &map->phys,
++				map->len, &map->iova);
++			break;
++		}
++		case SAT_PKT_CTXT_UPDATE_CMD: {
++			bool evt = SAT_TRE_IS_EVT_CTXT(tre);
++			int id = SAT_TRE_ID(tre);
++			struct sat_device *sd = sat_find_dev(c, id, evt);
++
++			if (sd && !sat_ctxt_update(sd, evt, le64_to_cpu(tre->ptr),
++						   SAT_TRE_SIZE(tre)))
++				code = SAT_CCS_SUCCESS;
++			dev_dbg(c->dev, "context update %s %d: %s\n", evt ? "ECA" : "CCA",
++				id, code == SAT_CCS_SUCCESS ? "ok" : "failed");
++			break;
++		}
++		case SAT_PKT_START_CHAN_CMD: {
++			int id = SAT_TRE_ID(tre);
++			struct sat_device *sd = sat_find_dev(c, id, false);
++
++			if (sd && !sd->chan_started &&
++			    !mhi_prepare_for_transfer(sd->mhi_dev)) {
++				sd->chan_started = true;
++				code = SAT_CCS_SUCCESS;
++			}
++			dev_info(c->dev, "start channel %d: %s\n", id,
++				 code == SAT_CCS_SUCCESS ? "ok" : "failed");
++			break;
++		}
++		case SAT_PKT_RESET_CHAN_CMD: {
++			int id = SAT_TRE_ID(tre);
++			struct sat_device *sd = sat_find_dev(c, id, false);
++
++			if (sd && sd->chan_started) {
++				mhi_unprepare_from_transfer(sd->mhi_dev);
++				sd->chan_started = false;
++			}
++			code = SAT_CCS_SUCCESS;
++			dev_info(c->dev, "reset channel %d\n", id);
++			break;
++		}
++		default:
++			dev_err(c->dev, "unhandled command %#x\n", SAT_TRE_TYPE(tre));
++			break;
++		}
++
++		tre->ptr = cpu_to_le64(ptr);
++		tre->dword[0] = MHI_TRE_EVT_CMD_DONE_D0(code);
++		tre->dword[1] = MHI_TRE_EVT_CMD_DONE_D1;
++	}
++}
++
++static void sat_process_work(struct work_struct *work)
++{
++	struct sat_cntrl *c = container_of(work, struct sat_cntrl, process_work);
++	struct sat_packet *pkt, *tmp;
++	LIST_HEAD(head);
++
++	spin_lock_irq(&c->pkt_lock);
++	list_splice_tail_init(&c->packet_list, &head);
++	spin_unlock_irq(&c->pkt_lock);
++
++	list_for_each_entry_safe(pkt, tmp, &head, node) {
++		struct sat_header *hdr = pkt->msg;
++
++		list_del(&pkt->node);
++		if (sat_active(c)) {
++			sat_process_cmds(c, hdr, SAT_TRES(hdr));
++			/* the completion events reuse the command message */
++			sat_send(c, SAT_MSG_ID_EVT, hdr->seq, hdr,
++				 SAT_MSG_SIZE(SAT_NUM_TRES(hdr->payload_size)));
++		}
++		kfree(pkt);
++	}
++}
++
++static void sat_connect_work(struct work_struct *work)
++{
++	struct sat_cntrl *c = container_of(work, struct sat_cntrl, connect_work);
++	struct pci_dev *pdev = to_pci_dev(c->mhi_cntrl->cntrl_dev);
++	enum sat_state prev;
++	struct sat_tre *tre;
++	void *msg;
++	int ret;
++
++	spin_lock_irq(&c->state_lock);
++	if (!c->subsys->rpdev || c->num_devices != c->max_devices ||
++	    (c->state != SAT_READY && c->state != SAT_DISCONNECTED)) {
++		spin_unlock_irq(&c->state_lock);
++		return;
++	}
++	prev = c->state;
++	c->state = SAT_RUNNING;
++	spin_unlock_irq(&c->state_lock);
++
++	msg = kzalloc(SAT_MSG_SIZE(3), GFP_KERNEL);
++	if (!msg)
++		goto err;
++
++	/* HELLO: MHI register base and our event ring range, M0, AMSS */
++	tre = SAT_TRES(msg);
++	tre[0].ptr = cpu_to_le64(pci_resource_start(pdev, 0));
++	tre[0].dword[0] = MHI_TRE_EVT_CFG_D0(c->er_base, c->er_max - c->er_base + 1);
++	tre[0].dword[1] = MHI_TRE_EVT_CFG_D1;
++	tre[1].dword[0] = MHI_TRE_EVT_STATE_D0(MHI_STATE_M0);
++	tre[1].dword[1] = MHI_TRE_EVT_STATE_D1;
++	tre[2].dword[0] = MHI_TRE_EVT_EE_D0(MHI_EE_AMSS);
++	tre[2].dword[1] = MHI_TRE_EVT_EE_D1;
++
++	ret = sat_send(c, SAT_MSG_ID_EVT, SAT_RESERVED_SEQ, msg, SAT_MSG_SIZE(3));
++	kfree(msg);
++	if (ret) {
++		dev_err(c->dev, "HELLO failed: %d\n", ret);
++		goto err;
++	}
++
++	dev_info(c->dev, "%s: sent HELLO (device %#x, event rings %d-%d)\n",
++		 c->subsys->name, c->dev_id, c->er_base, c->er_max);
++	return;
++
++err:
++	spin_lock_irq(&c->state_lock);
++	if (sat_active(c))
++		c->state = prev;
++	spin_unlock_irq(&c->state_lock);
++}
++
++static void sat_error_work(struct work_struct *work)
++{
++	struct sat_cntrl *c = container_of(work, struct sat_cntrl, error_work);
++	void *msg;
++
++	flush_work(&c->connect_work);
++	flush_work(&c->process_work);
++
++	msg = kzalloc(SAT_MSG_SIZE(1), GFP_KERNEL);
++	if (!msg)
++		return;
++
++	SAT_TRES(msg)->dword[0] = MHI_TRE_EVT_STATE_D0(MHI_STATE_SYS_ERR);
++	SAT_TRES(msg)->dword[1] = MHI_TRE_EVT_STATE_D1;
++	if (sat_send(c, SAT_MSG_ID_EVT, SAT_RESERVED_SEQ, msg, SAT_MSG_SIZE(1)))
++		dev_err(c->dev, "SYS_ERR event failed\n");
++	kfree(msg);
++}
++
++/* tell the satellite the device is going away and wait for its ack */
++static void sat_send_sys_err(struct sat_cntrl *c)
++{
++	void *msg;
++
++	flush_work(&c->connect_work);
++	flush_work(&c->process_work);
++
++	msg = kzalloc(SAT_MSG_SIZE(1), GFP_KERNEL);
++	if (!msg)
++		return;
++
++	SAT_TRES(msg)->dword[1] = MHI_TRE_CMD_SYS_ERR_D1;
++
++	mutex_lock(&c->cmd_mutex);
++	reinit_completion(&c->completion);
++	if (!sat_send(c, SAT_MSG_ID_CMD, SAT_RESERVED_SEQ, msg, SAT_MSG_SIZE(1)) &&
++	    (!wait_for_completion_timeout(&c->completion,
++					  msecs_to_jiffies(c->mhi_cntrl->timeout_ms)) ||
++	     c->last_cmd_ccs != SAT_CCS_SUCCESS))
++		dev_err(c->dev, "SYS_ERR command not acknowledged\n");
++	mutex_unlock(&c->cmd_mutex);
++	kfree(msg);
++}
++
++static void sat_unmap_all(struct sat_cntrl *c)
++{
++	struct sat_map *map, *tmp;
++
++	list_for_each_entry_safe(map, tmp, &c->map_list, node) {
++		dma_unmap_resource(c->mhi_cntrl->cntrl_dev, map->iova, map->len,
++				   DMA_BIDIRECTIONAL, 0);
++		list_del(&map->node);
++		kfree(map);
++	}
++}
++
++static int sat_rpmsg_cb(struct rpmsg_device *rpdev, void *data, int len,
++			void *priv, u32 src)
++{
++	struct sat_subsys *subsys = dev_get_drvdata(&rpdev->dev);
++	struct sat_header *hdr = data;
++	struct sat_packet *pkt;
++	struct sat_cntrl *c;
++	unsigned long flags;
++
++	if (len < sizeof(*hdr) || len != hdr->payload_size + sizeof(*hdr) ||
++	    hdr->major_ver != SAT_MAJOR_VERSION ||
++	    hdr->minor_ver != SAT_MINOR_VERSION ||
++	    (hdr->msg_id != SAT_MSG_ID_CMD && hdr->msg_id != SAT_MSG_ID_EVT)) {
++		dev_err(&rpdev->dev, "invalid message (len %d)\n", len);
++		return 0;
++	}
++
++	c = sat_find_cntrl(subsys, hdr->dev_id);
++	if (!c) {
++		dev_err(&rpdev->dev, "message for unknown device %#x\n", hdr->dev_id);
++		return 0;
++	}
++
++	if (hdr->msg_id == SAT_MSG_ID_EVT) {
++		struct sat_tre *tre = SAT_TRES(data);
++		int i, n = SAT_NUM_TRES(hdr->payload_size);
++
++		for (i = 0; i < n; i++, tre++) {
++			if (SAT_TRE_TYPE(tre) == SAT_PKT_CMD_COMPLETION_EVENT &&
++			    hdr->reply_seq == c->last_cmd_seq) {
++				c->last_cmd_ccs = SAT_TRE_CCS(tre);
++				complete(&c->completion);
++			}
++		}
++		return 0;
++	}
++
++	if (!sat_active(c)) {
++		dev_err(c->dev, "command for inactive controller\n");
++		return 0;
++	}
++
++	pkt = kmalloc(sizeof(*pkt) + len, GFP_ATOMIC);
++	if (!pkt)
++		return 0;
++	pkt->msg = pkt + 1;
++	memcpy(pkt->msg, data, len);
++
++	spin_lock_irqsave(&c->pkt_lock, flags);
++	list_add_tail(&pkt->node, &c->packet_list);
++	spin_unlock_irqrestore(&c->pkt_lock, flags);
++	schedule_work(&c->process_work);
++
++	return 0;
++}
++
++static struct sat_subsys *sat_subsys_for_edge(struct rpmsg_device *rpdev)
++{
++	const char *label;
++
++	if (of_property_read_string(rpdev->dev.parent->of_node, "label", &label))
++		return NULL;
++	if (!strcmp(label, "lpass") || !strcmp(label, "adsp"))
++		return &sat_subsys[SAT_SUBSYS_ADSP];
++	if (!strcmp(label, "dsps") || !strcmp(label, "slpi"))
++		return &sat_subsys[SAT_SUBSYS_SLPI];
++
++	return NULL;
++}
++
++static int sat_rpmsg_probe(struct rpmsg_device *rpdev)
++{
++	struct sat_subsys *subsys = sat_subsys_for_edge(rpdev);
++	struct sat_cntrl *c;
++
++	if (!subsys)
++		return -ENODEV;
++
++	mutex_lock(&subsys->cntrl_mutex);
++	dev_set_drvdata(&rpdev->dev, subsys);
++	subsys->rpdev = rpdev;
++
++	spin_lock_irq(&subsys->cntrl_lock);
++	list_for_each_entry(c, &subsys->cntrl_list, node)
++		schedule_work(&c->connect_work);
++	spin_unlock_irq(&subsys->cntrl_lock);
++	mutex_unlock(&subsys->cntrl_mutex);
++
++	dev_info(&rpdev->dev, "%s satellite link up\n", subsys->name);
++
++	return 0;
++}
++
++static void sat_rpmsg_remove(struct rpmsg_device *rpdev)
++{
++	struct sat_subsys *subsys = dev_get_drvdata(&rpdev->dev);
++	struct sat_device *sd;
++	struct sat_cntrl *c;
++
++	mutex_lock(&subsys->cntrl_mutex);
++	list_for_each_entry(c, &subsys->cntrl_list, node) {
++		flush_work(&c->error_work);
++
++		spin_lock_irq(&c->state_lock);
++		if (c->state >= SAT_FATAL_DETECT) {
++			c->state = SAT_DISABLED;
++			spin_unlock_irq(&c->state_lock);
++			continue;
++		}
++		c->state = SAT_DISCONNECTED;
++		spin_unlock_irq(&c->state_lock);
++
++		flush_work(&c->connect_work);
++		flush_work(&c->process_work);
++
++		mutex_lock(&c->list_mutex);
++		list_for_each_entry(sd, &c->dev_list, node) {
++			if (sd->chan_started) {
++				mhi_unprepare_from_transfer(sd->mhi_dev);
++				sd->chan_started = false;
++			}
++		}
++		sat_unmap_all(c);
++		mutex_unlock(&c->list_mutex);
++	}
++	subsys->rpdev = NULL;
++	mutex_unlock(&subsys->cntrl_mutex);
++
++	dev_info(&rpdev->dev, "%s satellite link down\n", subsys->name);
++}
++
++static const struct rpmsg_device_id sat_rpmsg_match[] = {
++	{ .name = "mhi_sat" },
++	{ }
++};
++MODULE_DEVICE_TABLE(rpmsg, sat_rpmsg_match);
++
++static struct rpmsg_driver sat_rpmsg_driver = {
++	.id_table = sat_rpmsg_match,
++	.probe = sat_rpmsg_probe,
++	.remove = sat_rpmsg_remove,
++	.callback = sat_rpmsg_cb,
++	.drv.name = "mhi-satellite-rpmsg",
++};
++
++static void sat_dev_status_cb(struct mhi_device *mhi_dev, enum mhi_callback cb)
++{
++	struct sat_device *sd = dev_get_drvdata(&mhi_dev->dev);
++	struct sat_cntrl *c = sd->cntrl;
++	unsigned long flags;
++
++	if (cb != MHI_CB_FATAL_ERROR)
++		return;
++
++	spin_lock_irqsave(&c->state_lock, flags);
++	if (sat_active(c)) {
++		c->state = SAT_FATAL_DETECT;
++		schedule_work(&c->error_work);
++	} else {
++		c->state = SAT_DISABLED;
++	}
++	spin_unlock_irqrestore(&c->state_lock, flags);
++}
++
++static int sat_count_channels(struct mhi_controller *mhi_cntrl, const char *prefix)
++{
++	int i, n = 0;
++
++	for (i = 0; i < mhi_cntrl->max_chan; i++) {
++		struct mhi_chan *chan = &mhi_cntrl->mhi_chan[i];
++
++		if (chan->configured && chan->offload_ch && chan->name &&
++		    !strncmp(chan->name, prefix, strlen(prefix)))
++			n++;
++	}
++
++	return n;
++}
++
++static int sat_dev_probe(struct mhi_device *mhi_dev, const struct mhi_device_id *id)
++{
++	struct mhi_controller *mhi_cntrl = mhi_dev->mhi_cntrl;
++	struct sat_subsys *subsys = &sat_subsys[id->driver_data];
++	struct pci_dev *pdev;
++	struct sat_device *sd;
++	struct sat_cntrl *c;
++	int er = mhi_dev->dl_chan->er_index;
++	u32 dev_id;
++
++	if (!dev_is_pci(mhi_cntrl->cntrl_dev))
++		return -ENODEV;
++	pdev = to_pci_dev(mhi_cntrl->cntrl_dev);
++	dev_id = SAT_DEVICE_ID(pdev->device, pci_domain_nr(pdev->bus),
++			       pdev->bus->number, PCI_SLOT(pdev->devfn));
++
++	c = sat_find_cntrl(subsys, dev_id);
++	if (!c) {
++		c = kzalloc(sizeof(*c), GFP_KERNEL);
++		if (!c)
++			return -ENOMEM;
++
++		c->mhi_cntrl = mhi_cntrl;
++		c->subsys = subsys;
++		c->dev = mhi_cntrl->cntrl_dev;
++		c->dev_id = dev_id;
++		c->er_base = er;
++		c->er_max = er;
++		c->max_devices = sat_count_channels(mhi_cntrl, subsys->prefix);
++		c->last_cmd_seq = SAT_RESERVED_SEQ;
++		init_completion(&c->completion);
++		mutex_init(&c->list_mutex);
++		mutex_init(&c->cmd_mutex);
++		spin_lock_init(&c->pkt_lock);
++		spin_lock_init(&c->state_lock);
++		INIT_WORK(&c->connect_work, sat_connect_work);
++		INIT_WORK(&c->process_work, sat_process_work);
++		INIT_WORK(&c->error_work, sat_error_work);
++		INIT_LIST_HEAD(&c->dev_list);
++		INIT_LIST_HEAD(&c->map_list);
++		INIT_LIST_HEAD(&c->packet_list);
++
++		mutex_lock(&subsys->cntrl_mutex);
++		spin_lock_irq(&subsys->cntrl_lock);
++		list_add(&c->node, &subsys->cntrl_list);
++		spin_unlock_irq(&subsys->cntrl_lock);
++		mutex_unlock(&subsys->cntrl_mutex);
++	}
++
++	c->er_base = min(c->er_base, er);
++	c->er_max = max(c->er_max, er);
++
++	sd = devm_kzalloc(&mhi_dev->dev, sizeof(*sd), GFP_KERNEL);
++	if (!sd)
++		return -ENOMEM;
++	sd->mhi_dev = mhi_dev;
++	sd->cntrl = c;
++	dev_set_drvdata(&mhi_dev->dev, sd);
++
++	mutex_lock(&c->list_mutex);
++	list_add(&sd->node, &c->dev_list);
++	mutex_unlock(&c->list_mutex);
++
++	if (++c->num_devices == c->max_devices)
++		schedule_work(&c->connect_work);
++
++	return 0;
++}
++
++static void sat_dev_remove(struct mhi_device *mhi_dev)
++{
++	struct sat_device *sd = dev_get_drvdata(&mhi_dev->dev);
++	struct sat_cntrl *c = sd->cntrl;
++	struct sat_subsys *subsys = c->subsys;
++	bool send_sys_err = false;
++
++	mutex_lock(&c->list_mutex);
++	list_del(&sd->node);
++	mutex_unlock(&c->list_mutex);
++	c->num_devices--;
++
++	mutex_lock(&subsys->cntrl_mutex);
++	flush_work(&c->error_work);
++
++	spin_lock_irq(&c->state_lock);
++	if (c->state == SAT_RUNNING || c->state == SAT_FATAL_DETECT)
++		send_sys_err = true;
++	c->state = SAT_ERROR;
++	spin_unlock_irq(&c->state_lock);
++
++	if (send_sys_err)
++		sat_send_sys_err(c);
++
++	if (c->num_devices) {
++		mutex_unlock(&subsys->cntrl_mutex);
++		return;
++	}
++
++	cancel_work_sync(&c->connect_work);
++	cancel_work_sync(&c->process_work);
++
++	mutex_lock(&c->list_mutex);
++	sat_unmap_all(c);
++	mutex_unlock(&c->list_mutex);
++
++	spin_lock_irq(&subsys->cntrl_lock);
++	list_del(&c->node);
++	spin_unlock_irq(&subsys->cntrl_lock);
++	mutex_unlock(&subsys->cntrl_mutex);
++
++	kfree(c);
++}
++
++#define SAT_CHAN(n, s)	{ .chan = n, .driver_data = s }
++
++static const struct mhi_device_id sat_dev_match[] = {
++	SAT_CHAN("ADSP_0", SAT_SUBSYS_ADSP), SAT_CHAN("ADSP_1", SAT_SUBSYS_ADSP),
++	SAT_CHAN("ADSP_2", SAT_SUBSYS_ADSP), SAT_CHAN("ADSP_3", SAT_SUBSYS_ADSP),
++	SAT_CHAN("ADSP_4", SAT_SUBSYS_ADSP), SAT_CHAN("ADSP_5", SAT_SUBSYS_ADSP),
++	SAT_CHAN("ADSP_6", SAT_SUBSYS_ADSP), SAT_CHAN("ADSP_7", SAT_SUBSYS_ADSP),
++	SAT_CHAN("ADSP_8", SAT_SUBSYS_ADSP), SAT_CHAN("ADSP_9", SAT_SUBSYS_ADSP),
++	SAT_CHAN("SLPI_0", SAT_SUBSYS_SLPI), SAT_CHAN("SLPI_1", SAT_SUBSYS_SLPI),
++	SAT_CHAN("SLPI_2", SAT_SUBSYS_SLPI), SAT_CHAN("SLPI_3", SAT_SUBSYS_SLPI),
++	SAT_CHAN("SLPI_4", SAT_SUBSYS_SLPI), SAT_CHAN("SLPI_5", SAT_SUBSYS_SLPI),
++	SAT_CHAN("SLPI_6", SAT_SUBSYS_SLPI), SAT_CHAN("SLPI_7", SAT_SUBSYS_SLPI),
++	SAT_CHAN("SLPI_8", SAT_SUBSYS_SLPI), SAT_CHAN("SLPI_9", SAT_SUBSYS_SLPI),
++	{}
++};
++MODULE_DEVICE_TABLE(mhi, sat_dev_match);
++
++static struct mhi_driver sat_dev_driver = {
++	.id_table = sat_dev_match,
++	.probe = sat_dev_probe,
++	.remove = sat_dev_remove,
++	.status_cb = sat_dev_status_cb,
++	.driver.name = "mhi-satellite",
++};
++
++static int __init sat_init(void)
++{
++	int i, ret;
++
++	for (i = 0; i < SAT_SUBSYS_MAX; i++) {
++		mutex_init(&sat_subsys[i].cntrl_mutex);
++		spin_lock_init(&sat_subsys[i].cntrl_lock);
++		INIT_LIST_HEAD(&sat_subsys[i].cntrl_list);
++	}
++
++	ret = register_rpmsg_driver(&sat_rpmsg_driver);
++	if (ret)
++		return ret;
++
++	ret = mhi_driver_register(&sat_dev_driver);
++	if (ret)
++		unregister_rpmsg_driver(&sat_rpmsg_driver);
++
++	return ret;
++}
++module_init(sat_init);
++
++static void __exit sat_exit(void)
++{
++	mhi_driver_unregister(&sat_dev_driver);
++	unregister_rpmsg_driver(&sat_rpmsg_driver);
++}
++module_exit(sat_exit);
++
++MODULE_DESCRIPTION("MHI satellite (DSP-owned offload channels)");
++MODULE_LICENSE("GPL");

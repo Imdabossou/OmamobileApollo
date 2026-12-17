@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=CS35L41 speaker calibration from persist (read-only)
+After=omamobile-apollo-firmware.service
+ConditionPathExists=/var/lib/omamobile/apollo-firmware.stamp
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/omamobile-apollo/apollo-speaker-cal

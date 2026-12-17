@@ -1,0 +1,117 @@
+From: Clap404 <clap404@gmail.com>
+Subject: [PATCH] PCI: qcom: reset the Root Port with a PERST# cycle
+
+An external modem (SDX55M on PCIe2) that resets itself after a crash only
+comes back on the link after PERST#; the Secondary Bus Reset used by
+mhi_pci_generic recovery leaves the link down ("retraining failed").
+Let host bridges provide a reset_root_port callback, used by
+pci_bridge_secondary_bus_reset() for Root Ports, and implement it in
+pcie-qcom with the suspend/resume sequence (stop link, deinit, init,
+setup RC, retrain, restore the port state).
+
+--- a/include/linux/pci.h
++++ b/include/linux/pci.h
+@@ -644,6 +644,11 @@
+ 	u8 (*swizzle_irq)(struct pci_dev *, u8 *); /* Platform IRQ swizzler */
+ 	int (*map_irq)(const struct pci_dev *, u8, u8);
+ 	void (*release_fn)(struct pci_host_bridge *);
++	/*
++	 * Reset a Root Port and its link when a plain Secondary Bus Reset
++	 * cannot bring the link back (e.g. PERST# owned by the host driver)
++	 */
++	int (*reset_root_port)(struct pci_host_bridge *bridge, struct pci_dev *dev);
+ 	int (*enable_device)(struct pci_host_bridge *bridge, struct pci_dev *dev);
+ 	void (*disable_device)(struct pci_host_bridge *bridge, struct pci_dev *dev);
+ 	void		*release_data;
+--- a/drivers/pci/pci.c
++++ b/drivers/pci/pci.c
+@@ -4853,6 +4853,17 @@
+  */
+ int pci_bridge_secondary_bus_reset(struct pci_dev *dev)
+ {
++	struct pci_host_bridge *host = pci_find_host_bridge(dev->bus);
++	int ret;
++
++	if (pci_is_root_bus(dev->bus) && host && host->reset_root_port) {
++		ret = host->reset_root_port(host, dev);
++		if (ret)
++			return ret;
++
++		return pci_bridge_wait_for_secondary_bus(dev, "Root Port reset");
++	}
++
+ 	if (!dev->block_cfg_access)
+ 		pci_warn_once(dev, "unlocked secondary bus reset via: %pS\n",
+ 			      __builtin_return_address(0));
+--- a/drivers/pci/controller/dwc/pcie-qcom.c
++++ b/drivers/pci/controller/dwc/pcie-qcom.c
+@@ -1424,6 +1424,60 @@
+ 	return ret;
+ }
+ 
++static void qcom_pcie_host_deinit(struct dw_pcie_rp *pp);
++static void qcom_pcie_icc_opp_update(struct qcom_pcie *pcie);
++
++/*
++ * Reset the Root Port the way system suspend/resume does: stop the link,
++ * assert PERST# and power the controller and PHY down, then bring them back
++ * up and retrain. Endpoints that reset themselves (e.g. an external modem
++ * after a crash) only come back on the link after a PERST# cycle, which a
++ * Secondary Bus Reset does not provide.
++ */
++static int qcom_pcie_reset_root_port(struct pci_host_bridge *bridge,
++				     struct pci_dev *dev)
++{
++	struct qcom_pcie *pcie = dev_get_drvdata(bridge->dev.parent);
++	struct dw_pcie *pci = pcie->pci;
++	struct dw_pcie_rp *pp = &pci->pp;
++	int ret;
++
++	pci_save_state(dev);
++
++	dw_pcie_stop_link(pci);
++	qcom_pcie_host_deinit(pp);
++
++	/* Keep host_init from recreating the pwrctrl devices */
++	pci->suspended = true;
++	ret = qcom_pcie_host_init(pp);
++	if (ret) {
++		dev_err(pci->dev, "Root Port reset: host init failed: %d\n", ret);
++		return ret;
++	}
++
++	dw_pcie_setup_rc(pp);
++
++	ret = dw_pcie_start_link(pci);
++	if (ret)
++		goto err_deinit;
++
++	ret = dw_pcie_wait_for_link(pci);
++	if (ret)
++		dev_warn(pci->dev, "Root Port reset: link not up: %d\n", ret);
++
++	pci->suspended = false;
++	pci_restore_state(dev);
++	qcom_pcie_icc_opp_update(pcie);
++
++	return 0;
++
++err_deinit:
++	qcom_pcie_host_deinit(pp);
++	pci->suspended = false;
++
++	return ret;
++}
++
+ static void qcom_pcie_host_deinit(struct dw_pcie_rp *pp)
+ {
+ 	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
+@@ -2130,6 +2184,8 @@
+ 	platform_set_drvdata(pdev, pcie);
+ 
+ 	ret = dw_pcie_host_init(pp);
++	if (!ret)
++		pp->bridge->reset_root_port = qcom_pcie_reset_root_port;
+ 	if (ret) {
+ 		dev_err_probe(dev, ret, "cannot initialize host\n");
+ 		goto err_phy_exit;

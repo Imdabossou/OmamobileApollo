@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: MIT
+pkgname=omamobile-device-apollo
+pkgver=$(cat "${startdir:-.}/version")
+pkgrel=1
+pkgdesc="Omamobile support for the Xiaomi Mi 10T and Mi 10T Pro (apollo): firmware from its own partitions, display start, audio, storage guard"
+arch=(aarch64)
+url="https://github.com/derekross/omamobile"
+license=(MIT)
+depends=(bash systemd omamobile-keyring alsa-ucm-conf alsa-utils linux-firmware-qcom
+         linux-firmware-atheros python device-mapper lz4 util-linux)
+provides=(omamobile-device)
+conflicts=(omamobile-device)
+backup=(etc/pacman.d/omamobile-mirrorlist)
+
+build() {
+  gcc -nostdlib -static -ffreestanding -fno-stack-protector \
+    -fno-asynchronous-unwind-tables -Oz \
+    -o "$srcdir/reboot-to" "$startdir/reboot-to.c"
+}
+
+package() {
+  local s=$startdir u=$pkgdir/usr/lib/systemd/system w
+  install -Dm755 "$srcdir/reboot-to" "$pkgdir/usr/local/bin/reboot-to"
+  install -Dm755 "$s/reboot" "$pkgdir/usr/local/bin/reboot"
+  install -Dm755 -t "$pkgdir/usr/bin" "$s"/bin/omamobile-apollo-*
+  install -Dm755 -t "$pkgdir/usr/lib/omamobile-apollo" "$s"/bin/apollo-*
+  install -Dm644 "$s/20-usb-gadget.network" "$pkgdir/usr/lib/systemd/network/20-usb-gadget.network"
+  install -Dm644 "$s/10-omamobile-usb.conf" "$pkgdir/usr/lib/NetworkManager/conf.d/10-omamobile-usb.conf"
+  install -Dm644 "$s/sshd-omamobile.conf" "$pkgdir/etc/ssh/sshd_config.d/omamobile.conf"
+  install -Dm644 "$s/sshd.sysusers" "$pkgdir/usr/lib/sysusers.d/omamobile-sshd.conf"
+  install -Dm644 "$s/omamobile-mirrorlist" "$pkgdir/etc/pacman.d/omamobile-mirrorlist"
+  install -Dm644 "$s/udev/10-omamobile-storage.rules" "$pkgdir/usr/lib/udev/rules.d/10-omamobile-storage.rules"
+  install -Dm644 "$s/modprobe.d/omamobile-apollo.conf" "$pkgdir/usr/lib/modprobe.d/omamobile-apollo.conf"
+  install -Dm644 -t "$u" "$s"/systemd/*.service
+  install -Dm644 "$s/systemd/10-omamobile-apollo.conf" "$u/display-manager.service.d/10-omamobile-apollo.conf"
+  install -Dm644 "$s/systemd/plymouth-start/10-omamobile-apollo.conf" "$u/plymouth-start.service.d/10-omamobile-apollo.conf"
+  install -Dm644 -t "$pkgdir/usr/share/alsa/ucm2/Xiaomi/apollo" "$s"/ucm2/*.conf
+  install -d "$pkgdir/usr/share/alsa/ucm2/conf.d/sm8250" "$u/multi-user.target.wants"
+  ln -s ../../Xiaomi/apollo/apollo.conf "$pkgdir/usr/share/alsa/ucm2/conf.d/sm8250/Xiaomi Mi 10T.conf"
+  install -Dm644 -t "$pkgdir/usr/share/pipewire/pipewire.conf.d" "$s"/pipewire/*.conf
+  install -Dm644 "$s/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  for w in omamobile-apollo-firmware apollo-speaker-cal systemd-networkd sshd; do
+    ln -s "../$w.service" "$u/multi-user.target.wants/$w.service"
+  done
+}

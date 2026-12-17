@@ -1,0 +1,47 @@
+#!/bin/sh
+# apollo-amp-tune SPK|RCV <delta.txt>: apply a Cirrus "fast use case" delta to a CS35L41
+# protection DSP, as the Android mixer paths do. The DSP only takes it while running, so this
+# returns at once and waits in the background; a newer request replaces a pending one.
+CARD=X10T
+AMP=$1
+FILE=/var/lib/omamobile/apollo-cirrus/$2
+CTL="$AMP DSP1 Protection cd"
+PID=${XDG_RUNTIME_DIR:-/tmp}/apollo-amp-tune-$AMP.pid
+
+[ -r "$FILE" ] || { logger -t apollo-amp-tune "no $FILE"; exit 1; }
+[ -f "$PID" ] && kill "$(cat "$PID")" 2>/dev/null
+
+running() {
+	amixer -c "$CARD" cget name="$CTL CSPL_STATE" 2>/dev/null |
+		grep -q ': values=0x00,0x00,0x00,0x00'
+}
+
+apply() {
+	vals=""
+	for v in $(tr ',' ' ' < "$FILE"); do
+		v=$((v & 0xffffffff))
+		vals="$vals,$(printf '0x%02x,0x%02x,0x%02x,0x%02x' $((v >> 24 & 255)) \
+			$((v >> 16 & 255)) $((v >> 8 & 255)) $((v & 255)))"
+	done
+	n=$(echo "$vals" | tr ',' '\n' | grep -c .)
+	# the control is 400 bytes
+	while [ "$n" -lt 400 ]; do vals="$vals,0x00"; n=$((n + 1)); done
+	amixer -c "$CARD" -q cset name="$CTL UPDATE_PARAMS_CONFIG" "${vals#,}" &&
+	amixer -c "$CARD" -q cset name="$CTL CSPL_COMMAND" 0x00,0x00,0x00,0x08 || return 1
+	for i in 1 2 3 4 5; do
+		running && return 0
+		sleep 0.1
+	done
+	return 1
+}
+
+(
+	while ! running; do sleep 1; done
+	if apply; then
+		logger -t apollo-amp-tune "$AMP: $2"
+	else
+		logger -t apollo-amp-tune "$AMP: $2 failed"
+	fi
+	rm -f "$PID"
+) </dev/null >/dev/null 2>&1 &
+echo $! > "$PID"

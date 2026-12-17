@@ -52,6 +52,26 @@ off the blacklist: a checked backup of `NV_PARTS`, kept off the phone.
 
 Mesa comes from Arch Linux ARM: Omamobile's own build has no Adreno driver.
 
+`device/apollo/personalise ROOT.img.zst OUTDIR` adds the owner's name, PIN and
+Wi-Fi and writes `userdata.img`.
+
+## Seen in QEMU (`device/apollo/vm`), never on the phone
+
+The guard holds (persist, EFS and boot read-only). First boot finishes, the
+firewall is up and no unit fails. The second boot comes up on the lock screen;
+a wrong PIN is refused, the right one opens the home screen. This says nothing
+about the panel, touch, GPU, Wi-Fi, sound or the bootloader.
+
+## First time on the phone
+
+With the bootloader unlocked and the phone in fastboot:
+
+1. `fastboot getvar product` must say `apollo`. Anything else: stop.
+2. `fastboot boot boot-probe.img` writes nothing. If the bootloader refuses it,
+   stop and decide again: the next step would be to flash `boot`.
+3. Over USB (172.16.42.1), read the partition list and back up (gate 2).
+4. Only then `vbmeta` with the disable flags, `boot` and `userdata`.
+
 ## Gates
 
 1. `boot.img` with `omamobile.initramfs`: SSH over USB, guard holds, partitions listed

@@ -45,4 +45,11 @@ mk -j"$JOBS" Image dtbs modules
 # Xiaomi's bootloader refuses an Image that starts with EFI's "MZ": a nop instead
 cp "$out/arch/arm64/boot/Image" "$out/arch/arm64/boot/Image.abl"
 printf '\x1f\x20\x03\xd5' | dd of="$out/arch/arm64/boot/Image.abl" bs=4 count=1 conv=notrunc status=none
-cat "$out/include/config/kernel.release"
+# The modules tools/build-rootfs takes, in a fresh tree so none is stale
+rel=$(cat "$out/include/config/kernel.release")
+stage=$(mktemp -d "$out/.modules.XXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+mk modules_install INSTALL_MOD_PATH="$stage" INSTALL_MOD_STRIP=1 >/dev/null
+rm -f "$stage/lib/modules/$rel/build"
+tar -C "$stage/lib/modules" --owner=0 --group=0 -I 'zstd -T0' -cf "$out/modules-$rel.tar.zst" "$rel"
+echo "$rel"

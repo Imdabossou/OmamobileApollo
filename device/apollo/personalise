@@ -1,0 +1,62 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Put the owner's answers into a copy of apollo's root image and make it a
+# sparse image for fastboot. Asks for the PIN and Wi-Fi password without
+# showing them. Touches no phone. (tools/install-phone does this on the
+# Pixels, and refuses this phone.)
+#   device/apollo/personalise ROOT.img[.zst] OUTDIR [SSH_PUBLIC_KEY_FILE...]
+# RAW=1 keeps the raw image too (device/apollo/vm's ROOT_IMG). The output
+# holds the PIN's hash and the Wi-Fi password: delete it after the install.
+set -euo pipefail
+die() { echo "error: $*" >&2; exit 1; }
+(($# >= 2)) || die "usage: personalise ROOT.img[.zst] OUTDIR [SSH_PUBLIC_KEY_FILE...]"
+src=$1 out=$2; shift 2
+umask 077
+mkdir -p "$out"
+read -rp "User name: " user
+[[ $user =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "lower-case letters, digits, - and _ only"
+read -rsp "PIN (digits, at least 4): " pin; echo
+[[ $pin =~ ^[0-9]{4,}$ ]] || die "the PIN must be at least 4 digits"
+read -rsp "PIN again: " again; echo
+[[ $pin == "$again" ]] || die "the PINs differ"
+read -rp "Time zone [Europe/London]: " tz
+read -rp "Wi-Fi name (empty: none): " ssid
+psk=""
+[[ -z $ssid ]] || { read -rsp "Wi-Fi password: " psk; echo; }
+
+raw=$out/root.img conf=$out/firstboot.conf keys=$out/authorized_keys
+trap 'rm -f "$conf" "$keys"; [[ ${RAW:-} == 1 ]] || rm -f "$raw"' EXIT
+: > "$keys"
+{
+  echo "USERNAME=$user"
+  echo "PASSWORD_HASH=$(openssl passwd -6 -stdin <<<"$pin")"
+  echo "HOSTNAME=apollo"
+  echo "TIMEZONE=${tz:-Europe/London}"
+  echo "CREDENTIAL=pin"
+  for k in "$@"; do
+    line=$(grep -m1 . "$k"); echo "SSH_KEY=$line"; echo "$line" >> "$keys"
+  done
+  [[ -z $ssid ]] || { echo "WIFI_SSID=$ssid"; [[ -z $psk ]] || echo "WIFI_PSK=$psk"; }
+} > "$conf"
+case $src in *.zst) zstd -q -d --sparse -f "$src" -o "$raw" ;; *) cp --sparse=always "$src" "$raw" ;; esac
+[[ $(dumpe2fs -h "$raw" 2>/dev/null | sed -n 's/^Filesystem volume name: *//p') == omamobile-root ]] || die "not an Omamobile root image"
+debugfs -w -f - "$raw" >/dev/null 2>&1 <<D
+rm /etc/omamobile/firstboot.conf
+write "$conf" /etc/omamobile/firstboot.conf
+sif /etc/omamobile/firstboot.conf mode 0100600
+sif /etc/omamobile/firstboot.conf uid 0
+sif /etc/omamobile/firstboot.conf gid 0
+mkdir /root/.ssh
+sif /root/.ssh mode 040700
+sif /root/.ssh uid 0
+sif /root/.ssh gid 0
+write "$keys" /root/.ssh/authorized_keys
+sif /root/.ssh/authorized_keys mode 0100600
+sif /root/.ssh/authorized_keys uid 0
+sif /root/.ssh/authorized_keys gid 0
+D
+cmp -s <(debugfs -R "cat /etc/omamobile/firstboot.conf" "$raw" 2>/dev/null) "$conf" || die "writing the answers failed"
+cmp -s <(debugfs -R "cat /root/.ssh/authorized_keys" "$raw" 2>/dev/null) "$keys" || die "writing the SSH keys failed"
+e2fsck -fn "$raw" >/dev/null 2>&1 || die "the image doesn't check clean"
+[[ ${RAW:-} == 1 ]] || img2simg "$raw" "$out/userdata.img"
+ls -lh "$out"

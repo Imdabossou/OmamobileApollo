@@ -69,8 +69,8 @@ about the panel, touch, GPU, Wi-Fi, sound or the bootloader.
 
 ## Checked against Xiaomi's own ROMs, off the phone
 
-V14.0.3.0.SJDEUXM for all of it; V14.0.4.0.SJDMIXM for the image layout, overlay,
-partition names and firmware files (the order of overlays in `dtbo` differs).
+V14.0.3.0.SJDEUXM (EEA) and V14.0.4.0.SJDMIXM (Global), each for all of it.
+The order of overlays in `dtbo` differs between them; ABL picks by board-id.
 
 - `boot.img`: same header version, page size and addresses as stock's, same OS
   version and patch level, and it fits the 128 MiB partition.
@@ -79,6 +79,8 @@ partition names and firmware files (the order of overlays in `dtbo` differs).
 - Every partition `device.conf` backs up is in the GPT, once.
 - First boot in QEMU with stock's modem, bluetooth, super and recovery: all the
   firmware is copied, the touch firmware by its known SHA-256.
+- Lock screen in QEMU: a wrong PIN is refused, the right one opens it. Keys sent
+  faster than the loaded VM draws were lost; one every few seconds all land.
 - `tools/nv-backup` from `boot-probe.img` in QEMU: copies match byte for byte, a
   write to an EFS stand-in is refused, and so is another phone.
 

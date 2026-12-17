@@ -26,7 +26,9 @@ share the board; nobody has confirmed it.
   and applies the stock `dtbo` to our DTB, so the DTB carries a dummy for every
   label the overlay names (`sm8250-xiaomi-apollo-abl.dtsi`). **Keep stock's
   dtbo, super and recovery**: firmware is copied from them.
-- Verified boot must be off (`vbmeta` flashed with the disable flags) [P].
+- The other port flashes `vbmeta` with the disable flags [P]. **We don't**:
+  `vbmeta` is on Omamobile's never-flash list. Whether this phone's unlocked
+  bootloader takes our `boot` with stock's `vbmeta` is untested.
 
 ## Storage guard
 
@@ -37,7 +39,7 @@ init's crash when no USB host appears would loop for ever.
 ## The modem is off on purpose
 
 The SDX55M keeps its EFS (radio identity and calibration) in `mdm1m9kefs*`, and
-running it means writing them back. Before `sdx55m_pon` and `mhi_sahara` come
+running it means writing them back, which Omamobile's rules forbid. Before `sdx55m_pon` and `mhi_sahara` come
 off the blacklist: a checked backup of `NV_PARTS`, kept off the phone.
 
 ## Build
@@ -70,7 +72,15 @@ With the bootloader unlocked and the phone in fastboot:
 2. `fastboot boot boot-probe.img` writes nothing. If the bootloader refuses it,
    stop and decide again: the next step would be to flash `boot`.
 3. Over USB (172.16.42.1), read the partition list and back up (gate 2).
-4. Only then `vbmeta` with the disable flags, `boot` and `userdata`.
+4. Only then `boot` and `userdata`, each with the owner's yes.
+
+Those two are all we ever flash. Never `vbmeta`, `dtbo`, `super`, `recovery`,
+`modem`, `persist`, `devinfo`, the EFS or any bootloader partition. If the
+bootloader refuses `boot` because of `vbmeta`, stop and ask the owner.
+
+One of Omamobile's rules can't be met here: it writes only slot B, and this phone has
+no slots. `boot` replaces stock's, and the way back is stock's `boot.img` or
+Xiaomi's fastboot ROM, so have both at hand before step 4.
 
 ## Gates
 

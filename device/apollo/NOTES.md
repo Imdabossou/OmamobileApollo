@@ -67,7 +67,10 @@ firewall is up and no unit fails. The second boot comes up on the lock screen;
 a wrong PIN is refused, the right one opens the home screen. This says nothing
 about the panel, touch, GPU, Wi-Fi, sound or the bootloader.
 
-## Checked against Xiaomi's own ROM (V14.0.3.0.SJDEUXM), off the phone
+## Checked against Xiaomi's own ROMs, off the phone
+
+V14.0.3.0.SJDEUXM for all of it; V14.0.4.0.SJDMIXM for the image layout, overlay,
+partition names and firmware files (the order of overlays in `dtbo` differs).
 
 - `boot.img`: same header version, page size and addresses as stock's, same OS
   version and patch level, and it fits the 128 MiB partition.

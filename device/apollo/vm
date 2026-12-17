@@ -1,0 +1,26 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Boot apollo's kernel, initramfs and (with ROOT_IMG, a raw ext4 image) its
+# root in QEMU's generic arm64 machine, on a disk partitioned like the phone.
+# It tests the storage guard, the hand-over and the userspace. Nothing about
+# the phone's own hardware.
+#   KERNEL_OUT=... [ROOT_IMG=rootfs.img] device/apollo/vm WORKDIR [qemu options]
+# SSH: port 2222 on this machine. Extra kernel words: APPEND.
+set -euo pipefail
+O=${KERNEL_OUT:?}; W=${1:?a work directory}; shift
+mkdir -p "$W"; disk=$W/disk.img
+if [[ ! -f $disk ]]; then
+  size=512; [[ -z ${ROOT_IMG:-} ]] || size=$(( $(stat -c %s "$ROOT_IMG") / 1048576 + 2048 ))
+  truncate -s $((size + 100))M "$disk"
+  printf '%s\n' 'label: gpt' 'size=16M, name=persist' 'size=16M, name=mdm1m9kefs1' \
+    'size=64M, name=boot' "size=${size}M, name=userdata" | sfdisk -q "$disk"
+  start=$(sfdisk -J "$disk" | python3 -c 'import json,sys; print([p["start"] for p in json.load(sys.stdin)["partitiontable"]["partitions"] if p["name"]=="userdata"][0])')
+  [[ -z ${ROOT_IMG:-} ]] || dd if="$ROOT_IMG" of="$disk" bs=1M seek=$((start * 512))B conv=notrunc,sparse status=none
+fi
+exec qemu-system-aarch64 -M virt -cpu max,pauth-impdef=on -smp 6 -m 3500 \
+  -kernel "$O/arch/arm64/boot/Image.abl" -initrd "$O/initramfs.cpio.lz4" \
+  -append "console=tty0 console=ttyAMA0 panic=5 ${APPEND:-}" \
+  -device virtio-scsi-pci -drive if=none,id=d,file="$disk",format=raw,cache=unsafe -device scsi-hd,drive=d \
+  -device virtio-gpu-pci,xres=1080,yres=2400 -device virtio-tablet-pci -device virtio-keyboard-pci \
+  -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22 \
+  -display none -serial file:"$W/serial.log" -monitor unix:"$W/monitor",server,nowait -no-reboot "$@"

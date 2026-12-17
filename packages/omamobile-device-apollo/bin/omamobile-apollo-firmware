@@ -16,7 +16,7 @@ Goes to /usr/lib/firmware/updates, which the kernel searches first.
 --boot: do nothing once complete; after the first copy restart the phone
 once, so every driver starts with its firmware. A marker stops a loop.
 """
-import argparse, glob, hashlib, os, struct, subprocess, sys, tempfile, zlib
+import argparse, glob, hashlib, os, struct, subprocess, sys, tempfile, time, zlib
 
 VERSION = "1"
 FW = "/usr/lib/firmware/updates"
@@ -234,6 +234,7 @@ def main():
         os.sync()
         log("restarting once, so the drivers start with their firmware")
         subprocess.run(["systemctl", "reboot", "--no-block"])
+        time.sleep(90)  # hold the units ordered after this one until the restart
     # A failure is in the log and tried again next boot; it must not fail the boot
     return 0 if a.boot else int(bool(failed))
 

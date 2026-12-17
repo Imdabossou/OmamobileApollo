@@ -5,17 +5,32 @@
 # It tests the storage guard, the hand-over and the userspace. Nothing about
 # the phone's own hardware.
 #   KERNEL_OUT=... [ROOT_IMG=rootfs.img] device/apollo/vm WORKDIR [qemu options]
+# STOCK: a directory with Xiaomi's NON-HLOS.bin, BTFM.bin, recovery.img and
+# super.raw.img (simg2img), so first boot copies the firmware as on the phone.
 # Console: the socket WORKDIR/serial, logged to serial.log. Extra kernel words: APPEND.
 set -euo pipefail
 O=${KERNEL_OUT:?}; W=${1:?a work directory}; shift
 mkdir -p "$W"; disk=$W/disk.img
 if [[ ! -f $disk ]]; then
   size=512; [[ -z ${ROOT_IMG:-} ]] || size=$(( $(stat -c %s "$ROOT_IMG") / 1048576 + 2048 ))
-  truncate -s $((size + 100))M "$disk"
-  printf '%s\n' 'label: gpt' 'size=16M, name=persist' 'size=16M, name=mdm1m9kefs1' \
-    'size=64M, name=boot' "size=${size}M, name=userdata" | sfdisk -q "$disk"
-  start=$(sfdisk -J "$disk" | python3 -c 'import json,sys; print([p["start"] for p in json.load(sys.stdin)["partitiontable"]["partitions"] if p["name"]=="userdata"][0])')
-  [[ -z ${ROOT_IMG:-} ]] || dd if="$ROOT_IMG" of="$disk" bs=1M seek=$((start * 512))B conv=notrunc,sparse status=none
+  # name, MiB, what goes in it
+  parts=("persist 16 -" "mdm1m9kefs1 16 -" "boot 64 -" "userdata $size ${ROOT_IMG:--}")
+  if [[ -n ${STOCK:-} ]]; then
+    for p in modem:NON-HLOS.bin bluetooth:BTFM.bin recovery:recovery.img super:super.raw.img; do
+      f=$STOCK/${p#*:}; [[ -f $f ]] || { echo "no $f" >&2; exit 1; }
+      parts+=("${p%%:*} $(( ($(stat -c %s "$f") + 1048575) / 1048576 )) $f")
+    done
+  fi
+  total=2 table=$'label: gpt\n'
+  for p in "${parts[@]}"; do read -r n m _ <<<"$p"; table+="size=${m}M, name=$n"$'\n'; total=$((total + m)); done
+  truncate -s "${total}M" "$disk"
+  sfdisk -q "$disk" <<<"$table"
+  at=1   # sfdisk starts at 1 MiB and every size is whole MiB
+  for p in "${parts[@]}"; do
+    read -r _ m f <<<"$p"
+    [[ $f == - ]] || dd if="$f" of="$disk" bs=1M seek="$at" conv=notrunc,sparse status=none
+    at=$((at + m))
+  done
 fi
 exec qemu-system-aarch64 -M virt -cpu max,pauth-impdef=on -smp 6 -m 4500 \
   -kernel "$O/arch/arm64/boot/Image.abl" -initrd "$O/initramfs.cpio.lz4" \

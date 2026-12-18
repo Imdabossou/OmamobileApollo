@@ -1,3 +1,21 @@
+# Omamobile for the Xiaomi Mi 10T Pro
+
+**An unofficial port of [Omamobile](https://github.com/derekross/omamobile) to the
+Xiaomi Mi 10T and Mi 10T Pro (`apollo`, Snapdragon 865).** It is not part of
+the Omamobile project, and it has not run on a real phone yet.
+
+- The port: [`device/apollo/`](device/apollo/NOTES.md), what is checked and what isn't,
+  and [`packages/omamobile-device-apollo/`](packages/omamobile-device-apollo)
+- Unlike Omamobile, it replaces Android: this phone has one set of boot
+  partitions. It writes only `boot` and `userdata`, and never the radio,
+  calibration or bootloader partitions.
+- The modem stays off for now, so no calls or mobile data.
+
+Everything else in this repository is Omamobile's own, as of the commit this
+port is built on. Omamobile's README follows.
+
+---
+
 # Omamobile
 
 Native Omarchy on mobile devices: Arch Linux ARM, Hyprland and Omarchy's own packages running directly on the device with a mainline kernel, with Android apps in Waydroid as a later goal. The reference device is the Pixel 7 Pro (cheetah, gs201); community ports cover more Pixels, and the first non-Pixel ports are in review ([docs/DEVICES.md](docs/DEVICES.md)).

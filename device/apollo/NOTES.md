@@ -484,6 +484,11 @@ On the phone, in this order (each with the modem on unless said):
 
 ## Build
 
+Before every image build, and before any feature for the whole system
+rather than this phone (Android apps, say): `git fetch upstream` and read
+what Omamobile has added since our base (`git log HEAD..upstream/main`).
+Take what applies; don't build what it already has.
+
     WORK=DIR device/apollo/kernel/build
     DEVICE=apollo KERNEL_OUT=DIR/out bin/omamobile initramfs
     KERNEL_OUT=DIR/out device/apollo/build-images
@@ -551,14 +556,21 @@ the bootloader (not `flash_all_lock`).
 
 ## Before offering this to Omamobile
 
-On hold (owner, 2026-12-19): this stays a separate fork. Omamobile installs
-to slot B so Android stays on slot A, and this phone has one set of boot
-partitions, so it can't meet that rule. The owner will ask the maintainer
-about an exception for phones without slots.
+A separate fork for now (owner, 2026-12-19); the owner talks to the
+maintainer first. Phones without slots are allowed: CONTRIBUTING §3.1
+"Phones without A/B slots" (the Xiaomi Mi 8 has an entry). Their rules,
+against this build:
+- an entry in that table first (`boot` only, fastboot by Volume Down +
+  Power), written in the device PR, never an exception of its own;
+- `boot` and `userdata` only, through `bin/omamobile` and
+  `tools/install-phone`: the installer has no single-slot mode yet (it writes
+  `<image>_b` or the active slot), so that is shared work, and this build's
+  `vbmeta` fallback goes;
+- a full backup first (gate 2), the storage guard by name, the no-USB-host
+  panic reviewed (`INITRAMFS_USB_RECOVERY=no`): already so.
 
-Its ground rules are stricter than this build:
+Also:
 - only boot images and `userdata` are flashed: `vbmeta` must stay stock's;
-- only slot B is written, and this phone has no slots: ask the maintainer;
 - Linux never writes the modem's NV: already so (the EFS copies on userdata).
 
 ## Gates

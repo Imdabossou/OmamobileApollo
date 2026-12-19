@@ -1,0 +1,157 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# omamobile-gnss (Mi 10T Pro): the phone's Location switch and GPS status.
+#
+#   omamobile-gnss on       Location on: apps can ask GeoClue for positions,
+#                           and the GPS runs only while one does
+#   omamobile-gnss off      Location off: stop the GPS now and let nothing
+#                           start it
+#   omamobile-gnss force    keep the GPS running with no app (tests, mmcli)
+#   omamobile-gnss unforce  back to on-demand
+#   omamobile-gnss status [--json]
+#
+# The same commands as Omamobile's omamobile-gnss on the Pixels, so the
+# quick settings' Location tile works unchanged. Here the receiver is in the
+# SDX55M modem: GeoClue's modem source asks ModemManager for NMEA while an
+# app wants an exact position, and "on" unlocks the modem's GPS engine (QMI
+# LOC Set Engine Lock: none), which stays locked otherwise. It needs the
+# modem switched on (apollo-modem enable); without it Location is on but
+# there is no GPS, only what GeoClue's other sources give.
+#
+# on/off/force/unforce need root. As another user they go through
+# omamobile-gnss-location@.service, which polkit lets the active local user
+# start (the tile uses exactly that), and on/off also start/stop the
+# caller's own GeoClue agent right away.
+set -euo pipefail
+
+STATE=${OMAMOBILE_GNSS_STATE:-/var/lib/omamobile-apollo/gnss}
+ON=$STATE/enabled
+CONF=${OMAMOBILE_GNSS_GEOCLUE_CONF:-/etc/geoclue/conf.d/95-omamobile-apollo-location.conf}
+AGENT=omamobile-geoclue-agent.service
+FORCE=omamobile-gnss-force.service
+QRTR_SEQ=${OMAMOBILE_GNSS_QRTR_SEQ:-/usr/lib/omamobile-apollo/apollo-qrtr-seq}
+WAIT=${OMAMOBILE_GNSS_WAIT:-60}
+MODEM_NODE=3
+LOC_SERVICE=16
+
+usage() {
+  sed -n '3,11s/^# \{0,1\}//p' "$0" >&2
+  exit 2
+}
+
+as_root() { # $1 action
+  if [[ $EUID -ne 0 ]]; then
+    systemctl start "omamobile-gnss-location@$1.service"
+    case $1 in
+      on) systemctl --user start "$AGENT" 2>/dev/null || true ;;
+      off) systemctl --user stop "$AGENT" 2>/dev/null || true ;;
+    esac
+    exit 0
+  fi
+}
+
+# GeoClue's modem GPS source on or off. Written here, not shipped, so the
+# switch's state survives package updates; geoclue reads it at its start.
+geoclue_conf() { # true|false
+  local tmp
+  install -d -m 755 "${CONF%/*}"
+  tmp=$(mktemp "$CONF.XXXXXX")
+  printf '%s\n' "# Written by omamobile-gnss (the Location switch); overwritten by it." \
+    "[modem-gps]" "enable=$1" >"$tmp"
+  chmod 644 "$tmp"
+  mv "$tmp" "$CONF"
+  systemctl try-restart geoclue.service 2>/dev/null || true
+}
+
+# The modem's QMI LOC service is up (QRTR node 3, service 16)
+loc_up() {
+  qrtr-lookup 2>/dev/null | awk -v s=$LOC_SERVICE -v n=$MODEM_NODE '$1==s && $4==n {f=1} END {exit !f}'
+}
+
+# Unlock the GPS engine: QMI LOC Set Engine Lock (0x003a), lock type NONE (1).
+# The setting is kept in the modem's EFS, i.e. in the copies on userdata.
+# Waits up to a minute for the modem's LOC service.
+unlock() {
+  local out
+  for _ in $(seq 1 "$WAIT"); do
+    loc_up && break
+    sleep 1
+  done
+  loc_up || { echo "omamobile-gnss: the modem's location service isn't up" >&2; return 1; }
+  out=$("$QRTR_SEQ" $MODEM_NODE $LOC_SERVICE 003a:01040001000000 2>&1) || {
+    echo "omamobile-gnss: unlocking the GPS engine failed: $out" >&2
+    return 1
+  }
+  # the response's result TLV (0x02): result 0, error 0
+  if grep -q "TLV 0x02: 00000000" <<<"$out"; then
+    echo "GPS engine unlocked"
+  else
+    echo "omamobile-gnss: the modem refused the GPS engine unlock: $out" >&2
+    return 1
+  fi
+}
+
+# Is the modem giving NMEA now (an app or "force" has the GPS on)?
+running() {
+  # mmcli: "|      enabled: 3gpp-lac-ci, gps-nmea"
+  local st
+  st=$(mmcli -m any --location-status 2>/dev/null) || st=
+  [[ $(grep -i "enabled:" <<<"$st") == *gps-nmea* ]] && echo yes || echo no
+}
+
+powered() {
+  [[ -e /sys/class/net/mhi_hwip0 ]] && echo modem || echo no
+}
+
+status() {
+  local location run forced agent pow
+  location=$([[ -f $ON ]] && echo on || echo off)
+  run=$(running)
+  forced=$([[ $(systemctl is-active $FORCE 2>/dev/null) == active ]] && echo yes || echo no)
+  agent=$([[ $(systemctl --global is-enabled $AGENT 2>/dev/null) == enabled ]] && echo on || echo off)
+  pow=$(powered)
+  if [[ ${1:-} == --json ]]; then
+    printf '{"location":"%s","running":"%s","forced":"%s","powered":"%s","agent":"%s","lto_age_hours":"%s","installed":%s}\n' \
+      "$location" "$run" "$forced" "$pow" "$agent" "none" "true"
+  else
+    echo "location: $location"
+    echo "GPS running: $run$([[ $forced == yes ]] && echo " (forced)")"
+    echo "modem: $([[ $pow == modem ]] && echo up || echo "down (apollo-modem status)")"
+    echo "GeoClue agent: $agent"
+  fi
+}
+
+case ${1:-} in
+  on)
+    as_root on
+    install -d -m 755 "$STATE"
+    date -Is >"$ON"
+    geoclue_conf true
+    systemctl --global enable "$AGENT"
+    # the modem may come up later: apollo-modem start unlocks it then
+    if [[ $(powered) == modem ]]; then unlock || true; fi
+    ;;
+  off)
+    as_root off
+    rm -f "$ON"
+    systemctl stop "$FORCE" 2>/dev/null || true
+    mmcli -m any --location-disable-gps-nmea --location-disable-gps-raw >/dev/null 2>&1 || true
+    geoclue_conf false
+    systemctl --global disable "$AGENT"
+    ;;
+  force)
+    as_root force
+    [[ -f $ON ]] || { echo "omamobile-gnss: Location is off (omamobile-gnss on)" >&2; exit 1; }
+    systemctl start "$FORCE"
+    ;;
+  unforce)
+    as_root unforce
+    systemctl stop "$FORCE"
+    ;;
+  unlock)
+    [[ $EUID == 0 ]] || { echo "omamobile-gnss: run as root" >&2; exit 1; }
+    unlock
+    ;;
+  status) status "${2:-}" ;;
+  *) usage ;;
+esac

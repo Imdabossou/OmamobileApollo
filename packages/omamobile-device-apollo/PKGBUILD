@@ -10,13 +10,14 @@ license=(MIT)
 depends=('mesa>=1:26.3' vulkan-freedreno bash systemd omamobile-keyring alsa-ucm-conf alsa-utils linux-firmware-qcom
          linux-firmware-atheros python device-mapper lz4 util-linux
          # from Arch Linux ARM, for call audio and the sensors (off until switched on)
-         callaudiod iio-sensor-proxy)
+         callaudiod iio-sensor-proxy geoclue)
 optdepends=('qrtr: the modem (apollo-modem)' 'tqftpserv: the modem (apollo-modem)'
             'modemmanager: calls, texts and mobile data'
             'hexagonrpc: the sensors (apollo-sensors)')
 provides=(omamobile-device)
-conflicts=(omamobile-device)
-backup=(etc/pacman.d/omamobile-mirrorlist)
+# this package has its own omamobile-gnss (the Location switch, GPS in the modem)
+conflicts=(omamobile-device omamobile-gnss)
+backup=(etc/pacman.d/omamobile-mirrorlist etc/geoclue/conf.d/90-omamobile-apollo.conf)
 
 build() {
   gcc -nostdlib -static -ffreestanding -fno-stack-protector \
@@ -47,6 +48,14 @@ package() {
   install -Dm755 -t "$pkgdir/usr/bin" "$s/bin/apollo-sensors" "$s/bin/apollo-driver"
   ln -s apollo-driver "$pkgdir/usr/bin/apollo-vibration"
   ln -s apollo-driver "$pkgdir/usr/bin/apollo-nfc"
+  # Location: the same switch, units and polkit rule as Omamobile's omamobile-gnss
+  install -Dm755 "$s/bin/omamobile-gnss" "$pkgdir/usr/bin/omamobile-gnss"
+  install -Dm644 "$s/geoclue/90-omamobile-apollo.conf" "$pkgdir/etc/geoclue/conf.d/90-omamobile-apollo.conf"
+  install -Dm644 "$s/polkit/50-omamobile-gnss.rules" "$pkgdir/usr/share/polkit-1/rules.d/50-omamobile-gnss.rules"
+  install -Dm644 -t "$pkgdir/usr/lib/systemd/user" "$s/systemd/user/omamobile-geoclue-agent.service"
+  # geoclue's XDG autostart of its demo agent would run whatever the switch
+  # says: mask the unit the generator makes of it (as omamobile-gnss does)
+  ln -s /dev/null "$pkgdir/usr/lib/systemd/user/app-geoclue\\x2ddemo\\x2dagent@autostart.service"
   install -Dm644 -t "$pkgdir/usr/share/alsa/ucm2/Xiaomi/apollo" "$s"/ucm2/*.conf
   install -d "$pkgdir/usr/share/alsa/ucm2/conf.d/sm8250" "$u/multi-user.target.wants"
   ln -s ../../Xiaomi/apollo/apollo.conf "$pkgdir/usr/share/alsa/ucm2/conf.d/sm8250/Xiaomi Mi 10T.conf"

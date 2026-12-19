@@ -72,13 +72,18 @@ Each is off in the image and gets switched on one per boot, on the phone.
 | Sensors | SLPI enabled in the DT without its firmware; first boot stages the firmware and the vendor sensor configuration; `hexagonrpcd` (tree in `/var/lib/omamobile-apollo/sensors`, registry copied from persist), iio-sensor-proxy with libssc | `apollo-sensors enable` |
 | Vibration | AW8697 on i2c11 0x5a (reset gpio 130, irq gpio 129) driven by the pmOS tree's `aw8695-haptics`, as on the OnePlus 8T, with Xiaomi's values; module blacklisted; feedbackd rule | `apollo-vibration enable` |
 | NFC (a try) | SN100U on i2c1 0x28 with mainline `nxp-nci` on Xiaomi's pins, as the OnePlus 8T does; module blacklisted; neard | `apollo-nfc enable` |
+| GPS | in the SDX55M: GeoClue's modem source reads it through ModemManager while an app wants an exact position; `omamobile-gnss` (the quick settings' Location tile, same commands as Omamobile's) turns that source and the GeoClue agent on and unlocks the modem's GPS engine (QMI LOC Set Engine Lock: none, kept in the EFS copies), at once and at every modem start | the Location tile, or `omamobile-gnss on` (needs the modem on) |
 | Clock across restarts | the PM8150 RTC can't be set from Linux; `apollo-rtc` keeps the offset on userdata (saved at network sync, hourly, at shutdown) | `systemctl enable apollo-rtc.service` |
 
 Still missing: proximity (Elliptic Labs ultrasound: proprietary, so the
 screen has to go off in a call another way), fingerprint (goodix/fpc) and
-camera. GPS should follow the modem: the S20 FE gets it from the same SDX55M
-through ModemManager's QMI LOC once the engine lock is cleared
-(`omamobile-gnss`).
+camera.
+
+GPS, to check on the phone: ModemManager only offers location while the
+modem is enabled, so with no SIM there may be no GPS; the first fix is a cold
+start (no assistance data yet: no time injection, XTRA or SUPL), so test it
+outdoors and allow several minutes; `omamobile-gnss force` then
+`mmcli -m any --location-get` shows the NMEA without an app.
 
 Not yet done against the other port: tqftpserv's "unlink" option. Upstream
 ignores it and opens the file for writing instead; if the journal shows the

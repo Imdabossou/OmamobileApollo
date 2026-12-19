@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# Keeps the modem's GPS giving NMEA with no app ("omamobile-gnss force"), for
+# tests: mmcli -m any --location-get. Stopping it turns the modem's GPS off,
+# also under an app using it (GeoClue turns it on again at its next request).
+[Unit]
+Description=Omamobile GPS, kept running
+After=ModemManager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/mmcli -m any --location-enable-gps-nmea --location-enable-gps-raw
+ExecStop=-/usr/bin/mmcli -m any --location-disable-gps-nmea --location-disable-gps-raw

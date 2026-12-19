@@ -62,12 +62,12 @@ grep -q '^blacklist nxp_nci_i2c$' modprobe.d/omamobile-apollo-nfc.conf
 echo ok storage
 # The modem never writes a partition: no setrw, nothing opened on /dev for
 # writing but its own port, and the EFS sync writes only into its directory
-! grep -nE 'setrw|of=/dev|>\s*"?\$d"?\b|>\s*/dev/sd' bin/apollo-modem
-! grep -nE 'by-partlabel|/dev/sd|/sys/class/block' bin/apollo-efs-sync
+! grep -nE 'setrw|of=/dev|>\s*"?\$d"?\b|>\s*/dev/sd' bin/apollo-modem || exit 1
+! grep -nE 'by-partlabel|/dev/sd|/sys/class/block' bin/apollo-efs-sync || exit 1
 grep -q 'ReadWritePaths=/var/lib/omamobile-apollo/modem/efs' systemd/apollo-efs-sync.service
 grep -q 'ProtectSystem=strict' systemd/apollo-efs-sync.service
 # shipped off: nothing modem-related is enabled by the package
-! grep -n 'apollo-modem\|apollo-efs-sync\|tqftpserv\|ModemManager' <(sed -n '/for w in/,/done/p' PKGBUILD)
+! grep -n 'apollo-modem\|apollo-efs-sync\|tqftpserv\|ModemManager' <(sed -n '/for w in/,/done/p' PKGBUILD) || exit 1
 python3 -I - bin/apollo-efs-sync <<'PY'
 import importlib.machinery, importlib.util, os, sys, tempfile
 sys.dont_write_bytecode = True
@@ -89,3 +89,56 @@ assert open(p, "rb").read() == b"B" * 16 + b"A" * 48
 assert sorted(os.listdir(d)) == ["m9kefs1", "m9kefs1.prev"]
 PY
 echo ok modem
+# The Location switch (omamobile-gnss), with stand-ins for systemctl, mmcli,
+# qrtr-lookup and the QRTR sender, as root in a user namespace
+t=$(mktemp -d)
+mkdir "$t/bin"
+cat >"$t/bin/systemctl" <<'SH'
+#!/bin/sh
+echo "systemctl $*" >>"$T/log"
+case "$*" in *is-enabled*omamobile-geoclue-agent*) [ -f "$T/agent" ] && echo enabled || echo disabled ;; esac
+case "$*" in "--global enable"*) touch "$T/agent" ;; "--global disable"*) rm -f "$T/agent" ;; esac
+exit 0
+SH
+cat >"$t/bin/mmcli" <<'SH'
+#!/bin/sh
+echo "mmcli $*" >>"$T/log"
+echo "  Location | capabilities: 3gpp-lac-ci, gps-raw, gps-nmea"
+echo "           |      enabled: 3gpp-lac-ci${MM_GPS:+, gps-nmea}"
+SH
+cat >"$t/bin/qrtr-lookup" <<'SH'
+#!/bin/sh
+echo "  Service Version Instance Node  Port"
+[ -n "$LOC" ] && echo "       16       2        0    3     5 Location service"
+exit 0
+SH
+cat >"$t/bin/qrtr-seq" <<'SH'
+#!/bin/sh
+echo "qrtr-seq $*" >>"$T/log"
+echo "msg 0x003a:"
+echo "   TLV 0x02: ${RESULT:-00000000}"
+SH
+chmod +x "$t/bin/"*
+g() { T=$t PATH=$t/bin:$PATH OMAMOBILE_GNSS_STATE=$t/state OMAMOBILE_GNSS_GEOCLUE_CONF=$t/conf.d/95.conf \
+      OMAMOBILE_GNSS_QRTR_SEQ=$t/bin/qrtr-seq OMAMOBILE_GNSS_WAIT=1 unshare -r bash bin/omamobile-gnss "$@"; }
+[[ $(g status --json) == '{"location":"off","running":"no","forced":"no","powered":"no","agent":"off","lto_age_hours":"none","installed":true}' ]]
+g on
+[[ -f $t/state/enabled ]]
+grep -qx 'enable=true' "$t/conf.d/95.conf"
+grep -q 'try-restart geoclue.service' "$t/log"
+[[ $(g status --json) == '{"location":"on","running":"no","forced":"no","powered":"no","agent":"on","lto_age_hours":"none","installed":true}' ]]
+[[ $(MM_GPS=1 g status --json) == *'"running":"yes"'* ]]
+! g unlock 2>/dev/null || exit 1                                  # no LOC service yet
+[[ $(LOC=1 g unlock) == "GPS engine unlocked" ]]
+grep -q 'qrtr-seq 3 16 003a:01040001000000' "$t/log"   # Set Engine Lock: none
+! LOC=1 RESULT=01000400 g unlock 2>/dev/null || exit 1            # refused by the modem
+g off
+[[ ! -f $t/state/enabled ]]
+grep -qx 'enable=false' "$t/conf.d/95.conf"
+grep -q 'location-disable-gps-nmea' "$t/log"
+[[ $(g status --json) == *'"location":"off"'*'"agent":"off"'* ]]
+! g force 2>/dev/null || exit 1                                   # Location off: refused
+# shipped off: GeoClue's modem source is off until the switch writes its file
+grep -A1 -x '\[modem-gps\]' geoclue/90-omamobile-apollo.conf | grep -qx 'enable=false'
+rm -r "$t"
+echo ok location

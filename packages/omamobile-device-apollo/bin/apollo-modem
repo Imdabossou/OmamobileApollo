@@ -26,6 +26,7 @@ EFS=$STATE/efs
 ON=$STATE/enabled
 PCI=/sys/bus/pci/devices/0002:01:00.0
 QRTR_SEQ=/usr/lib/omamobile-apollo/apollo-qrtr-seq
+GNSS_ON=/var/lib/omamobile-apollo/gnss/enabled
 UNITS="apollo-modem.service apollo-efs-sync.service tqftpserv.service ModemManager.service"
 
 die() { printf 'apollo-modem: %s\n' "$*" >&2; exit 1; }
@@ -135,6 +136,9 @@ start() {
   echo on >"$PCI/power/control"
   ip link set mhi_hwip0 up
   ims &
+  # Location on: unlock the modem's GPS engine once its LOC service is up
+  [[ -f $GNSS_ON ]] && /usr/bin/omamobile-gnss unlock &
+  return 0
 }
 
 # VoLTE: with 3G gone, calls need the modem's IMS. Pin the voice domain to
@@ -148,7 +152,9 @@ ims() {
     sleep 1
   done
   "$QRTR_SEQ" 3 3 0033:23040003000000 >/dev/null 2>&1 || true
-  if "$QRTR_SEQ" 3 18 0098:01040000000000 0090 2>/dev/null | grep -q "TLV 0x19: 00"; then
+  local out
+  out=$("$QRTR_SEQ" 3 18 0098:01040000000000 0090 2>/dev/null) || out=
+  if grep -q "TLV 0x19: 00" <<<"$out"; then
     "$QRTR_SEQ" 3 18 0098:01040000000000 008f:18010001 >/dev/null 2>&1 || true
     "$QRTR_SEQ" 3 2 002e:01010001 >/dev/null 2>&1 || true
     sleep 2

@@ -9,8 +9,8 @@
 #   apollo-sensors status | enable | disable
 #
 # enable installs the DSP firmware, builds hexagonrpcd's tree in ROOT (the
-# vendor configuration, plus the factory sensor registry copied from persist,
-# mounted read-only) and starts the DSP. disable removes the firmware again;
+# vendor configuration, plus the factory sensor registry copied from persist
+# with debugfs: persist is never mounted) and starts the DSP. disable removes the firmware again;
 # the DSP stops now or at the next restart.
 set -euo pipefail
 STAGED=/var/lib/omamobile-apollo/staged
@@ -45,24 +45,26 @@ enable() {
   r=$(slpi) || die "no sensor DSP in the device tree"
   rm -rf "$ROOT.new"
   install -d -m 755 "$ROOT.new/sensors/registry"
-  cp -r "$STAGED/sensors/config" "$STAGED/sensors/sns_reg.conf" "$ROOT.new/sensors/"
+  cp -R "$STAGED/sensors/config" "$STAGED/sensors/sns_reg.conf" "$ROOT.new/sensors/"
   ln -s /sys/devices/soc0 "$ROOT.new/socinfo"
-  # the factory registry (calibration) from persist, read-only
-  local mnt d
-  mnt=$(mktemp -d)
-  d=$(/usr/bin/omamobile-apollo-firmware --part persist)
-  if mount -t ext4 -o ro,noload,nodev,nosuid,noexec "$d" "$mnt"; then
-    if [[ -d $mnt/sensors/registry ]]; then
-      cp -r "$mnt/sensors/registry/." "$ROOT.new/sensors/registry/"
+  # the factory registry (calibration) from persist, read with debugfs
+  # (persist is never mounted)
+  local tmp d
+  tmp=$(mktemp -d)
+  if ! d=$(/usr/bin/omamobile-apollo-firmware --part persist); then
+    echo "no persist partition: going on without its sensor registry"
+  elif ! command -v debugfs >/dev/null; then
+    echo "no debugfs (e2fsprogs): going on without the sensor registry"
+  else
+    debugfs -R "rdump /sensors/registry $tmp" "$d" >/dev/null 2>&1 || true
+    if [[ -d $tmp/registry ]]; then
+      cp -R "$tmp/registry/." "$ROOT.new/sensors/registry/"
       echo "copied the sensor registry from persist"
     else
       echo "persist has no sensor registry: the DSP builds one from the configuration"
     fi
-    umount "$mnt"
-  else
-    echo "couldn't mount persist: going on without its sensor registry"
   fi
-  rmdir "$mnt"
+  rm -rf -- "$tmp"
   chmod -R a+rX "$ROOT.new"
   date -Is >"$ROOT.new/enabled"
   rm -rf "$ROOT"

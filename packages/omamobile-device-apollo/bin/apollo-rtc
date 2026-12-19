@@ -27,11 +27,15 @@ restore)
 	case $off in '' | *[!0-9-]*) echo "apollo-rtc: bad offset '$off'" >&2; exit 0 ;; esac
 	r=$(rtc) || exit 0
 	t=$((r + off))
-	# never back in time: an older offset can't beat a clock already later
+	# never back in time: an older offset can't beat a clock already later.
+	# Only a time set here counts as known good: a later clock is just
+	# systemd's floor (last shutdown or build), not worth saving
 	if [ "$t" -gt "$(date +%s)" ]; then
-		date -s "@$t" >/dev/null && echo "apollo-rtc: time set to $(date -Is)"
+		date -s "@$t" >/dev/null && echo "apollo-rtc: time set to $(date -Is)" &&
+			mkdir -p "${GOOD%/*}" && : >"$GOOD"
+	else
+		echo "apollo-rtc: the clock is already later than the RTC and offset; left as it is"
 	fi
-	mkdir -p "${GOOD%/*}" && : >"$GOOD"
 	;;
 save)
 	if [ ! -e "$GOOD" ] && [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" != yes ]; then

@@ -28,14 +28,19 @@ if [[ $(cat "$src/.apollo-patched" 2>/dev/null) != "$patches" ]]; then
   echo 'obj-m += fpc1020-tee.o' >> "$src/drivers/misc/Makefile"
   echo "$patches" > "$src/.apollo-patched"
 fi
-# Copied every time (only when changed), so an edit here reaches the build
-cp -u "$here"/sm8250-xiaomi-apollo*.dts* "$src/arch/arm64/boot/dts/qcom/"
-cp -u "$here/panel-novatek-nt36675.c" "$src/drivers/gpu/drm/panel/"
-cp -u "$here/sdx55m-pon.c" "$src/drivers/soc/qcom/"
-cp -u "$here/mhi_sahara.c" "$src/drivers/bus/mhi/host/"
-cp -u "$here/q6afe-mius.c" "$src/sound/soc/qcom/qdsp6/"
-cp -u "$here/qseecom-user.c" "$src/drivers/firmware/qcom/"
-cp -u "$here/fpc1020-tee.c" "$src/drivers/misc/"
+# Copied every time their contents differ (not by date: a newer file in the
+# tree must not win), so an edit here reaches the build
+sync_in() { # FILE... DIR
+  local f d=${!#}
+  for f in "${@:1:$#-1}"; do cmp -s "$f" "$d/${f##*/}" || cp "$f" "$d/"; done
+}
+sync_in "$here"/sm8250-xiaomi-apollo*.dts* "$src/arch/arm64/boot/dts/qcom"
+sync_in "$here/panel-novatek-nt36675.c" "$src/drivers/gpu/drm/panel"
+sync_in "$here/sdx55m-pon.c" "$src/drivers/soc/qcom"
+sync_in "$here/mhi_sahara.c" "$src/drivers/bus/mhi/host"
+sync_in "$here/q6afe-mius.c" "$src/sound/soc/qcom/qdsp6"
+sync_in "$here/qseecom-user.c" "$src/drivers/firmware/qcom"
+sync_in "$here/fpc1020-tee.c" "$src/drivers/misc"
 mk() { make -C "$src" ARCH=arm64 LLVM=1 O="$out" "$@"; }
 cp "$here/config.base" "$out/.config"
 (cd "$src" && scripts/kconfig/merge_config.sh -m -O "$out" "$out/.config" "$here/apollo.config")

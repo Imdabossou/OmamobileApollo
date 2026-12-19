@@ -289,6 +289,9 @@ def main():
         log("restarting once, so the drivers start with their firmware")
         subprocess.run(["systemctl", "reboot", "--no-block"])
         time.sleep(90)  # hold the units ordered after this one until the restart
+    elif a.boot and copied:
+        # the one restart is used up (an upgrade with new firmware): say so
+        log("new firmware copied: restart the phone for the drivers to use it")
     # A failure is in the log and tried again next boot; it must not fail the boot
     return 0 if a.boot else int(bool(failed))
 

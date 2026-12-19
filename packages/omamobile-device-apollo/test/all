@@ -68,6 +68,9 @@ grep -qx 'ConditionPathExists=/etc/modprobe.d/omamobile-apollo-fingerprint.conf'
 ! grep -n 'apollo-fingerprint' <(sed -n '/for w in omamobile-apollo-firmware/,/done/p' PKGBUILD) || exit 1
 grep -q 'dmsetup create --readonly' bin/apollo-fingerprint
 ! grep -nE 'mount.*(\$persist|part persist)|of=/dev|setrw|blockdev' bin/apollo-fingerprint || exit 1
+# the sensors read persist with debugfs too: never mounted
+! grep -nE '^[^#]*mount ' bin/apollo-sensors || exit 1
+grep -q 'debugfs -R "rdump /sensors/registry' bin/apollo-sensors
 grep -q 'opts=ro,nodev,nosuid' bin/apollo-fingerprint
 grep -q '\[\[ -e \$QSEECOMD_GATE \]\] && start_qseecomd' bin/apollo-fingerprint
 # the APEX payload's byte range inside its zip

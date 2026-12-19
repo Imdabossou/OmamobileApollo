@@ -208,6 +208,22 @@ assert ('/', [('loaded', '1')]) not in c2.set, c2.set   # loaded=1 is not set wh
 PY
 pass "registry: a refused owner script is skipped, a refused stock script stops the load"
 
+# hyprctl: a missing or hung binary gives a failed result, never an exception
+PYTHONPATH=lib python3 - "$tmp" <<'PY' || fail "hyprctl timeout and OSError"
+import os, subprocess, sys
+import autorotate as a
+os.environ['PATH'] = sys.argv[1]            # no hyprctl on PATH: OSError
+r = a.hyprctl('monitors')
+assert r.returncode == 1 and r.stdout == '', r
+def hung(*args, **kw):
+    assert kw.get('timeout') == 5, kw
+    raise subprocess.TimeoutExpired(args[0], kw['timeout'])
+subprocess.run = hung
+r = a.hyprctl('eval', 'x')
+assert r.returncode == 1 and 'timed out' in r.stderr, r
+PY
+pass "hyprctl timeout and OSError"
+
 # D-Bus round trip on a private session bus: test backend -> autorotate (dry run)
 if command -v dbus-run-session >/dev/null; then
   # A private state directory: the user's own rotation lock must not apply

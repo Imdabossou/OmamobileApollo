@@ -1,0 +1,92 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# apollo-sensors: switch the Mi 10T's sensors (accelerometer for rotation,
+# light, ...) on or off. They run on the sensor DSP (SLPI); hexagonrpcd
+# serves it its configuration and iio-sensor-proxy reads the sensors through
+# libssc. Shipped off: the first boot stages the DSP's firmware and the
+# vendor's sensor configuration under STAGED, nothing more.
+#
+#   apollo-sensors status | enable | disable
+#
+# enable installs the DSP firmware, builds hexagonrpcd's tree in ROOT (the
+# vendor configuration, plus the factory sensor registry copied from persist,
+# mounted read-only) and starts the DSP. disable removes the firmware again;
+# the DSP stops now or at the next restart.
+set -euo pipefail
+STAGED=/var/lib/omamobile-apollo/staged
+ROOT=/var/lib/omamobile-apollo/sensors
+ON=$ROOT/enabled
+FW=/usr/lib/firmware/updates/qcom/sm8250/xiaomi/apollo
+
+die() { printf 'apollo-sensors: %s\n' "$*" >&2; exit 1; }
+
+slpi() {
+  local r
+  for r in /sys/class/remoteproc/remoteproc*; do
+    [[ $(cat "$r/name" 2>/dev/null) == *5c00000* ]] && { echo "$r"; return; }
+  done
+  return 1
+}
+
+status() {
+  [[ -f $ON ]] && echo "sensors: switched on" || echo "sensors: off"
+  local r
+  if r=$(slpi); then echo "sensor DSP: $(cat "$r/state")"; else echo "sensor DSP: not in the device tree"; fi
+  [[ -e /dev/fastrpc-sdsp ]] && echo "fastrpc: /dev/fastrpc-sdsp" || echo "fastrpc: none"
+  systemctl is-active hexagonrpcd-sdsp.service iio-sensor-proxy.service 2>/dev/null |
+    paste -d' ' <(printf '%s\n' hexagonrpcd-sdsp iio-sensor-proxy) - || true
+}
+
+enable() {
+  [[ $EUID == 0 ]] || die "run as root"
+  [[ -f $STAGED/slpi/slpi.mdt ]] || die "no staged sensor DSP firmware (omamobile-apollo-firmware --force)"
+  [[ -f $STAGED/sensors/sns_reg.conf ]] || die "no staged sensor configuration (omamobile-apollo-firmware --force)"
+  rm -rf "$ROOT.new"
+  install -d -m 755 "$ROOT.new/sensors/registry"
+  cp -r "$STAGED/sensors/config" "$STAGED/sensors/sns_reg.conf" "$ROOT.new/sensors/"
+  ln -s /sys/devices/soc0 "$ROOT.new/socinfo"
+  # the factory registry (calibration) from persist, read-only
+  local mnt d
+  mnt=$(mktemp -d)
+  d=$(/usr/bin/omamobile-apollo-firmware --part persist)
+  if mount -t ext4 -o ro,noload,nodev,nosuid,noexec "$d" "$mnt"; then
+    if [[ -d $mnt/sensors/registry ]]; then
+      cp -r "$mnt/sensors/registry/." "$ROOT.new/sensors/registry/"
+      echo "copied the sensor registry from persist"
+    else
+      echo "persist has no sensor registry: the DSP builds one from the configuration"
+    fi
+    umount "$mnt"
+  else
+    echo "couldn't mount persist: going on without its sensor registry"
+  fi
+  rmdir "$mnt"
+  chmod -R a+rX "$ROOT.new"
+  date -Is >"$ROOT.new/enabled"
+  rm -rf "$ROOT"
+  mv "$ROOT.new" "$ROOT"
+  install -d "$FW"
+  install -m 644 "$STAGED"/slpi/* "$FW/"
+  local r
+  r=$(slpi) || die "no sensor DSP in the device tree"
+  [[ $(cat "$r/state") == running ]] || echo start >"$r/state"
+  echo "switched on: the sensor DSP is $(cat "$r/state")"
+}
+
+disable() {
+  [[ $EUID == 0 ]] || die "run as root"
+  rm -f "$ON" "$FW"/slpi.* "$FW"/slpi*.jsn
+  systemctl stop hexagonrpcd-sdsp.service iio-sensor-proxy.service 2>/dev/null || true
+  local r
+  if r=$(slpi) && [[ $(cat "$r/state") == running ]]; then
+    echo stop >"$r/state" || echo "the DSP stops at the next restart"
+  fi
+  echo "switched off"
+}
+
+case ${1:-status} in
+  status) status ;;
+  enable) enable ;;
+  disable) disable ;;
+  *) die "usage: apollo-sensors status | enable | disable" ;;
+esac

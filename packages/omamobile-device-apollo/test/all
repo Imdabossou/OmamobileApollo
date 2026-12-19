@@ -4,8 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 bash -n PKGBUILD
-for f in bin/apollo-amp-tune bin/apollo-speaker-cal bin/apollo-rtc bin/*-display-wait reboot; do sh -n "$f"; done
-bash -n bin/apollo-modem
+for f in bin/apollo-amp-tune bin/apollo-speaker-cal bin/apollo-rtc bin/apollo-driver bin/*-display-wait reboot; do sh -n "$f"; done
+for f in bin/apollo-modem bin/apollo-sensors; do bash -n "$f"; done
 python3 -I -m py_compile bin/apollo-efs-sync bin/apollo-qrtr-seq bin/apollo-voicecal 2>&1 && rm -rf bin/__pycache__
 echo ok scripts
 python3 -I - bin/omamobile-apollo-firmware <<'PY'
@@ -57,6 +57,8 @@ grep -q 'opts = "ro,nodev,nosuid,noexec"' bin/omamobile-apollo-firmware
 grep -q '"create", "--readonly"' bin/omamobile-apollo-firmware
 grep -q 'mount -t ext4 -o ro,noload' bin/apollo-speaker-cal
 grep -q 'blacklist sdx55m_pon' modprobe.d/omamobile-apollo.conf
+grep -q '^blacklist aw8695_haptics$' modprobe.d/omamobile-apollo-vibration.conf
+grep -q '^blacklist nxp_nci_i2c$' modprobe.d/omamobile-apollo-nfc.conf
 echo ok storage
 # The modem never writes a partition: no setrw, nothing opened on /dev for
 # writing but its own port, and the EFS sync writes only into its directory

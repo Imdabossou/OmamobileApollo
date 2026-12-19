@@ -723,6 +723,69 @@
 	status = "okay";
 };
 
+/*
+ * The sensor DSP (accelerometer, light, ...). Its firmware is installed only
+ * when the sensors are switched on (apollo-sensors enable); until then the
+ * remoteproc finds no firmware and stays offline.
+ */
+&slpi {
+	firmware-name = "qcom/sm8250/xiaomi/apollo/slpi.mdt";
+	status = "okay";
+};
+
+/*
+ * NFC: NXP SN100U, on the pins Xiaomi's overlay gives its nq@28 (irq 111,
+ * ven 83, firm 110). Mainline nxp-nci doesn't list the SN100 family; the
+ * OnePlus 8T drives its NFC on the same pins with it, so try. The module is
+ * blacklisted until switched on (apollo-nfc enable).
+ */
+&i2c1 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	nfc@28 {
+		compatible = "nxp,nxp-nci-i2c";
+		reg = <0x28>;
+		interrupts-extended = <&tlmm 111 IRQ_TYPE_LEVEL_HIGH>;
+		enable-gpios = <&tlmm 83 GPIO_ACTIVE_HIGH>;
+		firmware-gpios = <&tlmm 110 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+/*
+ * Vibration: Awinic AW8697 (aw8695-haptics). Values from Xiaomi's overlay
+ * (aw8697_haptic@5A): f0 1700, coefficient 260, calibration 7 %, drive
+ * level 0x26, f0 trace 9/3/1/31, BEMF 0x0008/0x03f8; boost, tset and
+ * r-spare as on the OnePlus 8T. The module is blacklisted until switched
+ * on (apollo-vibration enable).
+ */
+&i2c11 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	haptics@5a {
+		compatible = "awinic,aw8697";
+		reg = <0x5a>;
+		interrupts-extended = <&tlmm 129 IRQ_TYPE_EDGE_FALLING>;
+		reset-gpios = <&tlmm 130 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&haptics_int>;
+		awinic,f0-preset = <1700>;
+		awinic,f0-coefficient = <260>;
+		awinic,f0-calibration-percent = <7>;
+		awinic,drive-level = <0x26>;
+		awinic,f0-detection-play-time = <9>;
+		awinic,f0-detection-wait-time = <3>;
+		awinic,f0-detection-repeat = <1>;
+		awinic,f0-detection-trace = <31>;
+		awinic,boost-debug = /bits/ 8 <0x30 0xeb 0xd4>;
+		awinic,tset = /bits/ 8 <0x12>;
+		awinic,r-spare = /bits/ 8 <0x68>;
+		awinic,bemf-upper-threshold = <0x0008>;
+		awinic,bemf-lower-threshold = <0x03f8>;
+	};
+};
+
 &i2c3 {
 	clock-frequency = <400000>;
 	status = "okay";
@@ -931,6 +994,14 @@
 };
 
 &tlmm {
+	haptics_int: haptics-int-state {
+		pins = "gpio129";
+		function = "gpio";
+		drive-strength = <2>;
+		input-enable;
+		bias-pull-up;
+	};
+
 	rcv_amp_int: rcv-amp-int-state {
 		pins = "gpio112";
 		function = "gpio";

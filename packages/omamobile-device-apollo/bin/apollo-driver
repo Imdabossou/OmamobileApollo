@@ -1,0 +1,36 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# apollo-vibration | apollo-nfc  status | enable | disable
+# Drivers the Mi 10T ships with switched off: vibration (Awinic AW8697,
+# aw8695_haptics) and NFC (NXP SN100U, nxp_nci_i2c). Each module is
+# blacklisted by /usr/lib/modprobe.d/omamobile-apollo-FEATURE.conf; enable
+# overrides that with an empty file of the same name in /etc/modprobe.d.
+set -eu
+case ${0##*/} in
+apollo-vibration) feature=vibration mod=aw8695_haptics try="fftest, or feedbackd's fbcli -e phone-incoming-call" ;;
+apollo-nfc) feature=nfc mod=nxp_nci_i2c try="nfctool -l (neard), or dmesg | grep -i nci" ;;
+*) echo "call this as apollo-vibration or apollo-nfc" >&2; exit 2 ;;
+esac
+CONF=omamobile-apollo-$feature.conf
+ETC=/etc/modprobe.d/$CONF
+
+case ${1:-status} in
+status)
+	if [ -e "$ETC" ]; then echo "$feature: switched on"; else echo "$feature: off"; fi
+	if grep -qs "^$mod " /proc/modules; then echo "driver $mod: loaded"; else echo "driver $mod: not loaded"; fi
+	;;
+enable)
+	printf '# Switched on by %s (overrides /usr/lib/modprobe.d/%s)\n' "${0##*/}" "$CONF" >"$ETC"
+	modprobe "$mod"
+	echo "switched on; try: $try"
+	;;
+disable)
+	rm -f "$ETC"
+	modprobe -r "$mod" 2>/dev/null || echo "the driver unloads at the next restart"
+	echo "switched off"
+	;;
+*)
+	echo "usage: ${0##*/} status | enable | disable" >&2
+	exit 2
+	;;
+esac

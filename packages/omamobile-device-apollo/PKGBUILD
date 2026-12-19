@@ -10,7 +10,8 @@ license=(MIT)
 depends=('mesa>=1:26.3' vulkan-freedreno bash systemd omamobile-keyring alsa-ucm-conf alsa-utils linux-firmware-qcom
          linux-firmware-atheros python device-mapper lz4 util-linux)
 optdepends=('qrtr: the modem (apollo-modem)' 'tqftpserv: the modem (apollo-modem)'
-            'modemmanager: calls, texts and mobile data')
+            'modemmanager: calls, texts and mobile data'
+            'hexagonrpc: the sensors (apollo-sensors)' 'iio-sensor-proxy: the sensors (apollo-sensors)')
 provides=(omamobile-device)
 conflicts=(omamobile-device)
 backup=(etc/pacman.d/omamobile-mirrorlist)
@@ -34,12 +35,16 @@ package() {
   install -Dm644 "$s/sshd.sysusers" "$pkgdir/usr/lib/sysusers.d/omamobile-sshd.conf"
   install -Dm644 "$s/omamobile-mirrorlist" "$pkgdir/etc/pacman.d/omamobile-mirrorlist"
   install -Dm644 -t "$pkgdir/usr/lib/udev/rules.d" "$s"/udev/*.rules
-  install -Dm644 "$s/modprobe.d/omamobile-apollo.conf" "$pkgdir/usr/lib/modprobe.d/omamobile-apollo.conf"
+  install -Dm644 -t "$pkgdir/usr/lib/modprobe.d" "$s"/modprobe.d/*.conf
   install -Dm644 -t "$u" "$s"/systemd/*.service "$s"/systemd/*.path "$s"/systemd/*.timer
   install -Dm644 "$s/systemd/10-omamobile-apollo.conf" "$u/display-manager.service.d/10-omamobile-apollo.conf"
   install -Dm644 "$s/systemd/plymouth-start/10-omamobile-apollo.conf" "$u/plymouth-start.service.d/10-omamobile-apollo.conf"
   install -Dm644 "$s/systemd/tqftpserv/10-apollo.conf" "$u/tqftpserv.service.d/10-apollo.conf"
   install -Dm644 "$s/systemd/rmtfs/10-apollo.conf" "$u/rmtfs.service.d/10-apollo.conf"
+  install -Dm644 "$s/systemd/hexagonrpcd-sdsp/10-apollo.conf" "$u/hexagonrpcd-sdsp.service.d/10-apollo.conf"
+  install -Dm755 -t "$pkgdir/usr/bin" "$s/bin/apollo-sensors" "$s/bin/apollo-driver"
+  ln -s apollo-driver "$pkgdir/usr/bin/apollo-vibration"
+  ln -s apollo-driver "$pkgdir/usr/bin/apollo-nfc"
   install -Dm644 -t "$pkgdir/usr/share/alsa/ucm2/Xiaomi/apollo" "$s"/ucm2/*.conf
   install -d "$pkgdir/usr/share/alsa/ucm2/conf.d/sm8250" "$u/multi-user.target.wants"
   ln -s ../../Xiaomi/apollo/apollo.conf "$pkgdir/usr/share/alsa/ucm2/conf.d/sm8250/Xiaomi Mi 10T.conf"

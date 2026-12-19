@@ -4,12 +4,13 @@
 
 Everything is opened read-only. Sources, as in Clap404/pmos-xiaomi-apollo,
 whose xiaomi-apollo-firmware this derives from:
-  modem (vfat)       audio DSP; the SDX55M modem's images and its MPSS
+  modem (vfat)       audio DSP, sensor DSP (staged); the SDX55M modem's images and its MPSS
                      configuration (modem_pr), staged for when the modem is
                      switched on (apollo-modem)
   bluetooth (vfat)   QCA6390 Bluetooth
   vendor (in super)  GPU zap shader, speaker amplifier firmware and tuning,
-                     call calibration (built by apollo-voicecal)
+                     call calibration (built by apollo-voicecal), sensor
+                     configuration (staged)
   recovery           Novatek touch firmware, inside Xiaomi's kernel
 Goes to /usr/lib/firmware/updates, which the kernel searches first.
 
@@ -21,11 +22,12 @@ once, so every driver starts with its firmware. A marker stops a loop.
 """
 import argparse, glob, hashlib, os, struct, subprocess, sys, tempfile, time, zlib
 
-VERSION = "3"
+VERSION = "4"
 FW = "/usr/lib/firmware/updates"
 BOARD = "qcom/sm8250/xiaomi/apollo"
 STATE = "/var/lib/omamobile"
 DELTAS = STATE + "/apollo-cirrus"
+STAGED = "/var/lib/omamobile-apollo/staged"
 STAMP = STATE + "/apollo-firmware.stamp"
 VOICECAL = "/usr/lib/omamobile-apollo/apollo-voicecal"
 REBOOTED = STATE + "/apollo-firmware.rebooted"
@@ -103,6 +105,10 @@ def from_modem():
         # tqftpserv looks for the files the modem asks for over QRTR.
         copy_tree(m + "/image/sdx55m", os.path.join(FW, "qcom/sdx55m"))
         copy_tree(m + "/image/modem_pr", os.path.join(FW, BOARD, "modem_pr"))
+        # The sensor DSP's firmware, staged outside the firmware paths:
+        # apollo-sensors enable installs it
+        for p in glob.glob(m + "/image/slpi.*") + glob.glob(m + "/image/slpi*.jsn"):
+            install(p, os.path.join(STAGED, "slpi", os.path.basename(p)))
 
 
 def copy_tree(src, dst):
@@ -179,6 +185,13 @@ def from_vendor():
                 install(fw + src, os.path.join(FW, "cirrus", dst))
             for p in glob.glob(fw + "*_delta.txt"):
                 install(p, os.path.join(DELTAS, os.path.basename(p)))
+            # The sensor DSP's configuration, which hexagonrpcd serves it
+            # (staged, inactive until apollo-sensors enable)
+            sns = m + "/etc/sensors/"
+            for p in glob.glob(sns + "config/*.json"):
+                install(p, os.path.join(STAGED, "sensors/config", os.path.basename(p)))
+            if os.path.exists(sns + "sns_reg_config"):
+                install(sns + "sns_reg_config", os.path.join(STAGED, "sensors/sns_reg.conf"))
             # The call calibration (voice-handset/-speaker.q6vr, which the
             # kernel's q6voice loads), built from the vendor's ACDB. Calls work
             # uncalibrated without it, so a failure here costs nothing else.

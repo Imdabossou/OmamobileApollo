@@ -7,6 +7,9 @@
 #   KERNEL_OUT=... [ROOT_IMG=rootfs.img] device/apollo/vm WORKDIR [qemu options]
 # STOCK: a directory with Xiaomi's NON-HLOS.bin, BTFM.bin, recovery.img and
 # super.raw.img (simg2img), so first boot copies the firmware as on the phone.
+# With STOCK the other NV partitions are there too, as 1 MiB stand-ins of
+# random bytes (kept in WORKDIR/nv), so apollo-modem enable can be tried
+# against a backup of them.
 # Console: the socket WORKDIR/serial, logged to serial.log. Extra kernel words: APPEND.
 set -euo pipefail
 O=${KERNEL_OUT:?}; W=${1:?a work directory}; shift
@@ -19,6 +22,11 @@ if [[ ! -f $disk ]]; then
     for p in modem:NON-HLOS.bin bluetooth:BTFM.bin recovery:recovery.img super:super.raw.img; do
       f=$STOCK/${p#*:}; [[ -f $f ]] || { echo "no $f" >&2; exit 1; }
       parts+=("${p%%:*} $(( ($(stat -c %s "$f") + 1048575) / 1048576 )) $f")
+    done
+    mkdir -p "$W/nv"
+    for n in modemst1 modemst2 fsg fsc mdm1m9kefs2 mdm1m9kefs3 mdm1m9kefsc mdmddr; do
+      [[ -f $W/nv/$n.img ]] || head -c 1048576 /dev/urandom >"$W/nv/$n.img"
+      parts+=("$n 1 $W/nv/$n.img")
     done
   fi
   total=2 table=$'label: gpt\n'

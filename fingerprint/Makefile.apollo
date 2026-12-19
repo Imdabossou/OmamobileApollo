@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: MIT
+# Builds apollo's (Xiaomi Mi 10T Pro) fingerprint chroot preload shim and
+# bridge with clang + lld against bionic's libc.so / libdl.so, taken from the
+# stock ROM's runtime APEX (never committed):
+#   make -f Makefile.apollo BIONIC=DIR   (DIR holds libc.so and libdl.so)
+# The shim is r8q's: logging, file-backed properties, ION on a dma-buf heap,
+# UFS queries for librpmb, SELinux stubs. Nothing in it is Samsung's but a
+# /sys/class/lcd remap apollo never touches.
+
+CLANG    ?= clang
+BIONIC   ?= ../out/fingerprint-bionic-apollo
+OUT      ?= ../packages/omamobile-device-apollo/prebuilt
+CFLAGS   ?= -O2
+WARN     := -Wall -Wextra -Werror
+
+LIBC     := $(BIONIC)/libc.so
+LIBDL    := $(BIONIC)/libdl.so
+
+CC       := $(CLANG) --target=aarch64-linux-android30 -fuse-ld=lld \
+	    -nostdinc -isystem $(shell $(CLANG) -print-resource-dir)/include
+
+all: $(OUT)/omamobile-fp-shim-apollo.so $(OUT)/omamobile-fp-bridge-apollo
+
+$(OUT)/omamobile-fp-shim-apollo.so: shim/omamobile-fp-shim-r8q.c bionic-min.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) $(WARN) -fPIC -fvisibility=hidden -shared -nostdlib \
+		-Wl,--no-undefined -Wl,-soname,omamobile-fp-shim-apollo.so \
+		-o $@ $< $(LIBC) $(LIBDL)
+
+$(OUT)/omamobile-fp-bridge-apollo: bridge/omamobile-fp-bridge-apollo.c bionic-min.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) $(WARN) -fPIE -pie -nostdlib -fno-stack-protector \
+		-Wl,--dynamic-linker=/system/bin/linker64 -Wl,-z,now \
+		-Wl,-z,relro -Wl,--hash-style=gnu -Wl,--no-undefined \
+		-o $@ $< $(LIBC) $(LIBDL)
+
+clean:
+	rm -rf $(OUT)
+
+.PHONY: all clean

@@ -9,7 +9,9 @@ the Omamobile project, and it has not run on a real phone yet.
 - Unlike Omamobile, it replaces Android: this phone has one set of boot
   partitions. It writes only `boot` and `userdata`, and never the radio,
   calibration or bootloader partitions.
-- The modem stays off for now, so no calls or mobile data.
+- Calls, texts and mobile data are planned. The modem is switched off until a
+  checked backup of its identity and calibration partitions is kept off the
+  phone, because it writes to them when it runs.
 
 Everything else in this repository is Omamobile's own, as of the commit this
 port is built on. Omamobile's README follows.

@@ -1,6 +1,6 @@
 # Omamobile for the Xiaomi Mi 10T Pro
 
-**An unofficial port of [Omamobile](https://github.com/derekross/omamobile) to the
+**An unofficial port of [Omamobile](https://github.com/omamobile/omamobile) to the
 Xiaomi Mi 10T and Mi 10T Pro (`apollo`, Snapdragon 865).** It is not part of
 the Omamobile project, and it has not run on a real phone yet.
 

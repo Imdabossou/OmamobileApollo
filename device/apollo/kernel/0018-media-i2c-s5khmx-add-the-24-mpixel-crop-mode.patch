@@ -1,0 +1,430 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 16:23:42 +0000
+Subject: [PATCH] media: i2c: s5khmx: add the 24 Mpixel crop mode and fix frame
+ timing
+
+Bring back the full-resolution 5760x4320 centre crop, the mode the stock
+camera uses for 2x zoom. Its register table is the one in royka1's
+e58cdbfe69 and matches the stock sensor module's mode table entry for
+entry. Each mode now carries its analogue crop, so the selection API
+reports where in the 12048x9040 array the image comes from.
+
+The crop is offered only with full_res_crop=1: it is the largest size,
+so libcamera's simple pipeline would otherwise make a 2x zoomed view
+its default, and its 880 Msym/s link rate has not run on the phone.
+A mode is also offered only if the DT lists its link rate, and with
+two modes an active format change is refused while streaming.
+
+Frame timing was worked out from the rate on the link, which is not
+what the line length register counts in. Report the pixel array rate
+from the PLL settings instead: the binned mode then reads 30.06 fps
+rather than 10.8. The crop mode's frame length now matches what its
+table writes (4448 lines, not 4480).
+---
+ drivers/media/i2c/s5khmx.c | 302 +++++++++++++++++++++++++++++++++++--
+ 1 file changed, 289 insertions(+), 13 deletions(-)
+
+diff --git a/drivers/media/i2c/s5khmx.c b/drivers/media/i2c/s5khmx.c
+index 886d55b..be2c8b1 100644
+--- a/drivers/media/i2c/s5khmx.c
++++ b/drivers/media/i2c/s5khmx.c
+@@ -24,7 +24,20 @@
+ 
+ #define S5KHMX_MCLK_FREQ		(19200 * HZ_PER_KHZ)
+ #define S5KHMX_DATA_LANES		3
+-#define S5KHMX_BITS_PER_SAMPLE		10
++
++/*
++ * Pixel array rate for the modes whose PLL runs at 19.2 MHz / 3 x 268
++ * (registers 0x0304 and 0x0306), divided by 3 and 2 (0x0302 and 0x0300),
++ * with four pixels read per clock. Line length (0x0342) counts in these
++ * pixels, so this is the rate frame timing is worked out from, not the
++ * rate on the link. It gives 30.06 fps for the binned mode and 20.68 fps
++ * for the 24 Mpixel one.
++ */
++#define S5KHMX_PIXEL_RATE_268		(19200000ULL * 268 * 4 / (3 * 3 * 2))
++
++/* The pixel array, with the 8-pixel border round the active 12032x9024 */
++#define S5KHMX_NATIVE_WIDTH		12048
++#define S5KHMX_NATIVE_HEIGHT		9040
+ 
+ /* Register map follows MIPI CCS, as on the other Samsung parts. */
+ #define S5KHMX_REG_CHIP_ID		CCI_REG16(0x0000)
+@@ -67,10 +80,17 @@
+  */
+ enum {
+ 	S5KHMX_LINK_FREQ_603MHZ,
++	S5KHMX_LINK_FREQ_880MHZ,
+ };
+ 
++/*
++ * Symbol rates per trio. The vendor stack records each mode's output pixel
++ * rate (412.53 and 601.92 Mpixel/s); C-PHY carries 2.28 bits per symbol on
++ * each of the three trios, at 10 bits a pixel.
++ */
+ static const s64 s5khmx_link_freq_menu[] = {
+ 	[S5KHMX_LINK_FREQ_603MHZ] = 603114035,
++	[S5KHMX_LINK_FREQ_880MHZ] = 880000000,
+ };
+ 
+ /* Ordered so the flip controls can pick a code by index. */
+@@ -97,7 +117,10 @@ struct s5khmx_mode {
+ 	u32 height;
+ 	u32 hts;			/* Line length in pixels */
+ 	u32 vts;			/* Default frame length in lines */
++	u64 pixel_rate;			/* Pixel array rate, in hts units */
+ 	u32 link_freq_idx;
++	bool full_res_crop;		/* Offered only with full_res_crop=1 */
++	struct v4l2_rect crop;		/* Analogue crop in the pixel array */
+ 	struct s5khmx_reg_list reg_list;
+ };
+ 
+@@ -123,6 +146,7 @@ struct s5khmx {
+ 	struct v4l2_ctrl *vflip;
+ 
+ 	const struct s5khmx_mode *mode;
++	unsigned int num_modes;		/* Leading modes this board offers */
+ };
+ 
+ /*
+@@ -578,6 +602,194 @@ static const struct cci_reg_sequence s5khmx_3008x2256_regs[] = {
+ 	{ CCI_REG16(0xf472), 0x0010 },
+ };
+ 
++/*
++ * Full resolution without binning, a 5760x4320 window at the centre of the
++ * array: a 2x sensor crop. From the vendor stack, as the table above.
++ */
++static const struct cci_reg_sequence s5khmx_5760x4320_regs[] = {
++	{ CCI_REG16(0x6028), 0x2000 },
++	{ CCI_REG16(0x0136), 0x1300 },
++	{ CCI_REG16(0x013e), 0x00c8 },
++	{ CCI_REG16(0x0304), 0x0003 },
++	{ CCI_REG16(0x0306), 0x010c },
++	{ CCI_REG16(0x030c), 0x0000 },
++	{ CCI_REG16(0x0302), 0x0003 },
++	{ CCI_REG16(0x0300), 0x0002 },
++	{ CCI_REG16(0x030e), 0x0003 },
++	{ CCI_REG16(0x0310), 0x0113 },
++	{ CCI_REG16(0x0312), 0x0002 },
++	{ CCI_REG16(0x0308), 0x0008 },
++	{ CCI_REG16(0x030a), 0x0002 },
++	{ CCI_REG16(0x602a), 0x23be },
++	{ CCI_REG16(0x6f12), 0x0092 },
++	{ CCI_REG16(0x0344), 0x0c48 },
++	{ CCI_REG16(0x0346), 0x0938 },
++	{ CCI_REG16(0x0348), 0x22c7 },
++	{ CCI_REG16(0x034a), 0x1a17 },
++	{ CCI_REG16(0x0350), 0x0000 },
++	{ CCI_REG16(0x0352), 0x0000 },
++	{ CCI_REG16(0x034c), 0x1680 },
++	{ CCI_REG16(0x034e), 0x10e0 },
++	{ CCI_REG16(0x0900), 0x0111 },
++	{ CCI_REG16(0x0400), 0x1010 },
++	{ CCI_REG16(0x0404), 0x1000 },
++	{ CCI_REG16(0x0380), 0x0001 },
++	{ CCI_REG16(0x0382), 0x0001 },
++	{ CCI_REG16(0x0384), 0x0001 },
++	{ CCI_REG16(0x0386), 0x0001 },
++	{ CCI_REG16(0x602a), 0x38e0 },
++	{ CCI_REG16(0x6f12), 0x0101 },
++	{ CCI_REG16(0x602a), 0x38e6 },
++	{ CCI_REG16(0x6f12), 0x0208 },
++	{ CCI_REG16(0x6f12), 0x0100 },
++	{ CCI_REG16(0x602a), 0x120e },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x602a), 0x1216 },
++	{ CCI_REG16(0x6f12), 0x0040 },
++	{ CCI_REG16(0x602a), 0x4630 },
++	{ CCI_REG16(0x6f12), 0x0100 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x0342), 0x3090 },
++	{ CCI_REG16(0x0340), 0x1160 },
++	{ CCI_REG16(0x0114), 0x0200 },
++	{ CCI_REG16(0x0118), 0x0001 },
++	{ CCI_REG16(0x011c), 0x0101 },
++	{ CCI_REG16(0x081c), 0x000c },
++	{ CCI_REG16(0x081e), 0x0c00 },
++	{ CCI_REG16(0x602a), 0x127a },
++	{ CCI_REG16(0x6f12), 0x0300 },
++	{ CCI_REG16(0x602a), 0x1f2e },
++	{ CCI_REG16(0x6f12), 0x2020 },
++	{ CCI_REG16(0x6f12), 0x0100 },
++	{ CCI_REG16(0x602a), 0x39a2 },
++	{ CCI_REG16(0x6f12), 0x0003 },
++	{ CCI_REG16(0x602a), 0x3902 },
++	{ CCI_REG16(0x6f12), 0x0101 },
++	{ CCI_REG16(0x0d00), 0x0101 },
++	{ CCI_REG16(0x0d02), 0x0001 },
++	{ CCI_REG16(0x0d04), 0x0002 },
++	{ CCI_REG16(0x602a), 0x4afe },
++	{ CCI_REG16(0x6f12), 0x0001 },
++	{ CCI_REG16(0x602a), 0x4310 },
++	{ CCI_REG16(0x6f12), 0x0004 },
++	{ CCI_REG16(0x6f12), 0x1004 },
++	{ CCI_REG16(0x6f12), 0x0100 },
++	{ CCI_REG16(0x602a), 0x4318 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x602a), 0x4396 },
++	{ CCI_REG16(0x6f12), 0x0005 },
++	{ CCI_REG16(0x602a), 0x43c0 },
++	{ CCI_REG16(0x6f12), 0x0108 },
++	{ CCI_REG16(0x602a), 0x434e },
++	{ CCI_REG16(0x6f12), 0x0202 },
++	{ CCI_REG16(0x6f12), 0x0302 },
++	{ CCI_REG16(0x602a), 0x2920 },
++	{ CCI_REG16(0x6f12), 0x03c0 },
++	{ CCI_REG16(0x6f12), 0x03c8 },
++	{ CCI_REG16(0x6f12), 0x06d0 },
++	{ CCI_REG16(0x6f12), 0x06d8 },
++	{ CCI_REG16(0x6f12), 0x03e0 },
++	{ CCI_REG16(0x6f12), 0x03e8 },
++	{ CCI_REG16(0x6f12), 0x06f0 },
++	{ CCI_REG16(0x6f12), 0x06f8 },
++	{ CCI_REG16(0x602a), 0x23ce },
++	{ CCI_REG16(0x6f12), 0x009c },
++	{ CCI_REG16(0x602a), 0x275a },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x602a), 0x44ec },
++	{ CCI_REG16(0x6f12), 0x0100 },
++	{ CCI_REG16(0x602a), 0x3e36 },
++	{ CCI_REG16(0x6f12), 0x0100 },
++	{ CCI_REG16(0x602a), 0x5dd0 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x602a), 0x5f60 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x602a), 0x5f66 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x602a), 0x44b2 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x602a), 0x44e4 },
++	{ CCI_REG16(0x6f12), 0x0400 },
++	{ CCI_REG16(0x6f12), 0x0400 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x602a), 0x44dc },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x602a), 0x43f2 },
++	{ CCI_REG16(0x6f12), 0x0123 },
++	{ CCI_REG16(0x602a), 0x43fa },
++	{ CCI_REG16(0x6f12), 0x3210 },
++	{ CCI_REG16(0x602a), 0x4412 },
++	{ CCI_REG16(0x6f12), 0x0123 },
++	{ CCI_REG16(0x602a), 0x441a },
++	{ CCI_REG16(0x6f12), 0x3210 },
++	{ CCI_REG16(0x602a), 0x3f82 },
++	{ CCI_REG16(0x6f12), 0x0101 },
++	{ CCI_REG16(0x602a), 0x3af0 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x3fff },
++	{ CCI_REG16(0x6f12), 0x3fff },
++	{ CCI_REG16(0x602a), 0x3972 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x3fff },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x3fff },
++	{ CCI_REG16(0x0b08), 0x0100 },
++	{ CCI_REG16(0x602a), 0x3954 },
++	{ CCI_REG16(0x6f12), 0x1680 },
++	{ CCI_REG16(0x602a), 0x3958 },
++	{ CCI_REG16(0x6f12), 0x10e0 },
++	{ CCI_REG16(0x602a), 0xba2c },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x602a), 0xba42 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x602a), 0xba30 },
++	{ CCI_REG16(0x6f12), 0xf880 },
++	{ CCI_REG16(0x6f12), 0xfd80 },
++	{ CCI_REG16(0x6028), 0x2001 },
++	{ CCI_REG16(0x602a), 0xe664 },
++	{ CCI_REG16(0x6f12), 0x0100 },
++	{ CCI_REG16(0xf472), 0x0012 },
++};
++
+ static const struct s5khmx_mode s5khmx_supported_modes[] = {
+ 	{
+ 		/* 4x4 binned; the sensible default for preview and stills. */
+@@ -585,22 +797,46 @@ static const struct s5khmx_mode s5khmx_supported_modes[] = {
+ 		.height = 2256,
+ 		.hts = 16032,
+ 		.vts = 2373,
++		.pixel_rate = S5KHMX_PIXEL_RATE_268,
+ 		.link_freq_idx = S5KHMX_LINK_FREQ_603MHZ,
++		/* x 0x0008-0x2f07, y 0x0008-0x2347 */
++		.crop = { .left = 8, .top = 8, .width = 12032, .height = 9024 },
+ 		.reg_list = {
+ 			.regs = s5khmx_3008x2256_regs,
+ 			.num_regs = ARRAY_SIZE(s5khmx_3008x2256_regs),
+ 		},
+ 	},
++	{
++		/* Full resolution, 2x crop: the vendor's 24 Mpixel mode. */
++		.width = 5760,
++		.height = 4320,
++		.hts = 12432,
++		.vts = 4448,
++		.pixel_rate = S5KHMX_PIXEL_RATE_268,
++		.link_freq_idx = S5KHMX_LINK_FREQ_880MHZ,
++		.full_res_crop = true,
++		/* x 0x0c48-0x22c7, y 0x0938-0x1a17 */
++		.crop = { .left = 3144, .top = 2360, .width = 5760, .height = 4320 },
++		.reg_list = {
++			.regs = s5khmx_5760x4320_regs,
++			.num_regs = ARRAY_SIZE(s5khmx_5760x4320_regs),
++		},
++	},
+ };
+ 
++/*
++ * The 24 Mpixel crop runs the link at 880 Msym/s per trio. libcamera's
++ * simple pipeline takes the largest size as its default, which would make
++ * a 2x zoomed view the default, so the mode is offered only when asked for.
++ */
++static bool full_res_crop;
++module_param(full_res_crop, bool, 0444);
++MODULE_PARM_DESC(full_res_crop,
++		 "Offer the 5760x4320 full-resolution centre crop (default: off)");
++
+ static u64 s5khmx_pixel_rate(const struct s5khmx_mode *mode)
+ {
+-	/*
+-	 * C-PHY moves 16 bits per 7 symbols on each trio, which works out as
+-	 * 2.28 bits per symbol.
+-	 */
+-	return div_u64(s5khmx_link_freq_menu[mode->link_freq_idx] * 228 *
+-		       S5KHMX_DATA_LANES, 100 * S5KHMX_BITS_PER_SAMPLE);
++	return mode->pixel_rate;
+ }
+ 
+ static int s5khmx_set_ctrl(struct v4l2_ctrl *ctrl)
+@@ -844,8 +1080,13 @@ static int s5khmx_set_pad_format(struct v4l2_subdev *sd,
+ 	struct v4l2_mbus_framefmt *format;
+ 	s64 exposure_max, hblank, vblank;
+ 
++	/* The controls below would change under the running mode */
++	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE &&
++	    v4l2_subdev_is_streaming(sd))
++		return -EBUSY;
++
+ 	mode = v4l2_find_nearest_size(s5khmx_supported_modes,
+-				      ARRAY_SIZE(s5khmx_supported_modes),
++				      s5khmx->num_modes,
+ 				      width, height,
+ 				      fmt->format.width, fmt->format.height);
+ 
+@@ -898,7 +1139,7 @@ static int s5khmx_enum_frame_size(struct v4l2_subdev *sd,
+ {
+ 	struct s5khmx *s5khmx = to_s5khmx(sd);
+ 
+-	if (fse->index >= ARRAY_SIZE(s5khmx_supported_modes))
++	if (fse->index >= s5khmx->num_modes)
+ 		return -EINVAL;
+ 
+ 	if (fse->code != s5khmx_get_format_code(s5khmx))
+@@ -916,15 +1157,29 @@ static int s5khmx_get_selection(struct v4l2_subdev *sd,
+ 				struct v4l2_subdev_state *state,
+ 				struct v4l2_subdev_selection *sel)
+ {
++	struct s5khmx *s5khmx = to_s5khmx(sd);
++	const struct v4l2_mbus_framefmt *fmt;
++	const struct s5khmx_mode *mode;
++
+ 	switch (sel->target) {
+-	case V4L2_SEL_TGT_CROP_BOUNDS:
+-	case V4L2_SEL_TGT_CROP_DEFAULT:
+ 	case V4L2_SEL_TGT_CROP:
++		/* The crop of the mode the pad's format selects */
++		fmt = v4l2_subdev_state_get_format(state, 0);
++		mode = v4l2_find_nearest_size(s5khmx_supported_modes,
++					      s5khmx->num_modes,
++					      width, height,
++					      fmt->width, fmt->height);
++		sel->r = mode->crop;
++		return 0;
+ 	case V4L2_SEL_TGT_NATIVE_SIZE:
+ 		sel->r.left = 0;
+ 		sel->r.top = 0;
+-		sel->r.width = s5khmx_supported_modes[1 - 1].width;
+-		sel->r.height = s5khmx_supported_modes[1 - 1].height;
++		sel->r.width = S5KHMX_NATIVE_WIDTH;
++		sel->r.height = S5KHMX_NATIVE_HEIGHT;
++		return 0;
++	case V4L2_SEL_TGT_CROP_BOUNDS:
++	case V4L2_SEL_TGT_CROP_DEFAULT:
++		sel->r = s5khmx_supported_modes[0].crop;
+ 		return 0;
+ 	default:
+ 		return -EINVAL;
+@@ -1003,6 +1258,7 @@ static int s5khmx_check_hwcfg(struct s5khmx *s5khmx)
+ 		.bus_type = V4L2_MBUS_CSI2_CPHY,
+ 	};
+ 	unsigned long freq_bitmap;
++	unsigned int i;
+ 	int ret;
+ 
+ 	if (!fwnode)
+@@ -1029,6 +1285,26 @@ static int s5khmx_check_hwcfg(struct s5khmx *s5khmx)
+ 				       s5khmx_link_freq_menu,
+ 				       ARRAY_SIZE(s5khmx_link_freq_menu),
+ 				       &freq_bitmap);
++	if (ret)
++		goto endpoint_free;
++
++	/*
++	 * Offer the leading modes whose link rate the board lists, stopping at
++	 * the crop unless it was asked for; the default mode must be there.
++	 */
++	for (i = 0; i < ARRAY_SIZE(s5khmx_supported_modes); i++) {
++		const struct s5khmx_mode *mode = &s5khmx_supported_modes[i];
++
++		if (!(freq_bitmap & BIT(mode->link_freq_idx)) ||
++		    (mode->full_res_crop && !full_res_crop))
++			break;
++		s5khmx->num_modes++;
++	}
++	if (!s5khmx->num_modes) {
++		dev_err(s5khmx->dev, "link-frequencies lacks %lld\n",
++			s5khmx_link_freq_menu[s5khmx_supported_modes[0].link_freq_idx]);
++		ret = -EINVAL;
++	}
+ 
+ endpoint_free:
+ 	v4l2_fwnode_endpoint_free(&bus_cfg);

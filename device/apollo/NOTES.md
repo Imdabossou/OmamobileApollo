@@ -27,7 +27,8 @@ share the board; nobody has confirmed it.
 - royka1's postmarketOS kernel for apollo (gitlab.postmarketos.org/royka1/linux,
   branch `apollo-7.1`, GPL-2.0): the camera drivers, camss C-PHY support and
   camera DT (patches 0014, 0016, 0017 keep royka1 as author; the IMX682 of
-  the China SKU and its overlay loader are left out).
+  the China SKU and its overlay loader are left out). Patch 0018 brings back
+  the S5KHMX 24 Mpixel table from royka1's commit e58cdbfe69.
 
 ## The phone
 
@@ -246,8 +247,15 @@ ultra-wide); this port moves it to the 7.2 tree:
   register sequence corrected against a live dump, and skips endpoints whose
   sensor is disabled; 0015 (ours) refuses C-PHY on SoCs with no sequence;
 - patch 0016: dw9714 takes the camera IO rail (the macro motor's pull-ups);
-- patch 0017: the S5KHMX (binned 3008x2256 only), S5K3T2 and S5K5E9 drivers;
+- patch 0017: the S5KHMX (binned 3008x2256), S5K3T2 and S5K5E9 drivers;
   OV13B10 and AK7375 are mainline;
+- patch 0018 (ours): the S5KHMX's 5760x4320 full-resolution centre crop
+  (the stock 2x zoom, 20.7 fps at 880 Msym/s per trio), off unless the
+  module is loaded with `full_res_crop=1`: it is the largest size, and
+  libcamera's simple pipeline takes the largest as its default, which
+  would open the camera zoomed in. Also each mode's crop in the selection
+  API, and frame timing from the pixel array rate rather than the link
+  rate (the binned mode is 30.06 fps, not the 10.8 the link rate implied);
 - the DT section "Cameras", the camera options in `kernel/apollo.config`;
 - libcamera patch 0058: sensor helpers, properties and uncalibrated tuning
   for the four sensors (simple pipeline, software ISP, contrast autofocus on
@@ -259,13 +267,18 @@ ultra-wide); this port moves it to the 7.2 tree:
 The sensors' register sequences have no public datasheet behind them: royka1
 recovered them from Xiaomi's vendor camera libraries with a script in that
 tree. That is common for mainline sensor drivers, but it is the part of this
-port with the least clear provenance.
+port with the least clear provenance. Checked 2026-12-19 with that script
+against the stock vendor image: the S5KHMX's global setup and both mode
+tables match Xiaomi's entry for entry. The stock module holds ten S5KHMX
+modes; the other eight (full 108 Mpixel at 10 fps, 2x2-binned 6016x4512 at
+30 fps, 4K60, 1080p120 and video crops) are not ported. The vendor blobs
+stay out of this repo.
 
 Checked off the phone (2026-12-19): the patches apply to the 7.2 tree and
 build, the DT passes the overlay check with Xiaomi's dtbo, every PM8008
 bound sits on its 8 mV grid (test/all). Not measured: black levels, colour,
-lens shading; the S5KHMX's full-resolution mode needs a faster C-PHY rate
-table than is written.
+lens shading. The S5KHMX driver offers a mode only if the DT's
+`link-frequencies` lists its rate, so the DT lists both.
 
 On the phone, one step per boot, each read before the next:
 1. `modprobe -a qcom_pm8008 qcom_pm8008_regulator`: dmesg shows seven
@@ -275,10 +288,14 @@ On the phone, one step per boot, each read before the next:
    (dmesg); a mismatch or no answer names the sensor to look at.
 3. `apollo-camera enable`, then `cam -l` lists four cameras; `cam -c 1
    --capture=3 --file=/tmp/f#.ppm`, and so on for each.
-4. Autofocus on the wide and macro (the macro's motor is reported not to
+4. The wide's 24 Mpixel crop, the first use of the 880 Msym/s C-PHY rate:
+   `echo options s5khmx full_res_crop=1 > /etc/modprobe.d/s5khmx-crop.conf`,
+   reboot, then `cam -c 1 -s width=5760,height=4320 --capture=3` and watch
+   dmesg for CSID errors. Remove the file to turn the mode off again.
+5. Autofocus on the wide and macro (the macro's motor is reported not to
    move there: check it with `v4l2-ctl -d` on its subdev); the flash as a
    torch: `/sys/class/leds/white:flash/brightness`.
-5. The camera app; then try the GPU debayer (`LIBCAMERA_SOFTISP_MODE=gpu`)
+6. The camera app; then try the GPU debayer (`LIBCAMERA_SOFTISP_MODE=gpu`)
    with a GPU hang watch in dmesg.
 
 ## Carrier: Three UK

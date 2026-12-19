@@ -1424,8 +1424,8 @@
 			s5khmx_ep: endpoint {
 				data-lanes = <1 2 3>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
-				/* A symbol rate: C-PHY */
-				link-frequencies = /bits/ 64 <603114035>;
+				/* Symbol rates, C-PHY: binned mode, 24 Mpixel crop */
+				link-frequencies = /bits/ 64 <603114035 880000000>;
 				remote-endpoint = <&csiphy0_ep>;
 			};
 		};

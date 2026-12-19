@@ -120,6 +120,11 @@ for m in s5khmx s5k3t2 s5k5e9; do
 done
 grep -q 'REGISTER_CAMERA_SENSOR_HELPER("ov13b10"' ../libcamera/0058-*.patch
 grep -q 'case V4L2_MBUS_CSI2_CPHY:' $k/0014-*.patch
+# the 24 Mpixel mode's link rate is in the driver and in the DT
+grep -qF '[S5KHMX_LINK_FREQ_880MHZ] = 880000000' $k/0018-*.patch
+# ...and the mode stays off unless asked for
+grep -qF '+static bool full_res_crop;' $k/0018-*.patch
+grep -qF 'link-frequencies = /bits/ 64 <603114035 880000000>;' $k/sm8250-xiaomi-apollo.dts
 # the PM8008's LDO bounds sit on its 8 mV grid, or the regulator fails to register
 python3 -I - $k/sm8250-xiaomi-apollo.dts <<'PY'
 import re, sys

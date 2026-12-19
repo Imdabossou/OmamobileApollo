@@ -11,6 +11,12 @@
 #                      far  -> both back as they were (the backlight only
 #                              once the display is on: the power key may
 #                              have switched it off meanwhile)
+#   earpiece silent -> proximity ignored and the screen back (on speaker,
+#                      as Android does): the speaker route mutes the
+#                      earpiece amp, which plays the ultrasound, and so does
+#                      the call volume at 0, so the engine goes deaf and
+#                      would keep its last reading. When the earpiece plays
+#                      again, the engine restarts (which reads far)
 #   call audio down -> everything off and back as it was
 #
 #   apollo-proximityd run       the service (apollo-proximity.service)
@@ -44,6 +50,19 @@ iio() {
 
 call_up() {
   grep -qs RUNNING "$ASOUND/$CARD/pcm${VOICE_PCM}p/sub0/status"
+}
+
+# A control's value as amixer prints it (an enum's item number)
+cget() {
+  amixer -c "$CARD" cget "name=$1" 2>/dev/null | sed -n 's/^ *: values=\([0-9]*\).*/\1/p'
+}
+
+# The earpiece amp isn't playing the ultrasound: the call is on the speaker
+# (the voice calibration the UCM's Speaker device sets; its Earpiece device
+# sets Handset, item 1) or the amp's digital volume, the call volume, is at
+# 0, which is how the Speaker device mutes it. Unreadable counts as playing.
+earpiece_silent() {
+  [[ $(cget "VoiceMMode1 Calibration") == 2 || $(cget "RCV Digital PCM Volume") == 0 ]]
 }
 
 amix() { amixer -q -c "$CARD" cset "name=$1" "$2" 2>/dev/null || log "mixer: $1 = $2 failed"; }
@@ -181,15 +200,24 @@ start_session() {
 }
 
 run() {
-  local active=0 dark=0 tick=0
+  local active=0 dark=0 tick=0 deaf=0
   trap 'restore; exit 0' TERM INT
   while :; do
     if call_up; then
-      [[ $active == 1 ]] || { start_session; active=1; tick=0; }
+      [[ $active == 1 ]] || { start_session; active=1; tick=0; deaf=0; }
       # The call's UCM sequence (verb or device switch) sets the earpiece
       # amp's second input back to ASPRX1: about once a second, set it again
       (( tick++ % 4 == 3 )) && amix "RCV DSP RX2 Source" ASPRX2
-      if near; then
+      if earpiece_silent; then
+        [[ $deaf == 1 ]] || { log "earpiece silent (speaker or volume 0): proximity ignored"; deaf=1; }
+        if [[ $dark == 1 ]] && ! display_off; then
+          screen on; dark=0
+        fi
+      elif [[ $deaf == 1 ]]; then
+        log "earpiece playing again: ultrasound restarted"
+        engine 0; engine 1 || log "the engine didn't restart; the screen stays on"
+        deaf=0
+      elif near; then
         [[ $dark == 1 ]] || { screen off; dark=1; }
       elif [[ $dark == 1 ]] && ! display_off; then
         # with the display switched off meanwhile, touch stays off until
@@ -198,7 +226,7 @@ run() {
       fi
     elif [[ $active == 1 ]]; then
       log "call audio down: ultrasound off"
-      restore; active=0; dark=0
+      restore; active=0; dark=0; deaf=0
     fi
     sleep "$PERIOD"
   done
@@ -232,5 +260,5 @@ case ${1:-} in
   run) run ;;
   restore) restore ;;
   test) test_run "${2:-30}" ;;
-  *) sed -n '15,19s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+  *) sed -n '22,25s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

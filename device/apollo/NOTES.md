@@ -116,9 +116,18 @@ and `last_event` for bring-up); `apollo-proximityd` runs the links with
 open. The playback link has a do-nothing codec (`linux,spdif-dit`)
 because a DT link without one is taken as a frontend. In a call the daemon
 sets the earpiece amp's second input again every second (the call's UCM
-sets it back), and at the ear it puts the backlight and touch back as they
-were, the backlight only once the display is on. iio-sensor-proxy sees it as well (`in_proximity_raw` 100 near / 0 far,
-`in_proximity_nearlevel` 50).
+sets it back). At the ear it switches the backlight off and inhibits the
+touchscreen; away from it, it puts both back as they were, the backlight
+only once the display is on. While the earpiece amp is silent it ignores
+proximity and puts the screen back: on speakerphone (as Android does, the
+call's Speaker device mutes that amp) and with the call volume at 0 (the
+same control, `RCV Digital PCM Volume`). The amp plays the ultrasound, so
+the engine goes deaf then and would keep its last reading. It tells the
+routes apart by the voice calibration the UCM sets (`VoiceMMode1
+Calibration`: Handset or Speaker), and when the earpiece plays again it
+restarts the engine, which starts at far.
+iio-sensor-proxy sees the sensor as well (`in_proximity_raw` 100 near /
+0 far, `in_proximity_nearlevel` 50).
 
 Unknown until the phone, in the order to try (`apollo-proximity test`
 runs the links and the engine with no call and prints what comes back):
@@ -135,6 +144,11 @@ runs the links and the engine with no call and prints what comes back):
 5. Android sends more settings in some paths (custom settings, mode,
    "Ultrasound Event" at screen on); try them with `set_param` if events
    don't come.
+6. in a call: the screen goes off at the ear and back away from it; on
+   speakerphone it stays on with a hand over the top; back on the
+   earpiece it goes off at the ear again. If the restarted engine reports
+   nothing until something moves, that is how it works (events, not
+   readings), not a fault.
 
 GPS, to check on the phone: ModemManager only offers location while the
 modem is enabled, so with no SIM there may be no GPS. Test the first fix

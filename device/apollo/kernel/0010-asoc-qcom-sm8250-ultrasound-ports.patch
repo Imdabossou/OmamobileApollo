@@ -1,0 +1,114 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] ASoC: qcom: sm8250: ultrasound ports for the vendor proximity
+
+Xiaomi apollo's proximity sensor is ultrasound: an engine in the ADSP
+plays a 26 kHz pattern through the earpiece and listens with the top mic.
+The vendor kernel runs two links for it that carry no data from Linux:
+TERT TDM RX_1 (mono, TDM slot 2, the earpiece amp's second input) and
+TX_CODEC_DMA_TX_4 (mono, tx macro decimator 2), both at 96 kHz.
+
+- TERT TDM RX_1: slot 2, the TERT TDM bit clock, no codec;
+- the earpiece amp (first codec of TERT TDM RX_0) takes slot 2 as ASPRX2,
+  mixed in only when its "DSP RX2 Source" selects ASPRX2;
+- both ports fixed at 96 kHz mono;
+- codec DMA TX DAIs gain the 96 kHz rate bit.
+
+Applies on top of the TERT TDM slots patch.
+---
+--- a/sound/soc/qcom/sm8250.c
++++ b/sound/soc/qcom/sm8250.c
+@@ -68,7 +68,6 @@
+ 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+ 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+ 	struct snd_soc_dai *codec_dai;
+-	unsigned int rx_slot;
+ 
+ 	int ret = 0;
+ 	int channels, slots, slot_width, j;
+@@ -77,6 +76,19 @@
+ 	slots = 8;
+ 	slot_width = 32;
+ 
++	/*
++	 * TERT TDM RX_1: the vendor ultrasound port, mono in slot 2 next to
++	 * the amps' slots 0 and 1; no codec of its own (the earpiece amp
++	 * takes slot 2 as its second input, set up by the RX_0 link)
++	 */
++	if (cpu_dai->id == TERTIARY_TDM_RX_1) {
++		ret = snd_soc_dai_set_tdm_slot(cpu_dai, 0, 0x04, slots, slot_width);
++		if (ret < 0)
++			return ret;
++		return snd_soc_dai_set_channel_map(cpu_dai, 0, NULL, 1,
++						   &tdm_slot_offset[2]);
++	}
++
+ 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
+ 	  ret = snd_soc_dai_set_tdm_slot(cpu_dai, 0, 0x03,
+ 	                  slots, slot_width);
+@@ -94,10 +106,20 @@
+ 	          goto end;
+ 	  }
+ 
+-	  /* one mono amp per TDM slot, in codec order; amp slots count in sample widths */
++	  /*
++	   * one mono amp per TDM slot, in codec order; amp slots count in
++	   * sample widths. The first amp (earpiece) also gets slot 2 as its
++	   * second input (ASPRX2), where TERT TDM RX_1 puts the ultrasound;
++	   * it is only mixed in when "DSP RX2 Source" selects ASPRX2.
++	   */
+ 	  for_each_rtd_codec_dais(rtd, j, codec_dai) {
+-		  rx_slot = j * slot_width / params_width(params);
+-		  ret = snd_soc_dai_set_channel_map(codec_dai, 0, NULL, 1, &rx_slot);
++		  unsigned int rx_slots[2] = {
++			  j * slot_width / params_width(params),
++			  2 * slot_width / params_width(params),
++		  };
++
++		  ret = snd_soc_dai_set_channel_map(codec_dai, 0, NULL,
++						    j == 0 ? 2 : 1, rx_slots);
+ 		  if (ret < 0 && ret != -ENOTSUPP) {
+ 			  dev_err(rtd->dev, "%s: failed to set codec channel map, err:%d\n",
+ 				  __func__, ret);
+@@ -138,13 +160,17 @@
+ 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+ 	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+ 
+-	if (cpu_dai->id == TERTIARY_TDM_RX_0)
++	if (cpu_dai->id == TERTIARY_TDM_RX_0 || cpu_dai->id == TERTIARY_TDM_RX_1 ||
++	    cpu_dai->id == TX_CODEC_DMA_TX_4)
+ 		rate->min = rate->max = TERT_TDM_RATE;
+ 	else
+ 		rate->min = rate->max = 48000;
+ 	/* one mic per decimator: mono for recording, both mics for voice */
+ 	if (cpu_dai->id == TX_CODEC_DMA_TX_3)
+ 		channels->min = channels->max = data->tx3_channels;
++	/* the ultrasound ports (vendor proximity): mono, 96 kHz */
++	else if (cpu_dai->id == TERTIARY_TDM_RX_1 || cpu_dai->id == TX_CODEC_DMA_TX_4)
++		channels->min = channels->max = 1;
+ 	else
+ 		channels->min = channels->max = 2;
+ 	snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
+@@ -194,6 +220,12 @@
+ 		snd_soc_dai_set_fmt(cpu_dai, fmt);
+ 		snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
+ 		break;
++	case TERTIARY_TDM_RX_1:
++		/* same interface and bit clock as RX_0; no codec */
++		snd_soc_dai_set_sysclk(cpu_dai,
++			Q6AFE_LPASS_CLK_ID_TER_TDM_IBIT,
++			TERT_TDM_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
++		break;
+ 	case TERTIARY_TDM_RX_0:
+ 		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_DSP_A;
+ 		snd_soc_dai_set_sysclk(cpu_dai,
+--- a/sound/soc/qcom/qdsp6/q6dsp-lpass-ports.c
++++ b/sound/soc/qcom/qdsp6/q6dsp-lpass-ports.c
+@@ -66,7 +66,7 @@
+ 			.stream_name = #did" Capture",		\
+ 			.rates = SNDRV_PCM_RATE_8000 | SNDRV_PCM_RATE_16000 |\
+ 				SNDRV_PCM_RATE_32000 | SNDRV_PCM_RATE_48000 |\
+-				SNDRV_PCM_RATE_176400,			\
++				SNDRV_PCM_RATE_96000 | SNDRV_PCM_RATE_176400,\
+ 			.formats = SNDRV_PCM_FMTBIT_S16_LE |		\
+ 				   SNDRV_PCM_FMTBIT_S24_LE |		\
+ 				   SNDRV_PCM_FMTBIT_S32_LE,		\

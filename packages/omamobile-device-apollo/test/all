@@ -142,3 +142,72 @@ grep -q 'location-disable-gps-nmea' "$t/log"
 grep -A1 -x '\[modem-gps\]' geoclue/90-omamobile-apollo.conf | grep -qx 'enable=false'
 rm -r "$t"
 echo ok location
+# The in-call proximity service (apollo-proximityd), against a fake sysfs
+# and /proc/asound, with stand-ins for amixer, aplay and arecord
+t=$(mktemp -d)
+mkdir -p "$t/bin" "$t/sys/bus/iio/devices/iio:device3" "$t/sys/class/backlight/bl" \
+  "$t/sys/class/input/input5" "$t/sys/class/input/input6" "$t/asound/X10T/pcm2p/sub0" \
+  "$t/sys/class/drm/card0-DSI-1"
+echo connected >"$t/sys/class/drm/card0-DSI-1/status"; echo On >"$t/sys/class/drm/card0-DSI-1/dpms"
+d=$t/sys/bus/iio/devices/iio:device3
+echo ultrasound-proximity >"$d/name"; echo 0 >"$d/enable"; echo 0 >"$d/in_proximity_raw"
+echo 50 >"$d/in_proximity_nearlevel"; echo "events 0 opcode 0x0:" >"$d/last_event"
+echo 0 >"$t/sys/class/backlight/bl/bl_power"
+echo 0 >"$t/sys/class/input/input5/inhibited"; touch "$t/sys/class/input/input5/touchscreen"
+echo 0 >"$t/sys/class/input/input6/inhibited"   # not a touchscreen
+echo closed >"$t/asound/X10T/pcm2p/sub0/status"
+printf '#!/bin/sh\necho "amixer $*" >>"$T/log"\n' >"$t/bin/amixer"
+printf '#!/bin/sh\necho "%s $*" >>"$T/log"\nexec sleep 30\n' aplay >"$t/bin/aplay"
+printf '#!/bin/sh\necho "%s $*" >>"$T/log"\nexec sleep 30\n' arecord >"$t/bin/arecord"
+chmod +x "$t/bin/"*
+T=$t PATH=$t/bin:$PATH APOLLO_PROX_SYS=$t/sys APOLLO_PROX_PROC=$t/asound \
+  APOLLO_PROX_STATE=$t/state APOLLO_PROX_PERIOD=0.05 bash bin/apollo-proximityd run 2>"$t/err" &
+pd=$!
+w() { sleep 0.4; }
+w; [[ $(cat "$d/enable") == 0 ]]                              # no call: nothing on
+[[ ! -e $t/log ]]
+echo "state: RUNNING" >"$t/asound/X10T/pcm2p/sub0/status"; w   # call audio up
+[[ $(cat "$d/enable") == 1 ]]
+grep -q "amixer -q -c X10T cset name=RCV DSP RX2 Source ASPRX2" "$t/log"
+grep -q "aplay -q -D hw:X10T,3 .* -r 96000 /dev/zero" "$t/log"
+grep -q "arecord -q -D hw:X10T,4 .* -r 96000 /dev/null" "$t/log"
+[[ $(cat "$t/sys/class/backlight/bl/bl_power") == 0 ]]
+echo 100 >"$d/in_proximity_raw"; w                           # near
+[[ $(cat "$t/sys/class/backlight/bl/bl_power") == 4 ]]
+[[ $(cat "$t/sys/class/input/input5/inhibited") == 1 ]]
+[[ $(cat "$t/sys/class/input/input6/inhibited") == 0 ]]
+echo 0 >"$d/in_proximity_raw"; w                             # far
+[[ $(cat "$t/sys/class/backlight/bl/bl_power") == 0 ]]
+[[ $(cat "$t/sys/class/input/input5/inhibited") == 0 ]]
+# the UCM sets the amp's second input back mid-call: set again
+echo "amixer -q -c X10T cset name=RCV DSP RX2 Source ASPRX1" >>"$t/log"; w
+[[ $(grep 'RCV DSP RX2 Source' "$t/log" | tail -1) == *ASPRX2 ]]
+# near, then the power key switches the display off: far keeps the screen
+# and touch off until the display is back on
+echo 100 >"$d/in_proximity_raw"; w
+echo Off >"$t/sys/class/drm/card0-DSI-1/dpms"
+echo 0 >"$d/in_proximity_raw"; w
+[[ $(cat "$t/sys/class/backlight/bl/bl_power") == 4 ]]
+[[ $(cat "$t/sys/class/input/input5/inhibited") == 1 ]]
+echo On >"$t/sys/class/drm/card0-DSI-1/dpms"; w
+[[ $(cat "$t/sys/class/backlight/bl/bl_power") == 0 ]]
+[[ $(cat "$t/sys/class/input/input5/inhibited") == 0 ]]
+echo 100 >"$d/in_proximity_raw"; w                           # near, then the call ends
+echo closed >"$t/asound/X10T/pcm2p/sub0/status"; w
+[[ $(cat "$t/sys/class/backlight/bl/bl_power") == 0 ]]        # screen back on
+[[ $(cat "$t/sys/class/input/input5/inhibited") == 0 ]]
+[[ $(cat "$d/enable") == 0 ]]
+[[ $(grep 'RCV DSP RX2 Source' "$t/log" | tail -1) == *ASPRX1 ]]
+grep -q "amixer -q -c X10T cset name=TX DEC2 MUX MSM_DMIC" "$t/log"
+[[ ! -e $t/state/aplay.pid && ! -e $t/state/active ]]
+echo "state: RUNNING" >"$t/asound/X10T/pcm2p/sub0/status"; w   # stopped mid-call while near
+echo 100 >"$d/in_proximity_raw"; w
+[[ $(cat "$t/sys/class/backlight/bl/bl_power") == 4 ]]
+kill "$pd"; wait "$pd" || true
+[[ $(cat "$t/sys/class/backlight/bl/bl_power") == 0 ]]        # restored on stop
+[[ $(cat "$t/sys/class/input/input5/inhibited") == 0 ]]
+[[ $(cat "$d/enable") == 0 ]]
+grep -q '^blacklist q6afe_mius$' modprobe.d/omamobile-apollo-proximity.conf
+! grep -n 'apollo-proximity' <(sed -n '/for w in/,/done/p' PKGBUILD) || exit 1
+rm -r "$t"
+echo ok proximity

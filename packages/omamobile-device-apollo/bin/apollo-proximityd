@@ -1,0 +1,236 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# apollo-proximityd: the screen goes off when the phone is at the ear in a
+# call (Mi 10T Pro). The proximity sensor is ultrasound: the ADSP's engine
+# (q6afe-mius) plays a 26 kHz pattern through the earpiece and listens with
+# the top mic. That needs two audio links running, so it only runs while a
+# call's audio is up (q6voiced has the voice PCM open):
+#
+#   call audio up   -> ultrasound links + engine on, then every 0.25 s:
+#                      near -> backlight off, touchscreen inhibited
+#                      far  -> both back as they were (the backlight only
+#                              once the display is on: the power key may
+#                              have switched it off meanwhile)
+#   call audio down -> everything off and back as it was
+#
+#   apollo-proximityd run       the service (apollo-proximity.service)
+#   apollo-proximityd restore   screen and touch back, engine off (ExecStopPost)
+#   apollo-proximityd test [S]  the engine for S seconds (default 30) with
+#                               no call, printing what it reports (bring-up)
+#
+# Overrides for tests: APOLLO_PROX_SYS (sysfs root), APOLLO_PROX_PROC
+# (/proc/asound), APOLLO_PROX_STATE, APOLLO_PROX_PERIOD.
+set -uo pipefail
+
+SYS=${APOLLO_PROX_SYS:-/sys}
+ASOUND=${APOLLO_PROX_PROC:-/proc/asound}
+STATE=${APOLLO_PROX_STATE:-/run/omamobile-apollo/proximity}
+CARD=X10T
+VOICE_PCM=2   # q6voiced: VoiceMMode1, hw:X10T,2
+US_PLAY=3     # MultiMedia3 -> TERT_TDM_RX_1 (earpiece amp, slot 2)
+US_REC=4      # MultiMedia4 <- TX_CODEC_DMA_TX_4 (top mic, decimator 2)
+PERIOD=${APOLLO_PROX_PERIOD:-0.25}
+
+log() { echo "apollo-proximityd: $*" >&2; }
+
+# The engine's IIO device (q6afe-mius)
+iio() {
+  local d
+  for d in "$SYS"/bus/iio/devices/iio:device*; do
+    [[ $(cat "$d/name" 2>/dev/null) == ultrasound-proximity ]] && { echo "$d"; return 0; }
+  done
+  return 1
+}
+
+call_up() {
+  grep -qs RUNNING "$ASOUND/$CARD/pcm${VOICE_PCM}p/sub0/status"
+}
+
+amix() { amixer -q -c "$CARD" cset "name=$1" "$2" 2>/dev/null || log "mixer: $1 = $2 failed"; }
+
+# The vendor "ultrasound-output", "ultrasound-input" and handset values: the
+# earpiece amp mixes slot 2 (ASPRX2) into its DSP; the top mic (ADC3, AMIC5)
+# goes to decimator 2 on the ultrasound capture port.
+routes() { # 1 | 0
+  if [[ $1 == 1 ]]; then
+    amix "TERT_TDM_RX_1 Audio Mixer MultiMedia3" 1
+    amix "MultiMedia4 Mixer TX_CODEC_DMA_TX_4" 1
+    amix "RCV DSP RX2 Source" ASPRX2
+    amix "TX DEC2 MUX" SWR_MIC
+    amix "TX SMIC MUX2" ADC2
+    amix "HDR34 MUX" HDR34
+    amix "TX_AIF2_CAP Mixer DEC2" 1
+    amix "ADC3_MIXER Switch" 1
+    amix "ADC3 Switch" 1
+    amix "ADC3 Volume" 12
+  else
+    amix "TX_AIF2_CAP Mixer DEC2" 0
+    amix "ADC3_MIXER Switch" 0
+    amix "ADC3 Switch" 0
+    amix "HDR34 MUX" NO_HDR34
+    amix "TX SMIC MUX2" ZERO
+    amix "TX DEC2 MUX" MSM_DMIC
+    amix "RCV DSP RX2 Source" ASPRX1
+    amix "MultiMedia4 Mixer TX_CODEC_DMA_TX_4" 0
+    amix "TERT_TDM_RX_1 Audio Mixer MultiMedia3" 0
+  fi
+}
+
+# The links carry no data from Linux: silence out, capture thrown away
+links_start() {
+  mkdir -p "$STATE"
+  aplay -q -D "hw:$CARD,$US_PLAY" -t raw -f S16_LE -c 1 -r 96000 /dev/zero 2>"$STATE/aplay.log" &
+  echo $! >"$STATE/aplay.pid"
+  arecord -q -D "hw:$CARD,$US_REC" -t raw -f S16_LE -c 1 -r 96000 /dev/null 2>"$STATE/arecord.log" &
+  echo $! >"$STATE/arecord.pid"
+  sleep 0.3
+}
+
+links_stop() {
+  local f
+  for f in "$STATE"/aplay.pid "$STATE"/arecord.pid "$STATE"/test-*.pid; do
+    [[ -f $f ]] || continue
+    kill "$(cat "$f")" 2>/dev/null
+    rm -f "$f"
+  done
+}
+
+engine() { # 1 | 0
+  local d
+  d=$(iio) || { log "no ultrasound-proximity device (apollo-proximity enable)"; return 1; }
+  echo "$1" >"$d/enable" || { log "engine $1 refused: $(cat "$d/last_event" 2>/dev/null)"; return 1; }
+}
+
+near() {
+  local d v
+  d=$(iio) || return 1
+  v=$(cat "$d/in_proximity_raw" 2>/dev/null) || return 1
+  (( v > $(cat "$d/in_proximity_nearlevel" 2>/dev/null || echo 50) ))
+}
+
+# The touchscreen: the input device udev tags as one
+touchscreens() {
+  local i
+  for i in "$SYS"/class/input/input*; do
+    [[ -e $i/inhibited ]] || continue
+    if [[ -n ${APOLLO_PROX_SYS:-} ]]; then
+      [[ -e $i/touchscreen ]] && echo "$i"
+    else
+      grep -qx 'ID_INPUT_TOUCHSCREEN=1' < <(udevadm info -q property -p "$i" 2>/dev/null) && echo "$i"
+    fi
+  done
+}
+
+# The display switched off (power key, idle) by the compositor: a connected
+# connector whose DPMS is off
+display_off() {
+  local c
+  for c in "$SYS"/class/drm/card*-*; do
+    [[ $(cat "$c/status" 2>/dev/null) == connected ]] || continue
+    [[ $(cat "$c/dpms" 2>/dev/null) == Off ]] && return 0
+  done
+  return 1
+}
+
+# off: backlight off and touch inhibited, the values they had saved in STATE.
+# on: those values back; the backlight's only while the display is on (with
+# it off, the compositor switches the backlight on with the display).
+screen() { # off | on
+  local b t f
+  mkdir -p "$STATE"
+  if [[ $1 == off ]]; then
+    for b in "$SYS"/class/backlight/*; do
+      [[ -e $b/bl_power ]] || continue
+      cat "$b/bl_power" >"$STATE/bl.${b##*/}" && echo 4 >"$b/bl_power"
+    done
+    for t in $(touchscreens); do
+      cat "$t/inhibited" >"$STATE/ts.${t##*/}" && echo 1 >"$t/inhibited"
+    done
+    touch "$STATE/screen-off"
+    return 0
+  fi
+  if ! display_off; then
+    for f in "$STATE"/bl.*; do
+      [[ -f $f ]] || continue
+      cat "$f" >"$SYS/class/backlight/${f##*/bl.}/bl_power"; rm -f "$f"
+    done
+  fi
+  rm -f "$STATE"/bl.*
+  for f in "$STATE"/ts.*; do
+    [[ -f $f ]] || continue
+    cat "$f" >"$SYS/class/input/${f##*/ts.}/inhibited"; rm -f "$f"
+  done
+  rm -f "$STATE/screen-off"
+}
+
+restore() {
+  [[ -e $STATE/screen-off ]] && screen on
+  engine 0 2>/dev/null
+  links_stop
+  [[ -e $STATE/active ]] && routes 0
+  rm -f "$STATE/active"
+}
+
+start_session() {
+  log "call audio up: ultrasound on"
+  mkdir -p "$STATE"
+  touch "$STATE/active"
+  routes 1
+  links_start
+  engine 1 || log "the engine didn't start; the screen stays on in this call"
+}
+
+run() {
+  local active=0 dark=0 tick=0
+  trap 'restore; exit 0' TERM INT
+  while :; do
+    if call_up; then
+      [[ $active == 1 ]] || { start_session; active=1; tick=0; }
+      # The call's UCM sequence (verb or device switch) sets the earpiece
+      # amp's second input back to ASPRX1: about once a second, set it again
+      (( tick++ % 4 == 3 )) && amix "RCV DSP RX2 Source" ASPRX2
+      if near; then
+        [[ $dark == 1 ]] || { screen off; dark=1; }
+      elif [[ $dark == 1 ]] && ! display_off; then
+        # with the display switched off meanwhile, touch stays off until
+        # it's back on (or the call ends)
+        screen on; dark=0
+      fi
+    elif [[ $active == 1 ]]; then
+      log "call audio down: ultrasound off"
+      restore; active=0; dark=0
+    fi
+    sleep "$PERIOD"
+  done
+}
+
+# No call: also run the earpiece and the mic stream a call would, if free
+test_run() {
+  local secs=${1:-30} d end
+  d=$(iio) || { log "no ultrasound-proximity device (apollo-proximity enable)"; exit 1; }
+  trap 'restore; exit 0' TERM INT
+  mkdir -p "$STATE"
+  touch "$STATE/active"
+  routes 1
+  aplay -q -D "hw:$CARD,0" -t raw -f S16_LE -c 2 -r 48000 /dev/zero 2>/dev/null &
+  echo $! >"$STATE/test-play.pid"
+  arecord -q -D "hw:$CARD,1" -t raw -f S16_LE -c 1 -r 48000 /dev/null 2>/dev/null &
+  echo $! >"$STATE/test-rec.pid"
+  links_start
+  engine 1 || { restore; exit 1; }
+  echo "engine on for ${secs}s; cover the top of the phone and uncover it"
+  end=$((SECONDS + secs))
+  while (( SECONDS < end )); do
+    printf '%s  proximity %s  %s\n' "$(date +%T)" "$(cat "$d/in_proximity_raw")" "$(cat "$d/last_event")"
+    sleep 1
+  done
+  restore
+  echo "links: $(cat "$STATE"/aplay.log "$STATE"/arecord.log 2>/dev/null | tr '\n' ' ')"
+}
+
+case ${1:-} in
+  run) run ;;
+  restore) restore ;;
+  test) test_run "${2:-30}" ;;
+  *) sed -n '15,19s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac

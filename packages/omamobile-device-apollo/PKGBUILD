@@ -45,7 +45,7 @@ package() {
   install -Dm644 "$s/systemd/tqftpserv/10-apollo.conf" "$u/tqftpserv.service.d/10-apollo.conf"
   install -Dm644 "$s/systemd/rmtfs/10-apollo.conf" "$u/rmtfs.service.d/10-apollo.conf"
   install -Dm644 "$s/systemd/hexagonrpcd-sdsp/10-apollo.conf" "$u/hexagonrpcd-sdsp.service.d/10-apollo.conf"
-  install -Dm755 -t "$pkgdir/usr/bin" "$s/bin/apollo-sensors" "$s/bin/apollo-driver"
+  install -Dm755 -t "$pkgdir/usr/bin" "$s/bin/apollo-sensors" "$s/bin/apollo-driver" "$s/bin/apollo-proximity"
   ln -s apollo-driver "$pkgdir/usr/bin/apollo-vibration"
   ln -s apollo-driver "$pkgdir/usr/bin/apollo-nfc"
   # Location: the same switch, units and polkit rule as Omamobile's omamobile-gnss

@@ -1,0 +1,53 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# apollo-proximity  status | enable | disable | test [SECONDS]
+# The Mi 10T Pro's proximity sensor: ultrasound, run by the ADSP (driver
+# q6afe_mius), so the screen goes off at the ear in a call
+# (apollo-proximityd). Ships off: the module is blacklisted by
+# /usr/lib/modprobe.d/omamobile-apollo-proximity.conf, and enable overrides
+# that with an empty file of the same name in /etc/modprobe.d.
+set -eu
+mod=q6afe_mius
+CONF=omamobile-apollo-proximity.conf
+ETC=/etc/modprobe.d/$CONF
+D=/usr/lib/omamobile-apollo/apollo-proximityd
+
+case ${1:-status} in
+status)
+	if [ -e "$ETC" ]; then echo "proximity: switched on"; else echo "proximity: off"; fi
+	if grep -qs "^$mod " /proc/modules; then echo "driver $mod: loaded"; else echo "driver $mod: not loaded"; fi
+	echo "apollo-proximity.service: $(systemctl is-active apollo-proximity.service 2>/dev/null || true)"
+	for d in /sys/bus/iio/devices/iio:device*; do
+		[ "$(cat "$d/name" 2>/dev/null)" = ultrasound-proximity ] || continue
+		echo "engine: $(cat "$d/enable"), proximity $(cat "$d/in_proximity_raw"), $(cat "$d/last_event")"
+	done
+	;;
+enable)
+	printf '# Switched on by apollo-proximity (overrides /usr/lib/modprobe.d/%s)\n' "$CONF" >"$ETC"
+	modprobe "$mod"
+	systemctl enable --now apollo-proximity.service
+	echo "switched on: the screen goes off at the ear in calls; try without a call: apollo-proximity test"
+	;;
+disable)
+	systemctl disable --now apollo-proximity.service || true
+	rm -f "$ETC"
+	modprobe -r "$mod" 2>/dev/null || echo "the driver unloads at the next restart"
+	echo "switched off"
+	;;
+test)
+	grep -qs "^$mod " /proc/modules || modprobe "$mod"
+	systemctl stop apollo-proximity.service 2>/dev/null || true
+	# the service comes back however the test ends (failed, Ctrl-C)
+	back() { if [ -e "$ETC" ]; then systemctl start apollo-proximity.service || true; fi; }
+	trap 'back; exit 130' INT TERM
+	rc=0
+	"$D" test "${2:-30}" || rc=$?
+	trap - INT TERM
+	back
+	exit "$rc"
+	;;
+*)
+	echo "usage: apollo-proximity status | enable | disable | test [SECONDS]" >&2
+	exit 2
+	;;
+esac

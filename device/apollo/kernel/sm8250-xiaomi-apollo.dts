@@ -145,6 +145,15 @@
 		voltage-max-design-microvolt = <4480000>;
 	};
 
+	/*
+	 * A codec that does nothing, for the ultrasound playback link: a DT
+	 * link without a codec is parsed as a frontend, not a backend
+	 */
+	us_stub: audio-codec-stub {
+		compatible = "linux,spdif-dit";
+		#sound-dai-cells = <0>;
+	};
+
 	vph_pwr: vph-pwr-regulator {
 		compatible = "regulator-fixed";
 		regulator-name = "vph_pwr";
@@ -874,9 +883,33 @@
 	};
 };
 
+/*
+ * Proximity: ultrasound, no sensor chip. Xiaomi's engine (MIUS) runs in the
+ * ADSP firmware: it plays a 26 kHz pattern through the earpiece (TERT TDM
+ * RX_1, slot 2, the earpiece amp's second input) and listens with the top
+ * mic (TX_CODEC_DMA_TX_4, tx macro decimator 2), both 96 kHz mono links
+ * that carry no data from Linux, and reports near/far as an AFE event.
+ * q6afe-mius turns that into an IIO proximity sensor (apollo-proximity).
+ */
+&q6afe {
+	ultrasound-proximity {
+		compatible = "xiaomi,mius-proximity";
+	};
+};
+
 &q6afedai {
 	dai@56 {
 		reg = <TERTIARY_TDM_RX_0>;
+		qcom,tdm-sync-mode = <0>;
+		qcom,tdm-sync-src = <1>;
+		qcom,tdm-data-out = <0>;
+		qcom,tdm-invert-sync = <1>;
+		qcom,tdm-data-delay = <1>;
+		qcom,tdm-data-align = <0>;
+	};
+
+	dai@58 {
+		reg = <TERTIARY_TDM_RX_1>;
 		qcom,tdm-sync-mode = <0>;
 		qcom,tdm-sync-src = <1>;
 		qcom,tdm-data-out = <0>;
@@ -893,6 +926,17 @@
 
 	dai@1 {
 		reg = <MSM_FRONTEND_DAI_MULTIMEDIA2>;
+	};
+
+	/* the ultrasound links' front ends (proximity) */
+	dai@2 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA3>;
+		direction = <Q6ASM_DAI_RX>;
+	};
+
+	dai@3 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA4>;
+		direction = <Q6ASM_DAI_TX>;
 	};
 };
 
@@ -939,6 +983,23 @@
 		};
 	};
 
+	/* after VoiceMMode1, so hw:X10T,0-2 keep their numbers */
+	mm3-dai-link {
+		link-name = "MultiMedia3";
+
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA3>;
+		};
+	};
+
+	mm4-dai-link {
+		link-name = "MultiMedia4";
+
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA4>;
+		};
+	};
+
 	speaker-dai-link {
 		link-name = "Tertiary TDM Playback";
 
@@ -953,6 +1014,38 @@
 		/* codec order = TDM slot order */
 		codec {
 			sound-dai = <&rcv_amp 0>, <&spk_amp 0>;
+		};
+	};
+
+	ultrasound-playback-dai-link {
+		link-name = "Tertiary TDM1 Playback";
+
+		cpu {
+			sound-dai = <&q6afedai TERTIARY_TDM_RX_1>;
+		};
+
+		codec {
+			sound-dai = <&us_stub>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
+
+	ultrasound-capture-dai-link {
+		link-name = "Ultrasound Capture";
+
+		cpu {
+			sound-dai = <&q6afedai TX_CODEC_DMA_TX_4>;
+		};
+
+		codec {
+			sound-dai = <&txmacro 1>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
 		};
 	};
 

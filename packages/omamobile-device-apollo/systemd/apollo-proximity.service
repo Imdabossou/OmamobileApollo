@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Screen off at the ear in calls, from the ultrasound proximity sensor
+# (apollo-proximityd). Shipped off: apollo-proximity enable.
+[Unit]
+Description=Mi 10T in-call proximity (ultrasound)
+After=sound.target q6voiced.service
+ConditionPathExists=/etc/modprobe.d/omamobile-apollo-proximity.conf
+
+[Service]
+ExecStartPre=-/usr/bin/modprobe q6afe_mius
+ExecStart=/usr/lib/omamobile-apollo/apollo-proximityd run
+ExecStopPost=/usr/lib/omamobile-apollo/apollo-proximityd restore
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

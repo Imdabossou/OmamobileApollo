@@ -19,6 +19,11 @@ share the board; nobody has confirmed it.
   hand-over and USB files.
 - The kernel tree: postmarketOS's SM8250 fork, tag `sm8250-7.2.0_git20261010`,
   pinned by SHA-512 in `kernel/build`.
+- Xiaomi's GPL kernel for sm8250 (as kept by LineageOS,
+  `android_kernel_xiaomi_sm8250`, `techpack/audio` and `drivers/iio/proximity`):
+  read for the ultrasound proximity's AFE opcodes, module and parameter ids
+  and event format; `q6afe-mius.c` and patch 0009 are written for mainline,
+  no code copied.
 
 ## The phone
 
@@ -73,11 +78,57 @@ Each is off in the image and gets switched on one per boot, on the phone.
 | Vibration | AW8697 on i2c11 0x5a (reset gpio 130, irq gpio 129) driven by the pmOS tree's `aw8695-haptics`, as on the OnePlus 8T, with Xiaomi's values; module blacklisted; feedbackd rule | `apollo-vibration enable` |
 | NFC (a try) | SN100U on i2c1 0x28 with mainline `nxp-nci` on Xiaomi's pins, as the OnePlus 8T does; module blacklisted; neard | `apollo-nfc enable` |
 | GPS | in the SDX55M: GeoClue's modem source reads it through ModemManager while an app wants an exact position; `omamobile-gnss` (the quick settings' Location tile, same commands as Omamobile's) turns that source and the GeoClue agent on and unlocks the modem's GPS engine (QMI LOC Set Engine Lock: none, kept in the EFS copies), at once and at every modem start | the Location tile, or `omamobile-gnss on` (needs the modem on) |
+| Proximity (in calls) | ultrasound, run by Xiaomi's engine (MIUS) in the ADSP firmware: kernel patches 0009 (q6afe: pseudo ports, vendor module parameters, the engine's events) and 0010 (TERT TDM RX_1 in slot 2 and TX_CODEC_DMA_TX_4, both 96 kHz mono), driver `q6afe-mius` (IIO proximity, blacklisted), `apollo-proximityd` (in a call: links + engine on; near: backlight off and touch inhibited) | `apollo-proximity enable`; bring-up: `apollo-proximity test` |
 | Clock across restarts | the PM8150 RTC can't be set from Linux; `apollo-rtc` keeps the offset on userdata (saved at network sync, hourly, at shutdown) | `systemctl enable apollo-rtc.service` |
 
-Still missing: proximity (Elliptic Labs ultrasound: proprietary, so the
-screen has to go off in a call another way), fingerprint (goodix/fpc) and
-camera.
+Still missing: fingerprint (goodix/fpc) and camera.
+
+## Proximity: ultrasound in the ADSP
+
+There is no proximity chip. Android's sensor HAL (`sensors.mius.proximity.so`,
+listed in `etc/sensors/hals.conf`; the Elliptic library is present but not
+listed) reads an IIO device that Xiaomi's GPL `us_prox.c` fills from AFE
+events; the engine itself is in the ADSP image (`miusound.c`,
+`QcUsProximityLib*`), which this port already loads. Its recipe, from the
+Global ROM's mixer paths, `audio_platform_info_intcodec.xml` and the vendor
+kona machine driver (`techpack/audio` of LineageOS's sm8250 kernel):
+
+- two hostless links, no data from the AP: TERT TDM RX_1 (96 kHz mono, TDM
+  slot 2, the earpiece amp's ASPRX2 mixed in by its DSP, "RCV DSP RX2
+  Source" ASPRX2) and TX_CODEC_DMA_TX_4 (96 kHz mono; "TX DEC2 MUX" SWR_MIC,
+  "TX SMIC MUX2" ADC2, "HDR34 MUX" HDR34, ADC3 = the top mic, volume 12);
+- "Mi_Ultrasound Tx Port" On: start pseudo port 0x8002
+  (AFE_PSEUDOPORT_CMD_START 0x100cf, timing 1);
+- "Mi_Ultrasound Enable" On: AFE set param on port 0xB039, module
+  0x1000A211, param 1, `{1, 0, 0, 0}`;
+- events: AFE opcode 0x0FF10208, payload module, param, size, value; value
+  0 near, 1 far.
+
+Here: `q6afe-mius` does the last three (sysfs `enable`, plus `set_param`
+and `last_event` for bring-up); `apollo-proximityd` runs the links with
+`aplay`/`arecord` (hw:X10T,3 and 4) only while q6voiced has the call PCM
+open. The playback link has a do-nothing codec (`linux,spdif-dit`)
+because a DT link without one is taken as a frontend. In a call the daemon
+sets the earpiece amp's second input again every second (the call's UCM
+sets it back), and at the ear it puts the backlight and touch back as they
+were, the backlight only once the display is on. iio-sensor-proxy sees it as well (`in_proximity_raw` 100 near / 0 far,
+`in_proximity_nearlevel` 50).
+
+Unknown until the phone, in the order to try (`apollo-proximity test`
+runs the links and the engine with no call and prints what comes back):
+1. whether the module answers on a mainline AFE port without the vendor
+   AFE topology from the ACDB (no ACDB file mentions 0x1000A211, which
+   suggests it is static in the firmware); a DSP error on `enable` says no;
+2. whether TERT TDM RX_1 can start next to RX_0 without the vendor's TDM
+   group-device configuration (mainline configures each port alone);
+3. whether the top mic reaches decimator 2 when only the ultrasound link
+   asks for it (the SoundWire ports are set up by the WCD capture link,
+   which a call runs);
+4. the engine also reads the gyro and accelerometer from the SLPI (sensors
+   switch), and may work worse without them;
+5. Android sends more settings in some paths (custom settings, mode,
+   "Ultrasound Event" at screen on); try them with `set_param` if events
+   don't come.
 
 GPS, to check on the phone: ModemManager only offers location while the
 modem is enabled, so with no SIM there may be no GPS; the first fix is a cold

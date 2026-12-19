@@ -24,6 +24,10 @@ share the board; nobody has confirmed it.
   read for the ultrasound proximity's AFE opcodes, module and parameter ids
   and event format; `q6afe-mius.c` and patch 0009 are written for mainline,
   no code copied.
+- royka1's postmarketOS kernel for apollo (gitlab.postmarketos.org/royka1/linux,
+  branch `apollo-7.1`, GPL-2.0): the camera drivers, camss C-PHY support and
+  camera DT (patches 0014, 0016, 0017 keep royka1 as author; the IMX682 of
+  the China SKU and its overlay loader are left out).
 
 ## The phone
 
@@ -81,8 +85,8 @@ Each is off in the image and gets switched on one per boot, on the phone.
 | Proximity (in calls) | ultrasound, run by Xiaomi's engine (MIUS) in the ADSP firmware: kernel patches 0009 (q6afe: pseudo ports, vendor module parameters, the engine's events) and 0010 (TERT TDM RX_1 in slot 2 and TX_CODEC_DMA_TX_4, both 96 kHz mono), driver `q6afe-mius` (IIO proximity, blacklisted), `apollo-proximityd` (in a call: links + engine on; near: backlight off and touch inhibited) | `apollo-proximity enable`; bring-up: `apollo-proximity test` |
 | Clock across restarts | the PM8150 RTC can't be set from Linux; `apollo-rtc` keeps the offset on userdata (saved at network sync, hourly, at shutdown) | `systemctl enable apollo-rtc.service` |
 
-Fingerprint: written, off, never run on the phone (next section). Still
-missing: camera.
+Fingerprint and cameras: written, off, never run on the phone (their own
+sections below).
 
 ## Proximity: ultrasound in the ADSP
 
@@ -221,6 +225,61 @@ On the phone, one step per boot, each read before the next:
    gate 2's backup: `touch /etc/omamobile-apollo/fp-qseecomd`. It needs
    `modprobe sg`; the shim reads RPMB's size from `sg1`, so check that first.
 6. Asleep: a finger on the key wakes the phone and unlocks.
+
+## Cameras: four sensors through camss
+
+| Camera | Sensor | Bus | Receiver | Focus |
+| --- | --- | --- | --- | --- |
+| wide (108 MP) | Samsung S5KHMX | CCI0 bus 0, 0x3d | CSIPHY0, three C-PHY trios | AK7375 at 0x0c |
+| macro (5 MP) | Samsung S5K5E9 | CCI0 bus 1, 0x2d | CSIPHY1, two lanes | DW9714 at 0x0c |
+| ultra-wide (13 MP) | OmniVision OV13B10 | CCI1 bus 0, 0x36 | CSIPHY2, four lanes | fixed |
+| front (20 MP) | Samsung S5K3T2 | CCI1 bus 1, 0x10 | CSIPHY4, four lanes | fixed |
+
+Power comes from the PM8008 camera PMIC on i2c16 (L1P..L7P), RPMh L1C (IO),
+L2C (front core, 1.08 V as in Xiaomi's overlay, not the 1.2 V of royka1's
+tree) and L3C (macro core, exactly 1.2 V), and a discrete 2.8 V
+rail for the wide sensor switched by PM8150L GPIO1. The flash LED is the
+PM8150L's second flash channel. All of it is royka1's work, reported working
+on royka1's 7.1 kernel (main camera with autofocus, macro, front,
+ultra-wide); this port moves it to the 7.2 tree:
+- patch 0014: camss receives C-PHY (the main camera), with the vendor's
+  register sequence corrected against a live dump, and skips endpoints whose
+  sensor is disabled; 0015 (ours) refuses C-PHY on SoCs with no sequence;
+- patch 0016: dw9714 takes the camera IO rail (the macro motor's pull-ups);
+- patch 0017: the S5KHMX (binned 3008x2256 only), S5K3T2 and S5K5E9 drivers;
+  OV13B10 and AK7375 are mainline;
+- the DT section "Cameras", the camera options in `kernel/apollo.config`;
+- libcamera patch 0058: sensor helpers, properties and uncalibrated tuning
+  for the four sensors (simple pipeline, software ISP, contrast autofocus on
+  the wide and macro); `LIBCAMERA_SOFTISP_MODE=cpu`, because the GPU debayer
+  hung the same Adreno 650 on the S20 FE;
+- `apollo-camera status | enable | disable`, with every driver blacklisted
+  until then (`omamobile-apollo-camera.conf`), the flash LED included.
+
+The sensors' register sequences have no public datasheet behind them: royka1
+recovered them from Xiaomi's vendor camera libraries with a script in that
+tree. That is common for mainline sensor drivers, but it is the part of this
+port with the least clear provenance.
+
+Checked off the phone (2026-12-19): the patches apply to the 7.2 tree and
+build, the DT passes the overlay check with Xiaomi's dtbo, every PM8008
+bound sits on its 8 mV grid (test/all). Not measured: black levels, colour,
+lens shading; the S5KHMX's full-resolution mode needs a faster C-PHY rate
+table than is written.
+
+On the phone, one step per boot, each read before the next:
+1. `modprobe -a qcom_pm8008 qcom_pm8008_regulator`: dmesg shows seven
+   regulators; none is on.
+2. Step 1's modules (nothing stays loaded across a boot), then `modprobe -a
+   i2c_qcom_cci s5khmx s5k5e9 ov13b10 s5k3t2`: each sensor reads its chip id
+   (dmesg); a mismatch or no answer names the sensor to look at.
+3. `apollo-camera enable`, then `cam -l` lists four cameras; `cam -c 1
+   --capture=3 --file=/tmp/f#.ppm`, and so on for each.
+4. Autofocus on the wide and macro (the macro's motor is reported not to
+   move there: check it with `v4l2-ctl -d` on its subdev); the flash as a
+   torch: `/sys/class/leds/white:flash/brightness`.
+5. The camera app; then try the GPU debayer (`LIBCAMERA_SOFTISP_MODE=gpu`)
+   with a GPU hang watch in dmesg.
 
 ## Carrier: Three UK
 
@@ -382,3 +441,4 @@ Its ground rules are stricter than this build:
 5. Modem, after gate 2's backup is checked (`apollo-modem enable`)
 6. Sensors, clock
 7. Fingerprint, one step per boot (Fingerprint, above)
+8. Cameras, one step per boot (Cameras, above)

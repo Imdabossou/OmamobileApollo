@@ -1,0 +1,86 @@
+From: royka1 <roykaandorp@gmail.com>
+Date: Sat, 19 Dec 2026 15:55:53 +0000
+Subject: [PATCH] media: i2c: dw9714: add an optional vin supply
+
+On the Xiaomi Mi 10T Pro the macro camera's focus motor has its I2C
+pull-ups on the camera IO rail, so a driver that does not hold that rail
+cannot address the chip even while it is powered. Take it as an optional
+vin supply, switched with vcc.
+
+From royka1's apollo-7.1 branch (1ad5c4850f, dw9714 part).
+---
+ drivers/media/i2c/dw9714.c | 36 ++++++++++++++++++++++++++++++++++--
+ 1 file changed, 34 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/media/i2c/dw9714.c b/drivers/media/i2c/dw9714.c
+index 1d686b1..3c58f0b 100644
+--- a/drivers/media/i2c/dw9714.c
++++ b/drivers/media/i2c/dw9714.c
+@@ -39,6 +39,12 @@ struct dw9714_device {
+ 	struct v4l2_subdev sd;
+ 	u16 current_val;
+ 	struct regulator *vcc;
++	/*
++	 * Some modules power the I2C pull-ups from a separate rail that is off
++	 * unless held; without it the chip cannot even be addressed. Absent on
++	 * boards that keep the bus permanently powered.
++	 */
++	struct regulator *vin;
+ 	struct gpio_desc *powerdown_gpio;
+ };
+ 
+@@ -143,9 +149,18 @@ static int dw9714_power_up(struct dw9714_device *dw9714_dev)
+ {
+ 	int ret;
+ 
++	if (dw9714_dev->vin) {
++		ret = regulator_enable(dw9714_dev->vin);
++		if (ret)
++			return ret;
++	}
++
+ 	ret = regulator_enable(dw9714_dev->vcc);
+-	if (ret)
++	if (ret) {
++		if (dw9714_dev->vin)
++			regulator_disable(dw9714_dev->vin);
+ 		return ret;
++	}
+ 
+ 	gpiod_set_value_cansleep(dw9714_dev->powerdown_gpio, 0);
+ 
+@@ -156,9 +171,16 @@ static int dw9714_power_up(struct dw9714_device *dw9714_dev)
+ 
+ static int dw9714_power_down(struct dw9714_device *dw9714_dev)
+ {
++	int ret;
++
+ 	gpiod_set_value_cansleep(dw9714_dev->powerdown_gpio, 1);
+ 
+-	return regulator_disable(dw9714_dev->vcc);
++	ret = regulator_disable(dw9714_dev->vcc);
++
++	if (dw9714_dev->vin)
++		regulator_disable(dw9714_dev->vin);
++
++	return ret;
+ }
+ 
+ static int dw9714_probe(struct i2c_client *client)
+@@ -175,6 +197,16 @@ static int dw9714_probe(struct i2c_client *client)
+ 	if (IS_ERR(dw9714_dev->vcc))
+ 		return PTR_ERR(dw9714_dev->vcc);
+ 
++	dw9714_dev->vin = devm_regulator_get_optional(&client->dev, "vin");
++	if (IS_ERR(dw9714_dev->vin)) {
++		if (PTR_ERR(dw9714_dev->vin) != -ENODEV)
++			return dev_err_probe(&client->dev,
++					     PTR_ERR(dw9714_dev->vin),
++					     "could not get vin regulator\n");
++
++		dw9714_dev->vin = NULL;
++	}
++
+ 	dw9714_dev->powerdown_gpio = devm_gpiod_get_optional(&client->dev,
+ 							     "powerdown",
+ 							     GPIOD_OUT_HIGH);

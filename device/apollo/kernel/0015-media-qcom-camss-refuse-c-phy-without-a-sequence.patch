@@ -1,0 +1,31 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 15:55:53 +0000
+Subject: [PATCH] media: qcom: camss: refuse C-PHY where no sequence is
+ written
+
+Only SM8250 has a C-PHY lane sequence. On any other SoC a C-PHY endpoint
+would program no lane registers and the stream would silently never
+start, so fail the probe with a message instead.
+---
+ drivers/media/platform/qcom/camss/camss.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/drivers/media/platform/qcom/camss/camss.c b/drivers/media/platform/qcom/camss/camss.c
+index 70df446..0dc26cf 100644
+--- a/drivers/media/platform/qcom/camss/camss.c
++++ b/drivers/media/platform/qcom/camss/camss.c
+@@ -4835,6 +4835,14 @@ static int camss_parse_ports(struct camss *camss)
+ 		ret = camss_parse_endpoint_node(dev, ep, csd);
+ 		if (ret < 0)
+ 			goto err_cleanup;
++
++		/* Only SM8250 has a C-PHY register sequence so far */
++		if (csd->interface.csi2.cphy &&
++		    camss->res->version != CAMSS_8250) {
++			dev_err(dev, "C-PHY is not supported on this SoC\n");
++			ret = -EINVAL;
++			goto err_cleanup;
++		}
+ 	}
+ 
+ 	return 0;

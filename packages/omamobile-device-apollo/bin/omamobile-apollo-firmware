@@ -8,7 +8,8 @@ whose xiaomi-apollo-firmware this derives from:
                      configuration (modem_pr), staged for when the modem is
                      switched on (apollo-modem)
   bluetooth (vfat)   QCA6390 Bluetooth
-  vendor (in super)  GPU zap shader, speaker amplifier firmware and tuning
+  vendor (in super)  GPU zap shader, speaker amplifier firmware and tuning,
+                     call calibration (built by apollo-voicecal)
   recovery           Novatek touch firmware, inside Xiaomi's kernel
 Goes to /usr/lib/firmware/updates, which the kernel searches first.
 
@@ -20,12 +21,13 @@ once, so every driver starts with its firmware. A marker stops a loop.
 """
 import argparse, glob, hashlib, os, struct, subprocess, sys, tempfile, time, zlib
 
-VERSION = "2"
+VERSION = "3"
 FW = "/usr/lib/firmware/updates"
 BOARD = "qcom/sm8250/xiaomi/apollo"
 STATE = "/var/lib/omamobile"
 DELTAS = STATE + "/apollo-cirrus"
 STAMP = STATE + "/apollo-firmware.stamp"
+VOICECAL = "/usr/lib/omamobile-apollo/apollo-voicecal"
 REBOOTED = STATE + "/apollo-firmware.rebooted"
 # known builds of the touch firmware: size, sha256, first 16 bytes
 TOUCH = [(139264, "102440f51fe67920afef3362820746172cb43dc1f4a67502b459cfad3ac488b7",
@@ -177,6 +179,16 @@ def from_vendor():
                 install(fw + src, os.path.join(FW, "cirrus", dst))
             for p in glob.glob(fw + "*_delta.txt"):
                 install(p, os.path.join(DELTAS, os.path.basename(p)))
+            # The call calibration (voice-handset/-speaker.q6vr, which the
+            # kernel's q6voice loads), built from the vendor's ACDB. Calls work
+            # uncalibrated without it, so a failure here costs nothing else.
+            acdb = sorted(os.path.dirname(p) for p in glob.glob(m + "/etc/acdbdata/*/*_Global_cal.acdb"))
+            try:
+                if len(acdb) != 1:
+                    raise RuntimeError("%d ACDB sets in vendor, want one" % len(acdb))
+                run(sys.executable, "-I", VOICECAL, acdb[0], os.path.join(FW, BOARD))
+            except RuntimeError as e:
+                log("no call calibration:", e)
     finally:
         subprocess.run(["dmsetup", "remove", "--retry", "apollo-vendor"])
 

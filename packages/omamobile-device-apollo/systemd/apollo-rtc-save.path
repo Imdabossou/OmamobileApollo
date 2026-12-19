@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT
+# systemd-timesyncd touches this file once the network time is synchronised
+[Unit]
+Description=Save the RTC offset when network time is synchronised
+
+[Path]
+PathChanged=/run/systemd/timesync/synchronized
+Unit=apollo-rtc-save.service
+
+[Install]
+WantedBy=multi-user.target

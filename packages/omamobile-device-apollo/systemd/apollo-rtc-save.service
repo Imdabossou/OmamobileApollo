@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Save the Mi 10T clock's RTC offset
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omamobile-apollo/apollo-rtc save

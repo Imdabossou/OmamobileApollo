@@ -35,14 +35,16 @@ package() {
   install -Dm644 "$s/omamobile-mirrorlist" "$pkgdir/etc/pacman.d/omamobile-mirrorlist"
   install -Dm644 -t "$pkgdir/usr/lib/udev/rules.d" "$s"/udev/*.rules
   install -Dm644 "$s/modprobe.d/omamobile-apollo.conf" "$pkgdir/usr/lib/modprobe.d/omamobile-apollo.conf"
-  install -Dm644 -t "$u" "$s"/systemd/*.service
+  install -Dm644 -t "$u" "$s"/systemd/*.service "$s"/systemd/*.path "$s"/systemd/*.timer
   install -Dm644 "$s/systemd/10-omamobile-apollo.conf" "$u/display-manager.service.d/10-omamobile-apollo.conf"
   install -Dm644 "$s/systemd/plymouth-start/10-omamobile-apollo.conf" "$u/plymouth-start.service.d/10-omamobile-apollo.conf"
   install -Dm644 "$s/systemd/tqftpserv/10-apollo.conf" "$u/tqftpserv.service.d/10-apollo.conf"
+  install -Dm644 "$s/systemd/rmtfs/10-apollo.conf" "$u/rmtfs.service.d/10-apollo.conf"
   install -Dm644 -t "$pkgdir/usr/share/alsa/ucm2/Xiaomi/apollo" "$s"/ucm2/*.conf
   install -d "$pkgdir/usr/share/alsa/ucm2/conf.d/sm8250" "$u/multi-user.target.wants"
   ln -s ../../Xiaomi/apollo/apollo.conf "$pkgdir/usr/share/alsa/ucm2/conf.d/sm8250/Xiaomi Mi 10T.conf"
   install -Dm644 -t "$pkgdir/usr/share/pipewire/pipewire.conf.d" "$s"/pipewire/*.conf
+  install -Dm644 "$s/q6voiced/q6voiced.conf" "$pkgdir/usr/share/q6voiced/q6voiced.conf"
   install -Dm644 "$s/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   for w in omamobile-apollo-firmware apollo-speaker-cal systemd-networkd sshd; do
     ln -s "../$w.service" "$u/multi-user.target.wants/$w.service"

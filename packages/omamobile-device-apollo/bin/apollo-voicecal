@@ -1,0 +1,213 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+# From Clap404/pmos-xiaomi-apollo's xiaomi-apollo-voicecal (MIT); the ACDB
+# file names' prefix is found, not fixed: Xiaomi's EEA build on Clap404's
+# phone names them Tutu_*, the Global V14.0.4.0 build Forte_*, with the same
+# device pairs.
+#
+# apollo-voicecal ACDB_DIR OUT_DIR: builds the q6voice call calibrations
+# (voice-<set>.q6vr, read by the kernel's q6voice driver) from the vendor ACDB files, the
+# way the Android ACDB loader assembles them at call start. Only the session parameters
+# below are ours.
+#
+# ACDB file: "QCMSNDDB" header, then chunks {char tag[8]; u32 len; data}. Tables:
+#   <pre>LUT0  u32 count, rows of u32 keys + offsets (VSTI: tx, rx, 2 sample rates, OFST, CVD0;
+#               VDYI: tx, rx, 0, OFST, CVD0; VDPI: tx, rx, 0, CDOT)
+#   <pre>CDFT  definition lists: u32 n, n x {module, instance, param} (VDPI: n x {module, param})
+#   <pre>CDOT  data lists: u32 n, n x DATAPOOL offset
+#   <pre>CVD0  column-value lists: u32 n, n x cols u32 (per device pair)
+#   <pre>OFST  u32 n, n x {CDFT offset, CDOT offset} (per device pair)
+#   DATAPOOL  entries {u32 len; data}
+# CVD calibration table (what the DSP gets): u32 1, u32 1, u32 lut_size, LUT (u32 rows,
+# rows x {cols, cdft offset, cdot offset}), then CDFT, CDOT and data sections, each prefixed
+# with its size, holding only the entries the LUT uses.
+import os
+import struct
+import sys
+
+# calibration set: (ACDB file, tx device, rx device)
+SETS = {
+	"handset": ("Handset_cal.acdb", 41, 7),
+	"speaker": ("Speaker_cal.acdb", 43, 15),
+}
+TX_PORT, RX_PORT = 0xb037, 0x9020  # TX_CODEC_DMA_TX_3, TERT_TDM_RX_0
+TX_TOPOLOGY = 0x10f70  # none: the vendor's custom topologies need AVCS registration
+RX_TOPOLOGY = 0x10f77  # default RX
+NETWORK_NONE = 0x1135e
+VOCPROC_MODE_EC_INT_MIXING = 0x10f7c
+
+MVM, CVP, CVS = 0, 1, 2
+UINT32 = 0x1135c
+COLUMNS = [  # (id, type, default) of the CVD calibration table columns
+	(0x11350, UINT32, NETWORK_NONE),  # network
+	(0x11352, UINT32, 0),  # rx sample rate
+	(0x11351, UINT32, 0),  # tx sample rate
+	(0x13082, UINT32, 0x13085),  # tx vocproc topology
+	(0x13083, UINT32, 0x13085),  # rx vocproc topology
+	(0x13081, UINT32, 0x10fc0),  # media type
+	(0x13084, UINT32, 0x1308a),  # feature
+]
+VOL_INDEX = (0x11358, UINT32, 0xffffffff)
+COLUMN_INFO_SIZE = 324
+
+
+def u32(b, o):
+	return struct.unpack_from("<I", b, o)[0]
+
+
+def pack(v):
+	return struct.pack("<%dI" % len(v), *v)
+
+
+class Acdb:
+	def __init__(self, path):
+		d = open(path, "rb").read()
+		if d[:8] != b"QCMSNDDB":
+			raise ValueError(path + ": not an ACDB file")
+		self.ch = {}
+		off = 32
+		while off < len(d) - 8:
+			n = u32(d, off + 8)
+			self.ch[d[off:off + 8].decode("latin1")] = d[off + 12:off + 12 + n]
+			off += 12 + n
+
+	def row(self, pre, key, width):
+		lut = self.ch[pre + "LUT0"]
+		for i in range(u32(lut, 0)):
+			r = struct.unpack_from("<%dI" % width, lut, 4 + i * width * 4)
+			if r[:len(key)] == tuple(key):
+				return r
+		raise KeyError(f"{pre}: no entry for {key}")
+
+	def pool(self, off):
+		p = self.ch["DATAPOOL"]
+		return p[off:off + 4 + u32(p, off)]
+
+
+def cal_table(acdb, pre, rows):
+	"""rows: [(column values, CDFT offset, CDOT offset)] into the ACDB's tables."""
+	cdft, cdot = acdb.ch[pre + "CDFT"], acdb.ch[pre + "CDOT"]
+	defs = b""
+	dmap = {}
+	lists = b""
+	lmap = {}
+	data = b""
+	pmap = {}
+	lut = [len(rows)]
+	for cols, fo, co in rows:
+		if fo not in dmap:
+			dmap[fo] = len(defs)
+			defs += cdft[fo:fo + 4 + 12 * u32(cdft, fo)]
+		if co not in lmap:
+			n = u32(cdot, co)
+			offs = []
+			for p in struct.unpack_from("<%dI" % n, cdot, co + 4):
+				if p not in pmap:
+					pmap[p] = len(data)
+					data += acdb.pool(p)
+				offs.append(pmap[p])
+			lmap[co] = len(lists)
+			lists += pack([n] + offs)
+		lut += list(cols) + [dmap[fo], lmap[co]]
+	lut = pack(lut)
+	return (pack([1, 1, len(lut)]) + lut + pack([len(defs)]) + defs + pack([len(lists)]) + lists
+		+ pack([len(data)]) + data)
+
+
+def direct_table(acdb, pre):
+	"""Global table: the LUT points straight into CDFT/CDOT."""
+	lut = acdb.ch[pre + "LUT0"]
+	cols = len(COLUMNS)
+	rows = []
+	for i in range(u32(lut, 0)):
+		r = struct.unpack_from("<%dI" % (cols + 2), lut, 4 + i * (cols + 2) * 4)
+		rows.append((r[:cols], r[cols], r[cols + 1]))
+	return cal_table(acdb, pre, rows)
+
+
+def device_table(acdb, pre, key, width, cols):
+	"""Per device pair: LUT -> OFST (definition/data offsets) and CVD0 (column values)."""
+	r = acdb.row(pre, key, width)
+	ofst, cvd = acdb.ch[pre + "OFST"], acdb.ch[pre + "CVD0"]
+	n = u32(cvd, r[-1])
+	if u32(ofst, r[-2]) != n:
+		raise ValueError(f"{pre}: OFST/CVD0 mismatch")
+	rows = []
+	for j in range(n):
+		colv = struct.unpack_from("<%dI" % cols, cvd, r[-1] + 4 + j * cols * 4)
+		fo, co = struct.unpack_from("<2I", ofst, r[-2] + 4 + j * 8)
+		rows.append((colv, fo, co))
+	return cal_table(acdb, pre, rows)
+
+
+def device_config(acdb, tx, rx):
+	r = acdb.row("VDPI", (tx, rx, 0), 4)
+	defs, lists = acdb.ch["VDPICDFT"], acdb.ch["VDPICDOT"]
+	n = u32(lists, r[-1])
+	out = b""
+	for j, p in enumerate(struct.unpack_from("<%dI" % n, lists, r[-1] + 4)):
+		out += struct.pack("<2I", *struct.unpack_from("<2I", defs, 4 + j * 8)) + acdb.pool(p)
+	# the loader adds the device pair
+	out += pack([0x130b0, 0x130b5, 4, tx, 0x130b0, 0x130b1, 4, rx])
+	return out
+
+
+def column_info(cols):
+	b = pack([len(cols)] + [x for c in cols for x in c])
+	return b + bytes(COLUMN_INFO_SIZE - len(b))
+
+
+def create_session():
+	return struct.pack("<HHIHIIIH", 2, TX_PORT, TX_TOPOLOGY, RX_PORT, RX_TOPOLOGY, NETWORK_NONE,
+		VOCPROC_MODE_EC_INT_MIXING, 0xffff) + bytes(20)
+
+
+def pad(b):
+	return b + bytes(-len(b) % 4)
+
+
+def build(acdbdir, name):
+	fname, tx, rx = SETS[name]
+	dev = Acdb(os.path.join(acdbdir, prefix(acdbdir) + fname))
+	glob_ = Acdb(os.path.join(acdbdir, prefix(acdbdir) + "Global_cal.acdb"))
+	static_cols = column_info(COLUMNS)
+	vol_cols = column_info(COLUMNS[:3] + [VOL_INDEX] + COLUMNS[3:])
+	recs = [
+		# type 1: create the CVP session; 2: send as is; 3: map data, register, deregister
+		(1, CVP, 0x13169, 0, create_session(), b""),
+		(2, CVP, 0x13198, 0, b"", b""),  # topology commit
+		(3, CVS, 0x1307d, 0x1307e, static_cols, direct_table(glob_, "VS2I")),
+		(3, CVP, 0x11371, 0x11372, b"", device_config(dev, tx, rx)),
+		(3, CVP, 0x13079, 0x1307a, static_cols,
+			device_table(dev, "VSTI", (tx, rx), 6, len(COLUMNS))),
+		(3, CVP, 0x1307b, 0x1307c, vol_cols,
+			device_table(dev, "VDYI", (tx, rx, 0), 5, len(COLUMNS) + 1)),
+	]
+	out = struct.pack("<4sII", b"Q6VR", 1, len(recs))
+	for t, svc, op, dop, tail, data in recs:
+		out += struct.pack("<6I", t, svc, op, dop, len(tail), len(data)) + pad(tail) + pad(data)
+	return out
+
+
+def prefix(acdbdir):
+	"""The vendor's name for the set: "Tutu_" for Tutu_Global_cal.acdb."""
+	found = sorted(f[:-len("Global_cal.acdb")] for f in os.listdir(acdbdir)
+		       if f.endswith("_Global_cal.acdb"))
+	if len(found) != 1:
+		raise ValueError(f"{acdbdir}: {len(found)} *_Global_cal.acdb files, want one")
+	return found[0]
+
+
+def main():
+	if len(sys.argv) != 3:
+		sys.exit("usage: apollo-voicecal ACDB_DIR OUT_DIR")
+	os.makedirs(sys.argv[2], exist_ok=True)
+	for name in SETS:
+		dst = os.path.join(sys.argv[2], f"voice-{name}.q6vr")
+		with open(dst + ".tmp", "wb") as f:
+			f.write(build(sys.argv[1], name))
+		os.replace(dst + ".tmp", dst)
+
+
+if __name__ == "__main__":
+	main()

@@ -4,9 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 bash -n PKGBUILD
-for f in bin/apollo-amp-tune bin/apollo-speaker-cal bin/*-display-wait reboot; do sh -n "$f"; done
+for f in bin/apollo-amp-tune bin/apollo-speaker-cal bin/apollo-rtc bin/*-display-wait reboot; do sh -n "$f"; done
 bash -n bin/apollo-modem
-python3 -I -m py_compile bin/apollo-efs-sync bin/apollo-qrtr-seq 2>&1 && rm -rf bin/__pycache__
+python3 -I -m py_compile bin/apollo-efs-sync bin/apollo-qrtr-seq bin/apollo-voicecal 2>&1 && rm -rf bin/__pycache__
 echo ok scripts
 python3 -I - bin/omamobile-apollo-firmware <<'PY'
 import gzip, hashlib, importlib.machinery, importlib.util, io, struct, sys

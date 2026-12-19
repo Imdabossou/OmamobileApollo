@@ -1,0 +1,50 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Keep the time across restarts without network. The PM8150's RTC keeps
+# counting while the phone is off, but Linux can't set it (Android keeps an
+# offset in the PMIC's SDAM, which we don't write). So, like Android, keep
+# the offset (correct time minus RTC) here, on userdata:
+#   apollo-rtc restore   at boot: set the time to RTC + offset
+#   apollo-rtc save      store the offset, once the time is known good
+#                        (network time synchronised, or restored at boot)
+STATE=/var/lib/omamobile-apollo
+OFFSET=$STATE/rtc-offset
+GOOD=/run/omamobile-apollo/clock-good
+RTC=/sys/class/rtc/rtc0/since_epoch
+
+rtc() {
+	i=0
+	while [ ! -r "$RTC" ] && [ "$i" -lt 50 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+	cat "$RTC"
+}
+
+case $1 in
+restore)
+	off=$(cat "$OFFSET" 2>/dev/null) || { echo "apollo-rtc: no offset yet (set at the first network time)"; exit 0; }
+	case $off in '' | *[!0-9-]*) echo "apollo-rtc: bad offset '$off'" >&2; exit 0 ;; esac
+	r=$(rtc) || exit 0
+	t=$((r + off))
+	# never back in time: an older offset can't beat a clock already later
+	if [ "$t" -gt "$(date +%s)" ]; then
+		date -s "@$t" >/dev/null && echo "apollo-rtc: time set to $(date -Is)"
+	fi
+	mkdir -p "${GOOD%/*}" && : >"$GOOD"
+	;;
+save)
+	if [ ! -e "$GOOD" ] && [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" != yes ]; then
+		echo "apollo-rtc: the time isn't known good yet, not saving"
+		exit 0
+	fi
+	r=$(rtc) || exit 1
+	mkdir -p "$STATE"
+	echo $(($(date +%s) - r)) >"$OFFSET.tmp" && mv "$OFFSET.tmp" "$OFFSET"
+	mkdir -p "${GOOD%/*}" && : >"$GOOD"
+	;;
+*)
+	echo "usage: apollo-rtc restore | save" >&2
+	exit 2
+	;;
+esac

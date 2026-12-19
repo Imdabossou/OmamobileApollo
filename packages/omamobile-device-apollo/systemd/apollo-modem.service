@@ -5,7 +5,7 @@
 Description=Mi 10T modem (SDX55M) bring-up
 ConditionPathExists=/var/lib/omamobile-apollo/modem/enabled
 After=local-fs.target systemd-udevd.service omamobile-apollo-firmware.service
-Wants=apollo-efs-sync.service tqftpserv.service ModemManager.service msm-modem-uim-selection.service 81voltd.service
+Wants=apollo-efs-sync.service tqftpserv.service ModemManager.service msm-modem-uim-selection.service 81voltd.service q6voiced.service
 Before=ModemManager.service msm-modem-uim-selection.service
 
 [Service]

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT
+# Also hourly, so a crash or a flat battery loses little
+[Unit]
+Description=Save the RTC offset hourly
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=1h
+
+[Install]
+WantedBy=timers.target

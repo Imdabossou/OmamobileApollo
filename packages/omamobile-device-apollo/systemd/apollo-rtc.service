@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+# The time from the RTC plus the offset kept on userdata (apollo-rtc), at
+# boot; the offset saved again at shutdown.
+[Unit]
+Description=Mi 10T clock from the RTC and its saved offset
+DefaultDependencies=no
+After=local-fs.target systemd-modules-load.service
+Before=time-set.target sysinit.target shutdown.target
+Wants=time-set.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/omamobile-apollo/apollo-rtc restore
+ExecStop=/usr/lib/omamobile-apollo/apollo-rtc save
+
+[Install]
+WantedBy=sysinit.target
+Also=apollo-rtc-save.path apollo-rtc-save.timer

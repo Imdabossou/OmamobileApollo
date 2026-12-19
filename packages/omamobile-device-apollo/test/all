@@ -119,6 +119,9 @@ for m in s5khmx s5k3t2 s5k5e9; do
   grep -q "REGISTER_CAMERA_SENSOR_HELPER(\"$m\"" ../libcamera/0058-*.patch
 done
 grep -q 'REGISTER_CAMERA_SENSOR_HELPER("ov13b10"' ../libcamera/0058-*.patch
+# white balance reads the temperature that picks the matrix off the ctCurve
+grep -qF '+	context.activeState.awb.temperatureK = ctCurve_.empty() ? estimateCCT(rgbGains)' ../libcamera/0059-*.patch
+grep -q '^  patch -Np1 < ../0059-ipa-simple-awb-' ../libcamera/PKGBUILD
 grep -q 'case V4L2_MBUS_CSI2_CPHY:' $k/0014-*.patch
 # every S5KHMX link rate in the driver is in the DT (the driver offers only
 # those), the extra modes stay off unless asked for, and C-PHY runs the

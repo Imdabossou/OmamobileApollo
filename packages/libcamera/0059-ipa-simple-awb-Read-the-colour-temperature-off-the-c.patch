@@ -1,0 +1,214 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 21:44:13 +0000
+Subject: [PATCH] ipa: simple: awb: Read the colour temperature off the ctCurve
+
+The colour temperature picks the colour matrix. The simple IPA takes it
+from libipa's estimateCCT(), which reads the gains as if the sensor's
+colours were sRGB's: on the Mi 10T Pro's main camera a D65 grey reads
+5592 K and an A grey 3217 K, a band or more off the matrices'.
+
+With a ctCurve in the tuning file, take instead the point of the curve
+nearest the grey's colour (1 / gains), along straight lines between the
+curve's points: the reference lights read back as their own
+temperatures, and a light off the curve, such as fluorescent, as the
+nearest. Without a curve nothing changes.
+
+The Mi 10T Pro's tuning files said the generic estimate was still used;
+say what is used now.
+
+---
+ src/ipa/simple/algorithms/awb.cpp | 45 ++++++++++++++++++++++++++++---
+ src/ipa/simple/algorithms/awb.h   |  1 +
+ src/ipa/simple/data/ov13b10.yaml  |  6 ++---
+ src/ipa/simple/data/s5k3t2.yaml   |  6 ++---
+ src/ipa/simple/data/s5k5e9.yaml   |  6 ++---
+ src/ipa/simple/data/s5khmx.yaml   |  6 ++---
+ 6 files changed, 51 insertions(+), 19 deletions(-)
+
+diff --git a/src/ipa/simple/algorithms/awb.cpp b/src/ipa/simple/algorithms/awb.cpp
+index 39a2506..453ccd8 100644
+--- a/src/ipa/simple/algorithms/awb.cpp
++++ b/src/ipa/simple/algorithms/awb.cpp
+@@ -9,6 +9,7 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <limits>
+ #include <numeric>
+ #include <stdint.h>
+ 
+@@ -39,7 +40,8 @@ int Awb::init(IPAContext &context, const ValueNode &tuningData)
+ 	/*
+ 	 * An optional "ctCurve: [ ct, r/g, b/g, ... ]", as in the Raspberry Pi
+ 	 * tuning files: the colour of a grey under black-body light of each
+-	 * temperature. Only with one can a temperature be set.
++	 * temperature. Only with one can a temperature be set, and with one
++	 * the temperature of the gains is read off it (temperatureForGains()).
+ 	 */
+ 	const auto curve = tuningData["ctCurve"].get<std::vector<double>>();
+ 	if (curve && curve->size() >= 6 && curve->size() % 3 == 0) {
+@@ -93,6 +95,41 @@ RGB<float> Awb::gainsForTemperature(unsigned int temperatureK) const
+ 		   std::clamp(static_cast<float>(1.0 / b), kGainMin, kGainMax) } };
+ }
+ 
++/*
++ * The colour temperature of the light the gains make a grey neutral under:
++ * the point of the ctCurve nearest that grey's colour (R/G, B/G), taking the
++ * curve as straight lines between its points. libipa's estimateCCT() takes
++ * the sensor's colours for sRGB's and can be off by a band or more, and the
++ * temperature picks the colour matrix.
++ */
++unsigned int Awb::temperatureForGains(const RGB<float> &gains) const
++{
++	const double r = gains.g() / gains.r();
++	const double b = gains.g() / gains.b();
++	double best = std::numeric_limits<double>::max();
++	double ct = std::get<0>(ctCurve_.front());
++
++	for (size_t i = 1; i < ctCurve_.size(); i++) {
++		const auto &[ct1, r1, b1] = ctCurve_[i - 1];
++		const auto &[ct2, r2, b2] = ctCurve_[i];
++		const double dr = r2 - r1;
++		const double db = b2 - b1;
++		const double len2 = dr * dr + db * db;
++		const double t = len2 > 0.0
++			? std::clamp(((r - r1) * dr + (b - b1) * db) / len2, 0.0, 1.0)
++			: 0.0;
++		const double er = r1 + t * dr - r;
++		const double eb = b1 + t * db - b;
++		const double d = er * er + eb * eb;
++		if (d < best) {
++			best = d;
++			ct = ct1 + t * (ct2 - ct1);
++		}
++	}
++
++	return static_cast<unsigned int>(std::lround(ct));
++}
++
+ void Awb::queueRequest(typename Module::Context &context,
+ 		       [[maybe_unused]] const uint32_t frame,
+ 		       [[maybe_unused]] typename Module::FrameContext &frameContext,
+@@ -115,7 +152,8 @@ void Awb::queueRequest(typename Module::Context &context,
+ 				1.0f,
+ 				std::clamp((*gains)[1], kGainMin, kGainMax) } };
+ 		RGB<double> rgb{ { 1.0 / awb.gains.r(), 1.0, 1.0 / awb.gains.b() } };
+-		awb.temperatureK = estimateCCT(rgb);
++		awb.temperatureK = ctCurve_.empty() ? estimateCCT(rgb)
++						    : temperatureForGains(awb.gains);
+ 	} else if (const auto ct = controls.get(controls::ColourTemperature)) {
+ 		if (!ctCurve_.empty()) {
+ 			awb.gains = gainsForTemperature(std::max(*ct, 1));
+@@ -214,7 +252,8 @@ void Awb::process(IPAContext &context,
+ 	}
+ 
+ 	RGB<double> rgbGains{ { 1 / gains.r(), 1 / gains.g(), 1 / gains.b() } };
+-	context.activeState.awb.temperatureK = estimateCCT(rgbGains);
++	context.activeState.awb.temperatureK = ctCurve_.empty() ? estimateCCT(rgbGains)
++								: temperatureForGains(gains);
+ 	metadata.set(controls::ColourTemperature, context.activeState.awb.temperatureK);
+ 
+ 	LOG(IPASoftAwb, Debug)
+diff --git a/src/ipa/simple/algorithms/awb.h b/src/ipa/simple/algorithms/awb.h
+index 92bd971..536572b 100644
+--- a/src/ipa/simple/algorithms/awb.h
++++ b/src/ipa/simple/algorithms/awb.h
+@@ -40,6 +40,7 @@ public:
+ 
+ private:
+ 	RGB<float> gainsForTemperature(unsigned int temperatureK) const;
++	unsigned int temperatureForGains(const RGB<float> &gains) const;
+ 
+ 	/* (colour temperature, R/G, B/G) of a grey under that light */
+ 	std::vector<std::tuple<double, double, double>> ctCurve_;
+diff --git a/src/ipa/simple/data/ov13b10.yaml b/src/ipa/simple/data/ov13b10.yaml
+index 80e1c92..f712604 100644
+--- a/src/ipa/simple/data/ov13b10.yaml
++++ b/src/ipa/simple/data/ov13b10.yaml
+@@ -9,16 +9,14 @@
+ #    light, averaged over their three illuminants
+ #    (corners 3.7-4.4x, fit within 14%).
+ #  - Awb: the stock white balance reference points (the raw colour of a
+-#    grey under horizon, A, D50, D65 and D75 light) as a ctCurve, so
++#    grey under horizon, A, D50, D65 and D75 light) as a ctCurve: the
++#    temperature that picks the colour matrix is read off it, and
+ #    ColourTemperature can be set.
+ #  - Ccm: the stock colour matrices for normal light, each at the middle
+ #    of the colour temperature band it covers (the warmest, open-ended
+ #    band at its upper edge).
+ #    They are the main camera's but for the 2900 K one, so they look
+ #    like a shared starting point rather than this module's own.
+-#    Automatic white balance still estimates the temperature with libipa's
+-#    generic formula, not this ctCurve, so it can pick a matrix a band
+-#    away.
+ # Saturation is left at 1.0: the matrices carry it.
+ %YAML 1.1
+ ---
+diff --git a/src/ipa/simple/data/s5k3t2.yaml b/src/ipa/simple/data/s5k3t2.yaml
+index 0873072..a000298 100644
+--- a/src/ipa/simple/data/s5k3t2.yaml
++++ b/src/ipa/simple/data/s5k3t2.yaml
+@@ -9,16 +9,14 @@
+ #    light, averaged over their three illuminants
+ #    (corners 2.7-3.2x, fit within 5%).
+ #  - Awb: the stock white balance reference points (the raw colour of a
+-#    grey under horizon, A, D50, D65 and D75 light) as a ctCurve, so
++#    grey under horizon, A, D50, D65 and D75 light) as a ctCurve: the
++#    temperature that picks the colour matrix is read off it, and
+ #    ColourTemperature can be set.
+ #  - Ccm: the stock colour matrices for normal light, each at the middle
+ #    of the colour temperature band it covers (the warmest, open-ended
+ #    band at its upper edge).
+ #    They were hand-edited (the 2950 K one is the 2500 K one with a
+ #    milder red row, the 5125 K one is milder than both its neighbours).
+-#    Automatic white balance still estimates the temperature with libipa's
+-#    generic formula, not this ctCurve, so it can pick a matrix a band
+-#    away.
+ # Saturation is left at 1.0: the matrices carry it.
+ %YAML 1.1
+ ---
+diff --git a/src/ipa/simple/data/s5k5e9.yaml b/src/ipa/simple/data/s5k5e9.yaml
+index 7c77342..221a0f3 100644
+--- a/src/ipa/simple/data/s5k5e9.yaml
++++ b/src/ipa/simple/data/s5k5e9.yaml
+@@ -9,16 +9,14 @@
+ #    light, averaged over their three illuminants
+ #    (corners 4.0-4.5x, fit within 15%).
+ #  - Awb: the stock white balance reference points (the raw colour of a
+-#    grey under horizon, A, D50, D65 and D75 light) as a ctCurve, so
++#    grey under horizon, A, D50, D65 and D75 light) as a ctCurve: the
++#    temperature that picks the colour matrix is read off it, and
+ #    ColourTemperature can be set.
+ #  - Ccm: the stock colour matrices for normal light, each at the middle
+ #    of the colour temperature band it covers (the warmest, open-ended
+ #    band at its upper edge).
+ #    They are the main camera's but for the 2900 K one, so they look
+ #    like a shared starting point rather than this module's own.
+-#    Automatic white balance still estimates the temperature with libipa's
+-#    generic formula, not this ctCurve, so it can pick a matrix a band
+-#    away.
+ # Saturation is left at 1.0: the matrices carry it.
+ %YAML 1.1
+ ---
+diff --git a/src/ipa/simple/data/s5khmx.yaml b/src/ipa/simple/data/s5khmx.yaml
+index bcc7287..1a59f0a 100644
+--- a/src/ipa/simple/data/s5khmx.yaml
++++ b/src/ipa/simple/data/s5khmx.yaml
+@@ -9,14 +9,12 @@
+ #    light, averaged over their three illuminants
+ #    (corners 4.5-4.8x, fit within 7%).
+ #  - Awb: the stock white balance reference points (the raw colour of a
+-#    grey under horizon, A, D50, D65 and D75 light) as a ctCurve, so
++#    grey under horizon, A, D50, D65 and D75 light) as a ctCurve: the
++#    temperature that picks the colour matrix is read off it, and
+ #    ColourTemperature can be set.
+ #  - Ccm: the stock colour matrices for normal light, each at the middle
+ #    of the colour temperature band it covers (the warmest, open-ended
+ #    band at its upper edge).
+-#    Automatic white balance still estimates the temperature with libipa's
+-#    generic formula, not this ctCurve, so it can pick a matrix a band
+-#    away.
+ # Saturation is left at 1.0: the matrices carry it.
+ %YAML 1.1
+ ---

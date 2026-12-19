@@ -283,6 +283,10 @@ ultra-wide); this port moves it to the 7.2 tree:
   sensors (simple pipeline, software ISP, contrast autofocus on the wide and
   macro); `LIBCAMERA_SOFTISP_MODE=cpu`, because the GPU debayer hung the
   same Adreno 650 on the S20 FE;
+- libcamera patch 0059: with a `ctCurve`, the simple IPA reads the colour
+  temperature off it (it picks the colour matrix); checked off the phone
+  against the real Awb class: each reference light reads back as its own
+  temperature on all four curves;
 - `apollo-camera status | enable | disable`, with every driver blacklisted
   until then (`omamobile-apollo-camera.conf`), the flash LED included.
 
@@ -316,13 +320,16 @@ in the vendor image (2026-12-19), not measured by us:
   were hand-edited (bands of uneven strength). Stock also has a flat
   matrix for the light level its triggers mark as brightest, and one that
   looks like the flash's; we use neither. Automatic white balance picks the
-  matrix by libipa's generic temperature estimate, which reads the wide's
-  D65 grey as about 5600 K and its A grey as about 3200 K. The matrices
+  matrix by the colour temperature it reads off the `ctCurve` below
+  (libcamera patch 0059: the curve's point nearest the grey's colour). The
+  generic estimate it used before read the wide's D65 grey as 5592 K and
+  its A grey as 3217 K; the stock fluorescent TL84 point now reads 3912 K,
+  inside stock's own 3600-4200 K band. The matrices
   are strong (diagonals 1.5-2.1): on the CPU debayer, which has no
   denoise, expect more colour noise in low light;
 - white balance: the stock reference points (raw grey R/G, B/G under
-  horizon, A, D50, D65 and D75) as each tuning's `ctCurve`, which allows
-  setting ColourTemperature;
+  horizon, A, D50, D65 and D75) as each tuning's `ctCurve`, which picks
+  the matrix and allows setting ColourTemperature;
 - lens shading: a radial fit to the stock normal-light meshes (17x13 per
   channel), averaged over their three illuminants. Stock corrects the
   corners by 4.5-4.8x on the wide, 4-4.5x on the macro and ultra-wide and

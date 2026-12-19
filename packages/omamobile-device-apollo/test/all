@@ -453,13 +453,47 @@ grep -q '^blacklist q6afe_mius$' modprobe.d/omamobile-apollo-proximity.conf
 ! grep -n 'apollo-proximity' <(sed -n '/for w in/,/done/p' PKGBUILD) || exit 1
 rm -r "$t"
 echo ok proximity
+# The Type-C port (USB host, PD) and the IR blaster: shipped off. Without the
+# port's driver USB stays the peripheral it was; the port starts only at a
+# restart; after host mode the USB network gadget is bound again.
+k=../../device/apollo/kernel
+diff <(echo qcom_pmic_tcpm) <(sed -n 's/^blacklist //p' modprobe.d/omamobile-apollo-usbc.conf)
+diff <(echo ir_spi) <(sed -n 's/^blacklist //p' modprobe.d/omamobile-apollo-ir.conf)
+grep -q 'feature=usbc mod=qcom_pmic_tcpm now=0' bin/apollo-driver
+grep -q 'feature=ir mod=ir_spi' bin/apollo-driver
+grep -qx '	role-switch-default-mode = "peripheral";' $k/sm8250-xiaomi-apollo.dts
+grep -qx '	dr_mode = "otg";' $k/sm8250-xiaomi-apollo.dts
+grep -q 'remote-endpoint = <&usb_1_dwc3_hs_out>;' $k/sm8250-xiaomi-apollo.dts
+grep -q 'remote-endpoint = <&pm8150b_hs_in>;' $k/sm8250-xiaomi-apollo.dts
+grep -q 'try-power-role = "sink";' $k/sm8250-xiaomi-apollo.dts
+grep -q 'compatible = "ir-spi-led";' $k/sm8250-xiaomi-apollo.dts
+for o in CONFIG_IR_SPI=m CONFIG_LIRC=y CONFIG_RC_CORE=m CONFIG_HARDLOCKUP_DETECTOR=y CONFIG_BOOTPARAM_HARDLOCKUP_PANIC=y; do
+  grep -qx "$o" $k/apollo.config
+done
+for l in apollo-ir apollo-usbc; do grep -q "ln -s apollo-driver \"\$pkgdir/usr/bin/$l\"" PKGBUILD; done
+grep -q '"$s/bin/apollo-watchdog"' PKGBUILD
+grep -q 'sysinit.target.wants/systemd-pstore.service' PKGBUILD
+! grep -n 'watchdog\|usbc' <(sed -n '/for w in/,/done/p' PKGBUILD) || exit 1
+grep -q 'RUN+="/usr/lib/omamobile-apollo/apollo-usb-gadget %k"' udev/81-apollo-usb.rules
+sh -n bin/apollo-driver; sh -n bin/apollo-watchdog; sh -n bin/apollo-usb-gadget
+t=$(mktemp -d); mkdir -p "$t/g1"
+: >"$t/g1/UDC"
+APOLLO_USB_GADGET=$t/g1 bin/apollo-usb-gadget a600000.usb >/dev/null
+[[ $(cat "$t/g1/UDC") == a600000.usb ]]                   # bound again
+echo other >"$t/g1/UDC"
+APOLLO_USB_GADGET=$t/g1 bin/apollo-usb-gadget a600000.usb
+[[ $(cat "$t/g1/UDC") == other ]]                         # a bound gadget left alone
+APOLLO_USB_GADGET=$t/none bin/apollo-usb-gadget a600000.usb   # no gadget: nothing to do
+rm -r "$t"
+echo ok usbc
 # 33 W charging: shipped off, the PD driver a module so it can be; and the
 # policy (apollo-fastchargd) against a simulated phone on a PPS adapter
 # (test/fastcharge-sim): it ramps to the pump's 3 A, holds 4.45 V, hands back
 # to the PMIC, and every way out leaves pump off, PMIC on and 5 V
 k=../../device/apollo/kernel
-diff <(printf '%s\n' bq25970_charger qcom_pmic_tcpm) <(sed -n 's/^blacklist //p' modprobe.d/omamobile-apollo-fastcharge.conf)
-[[ $(sed -n 's/^MODS="\(.*\)"$/\1/p' bin/apollo-fastcharge) == "bq25970_charger qcom_pmic_tcpm" ]]
+diff <(printf '%s\n' bq25970_charger) <(sed -n 's/^blacklist //p' modprobe.d/omamobile-apollo-fastcharge.conf)
+[[ $(sed -n 's/^MODS="\(.*\)"$/\1/p' bin/apollo-fastcharge) == "bq25970_charger" ]]
+grep -q 'loaded "$TCPM"' bin/apollo-fastcharge   # needs apollo-usbc first
 grep -qx 'CONFIG_TYPEC_QCOM_PMIC=m' $k/apollo.config
 grep -qx 'CONFIG_CHARGER_BQ25970=m' $k/apollo.config
 grep -q '"$s/bin/apollo-fastcharge"' PKGBUILD
@@ -468,7 +502,6 @@ grep -qx 'ExecStopPost=/usr/lib/omamobile-apollo/apollo-fastchargd restore' syst
 ! grep -n 'apollo-fastcharge' <(sed -n '/for w in/,/done/p' PKGBUILD) || exit 1
 grep -q 'compatible = "ti,bq2597x-standalone"' $k/sm8250-xiaomi-apollo.dts
 grep -q 'PDO_PPS_APDO(3300, 11000, 3000)' $k/sm8250-xiaomi-apollo.dts
-grep -q 'power-role = "sink"' $k/sm8250-xiaomi-apollo.dts
 grep -q '^+static DEVICE_ATTR(state, 0444' $k/0020-*.patch
 grep -q '^+static DEVICE_ATTR_RW(charge_pump);' $k/0021-*.patch
 sh -n bin/apollo-fastcharge; bash -n bin/apollo-fastchargd

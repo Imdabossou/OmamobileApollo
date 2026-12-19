@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT
+# The USB controller's role came back to device after USB host mode (an OTG
+# adapter, apollo-usbc): its UDC is new, so bind the USB network gadget the
+# initramfs made to it again.
+SUBSYSTEM=="udc", ACTION=="add", RUN+="/usr/lib/omamobile-apollo/apollo-usb-gadget %k"
+# The IR blaster (apollo-ir): the user at the screen may send with it
+SUBSYSTEM=="lirc", TAG+="uaccess"

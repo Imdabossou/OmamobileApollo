@@ -500,10 +500,17 @@
 };
 
 &usb_1_dwc3 {
-	dr_mode = "peripheral";
+	/* a peripheral until the Type-C port's driver says otherwise */
+	dr_mode = "otg";
+	usb-role-switch;
+	role-switch-default-mode = "peripheral";
 	maximum-speed = "high-speed";
 	phys = <&usb_1_hsphy>;
 	phy-names = "usb2-phy";
+};
+
+&usb_1_dwc3_hs_out {
+	remote-endpoint = <&pm8150b_hs_in>;
 };
 
 &usb_1_hsphy {
@@ -565,6 +572,23 @@
 
 &gpu_zap_shader {
 	firmware-name = "qcom/sm8250/xiaomi/apollo/a650_zap.mdt";
+};
+
+/*
+ * The IR blaster: an IR LED on SPI 2's data line, as in Xiaomi's overlay
+ * (ir-spi at 19.2 MHz). Driver ir_spi, blacklisted until apollo-ir enable;
+ * /dev/lirc0 then (ir-ctl).
+ */
+&spi2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&qup_spi2_data_clk>, <&qup_spi2_cs>;
+	status = "okay";
+
+	irled@0 {
+		compatible = "ir-spi-led";
+		reg = <0>;
+		spi-max-frequency = <19200000>;
+	};
 };
 
 &spi4 {
@@ -834,9 +858,13 @@
 };
 
 /*
- * The Type-C port's PD side, only to ask the adapter for PPS. A sink only,
- * not wired to the USB controller: USB stays the peripheral it always is.
- * The first contract is always 5 V.
+ * The Type-C port (driver qcom_pmic_tcpm, blacklisted until apollo-usbc
+ * enable). Without it the USB controller stays the peripheral it always was
+ * (role-switch-default-mode below). With it the port picks the USB role:
+ * device to a computer (the USB network), host to a USB device on an OTG
+ * adapter (headphones, keyboards, sticks), giving that device 5 V. It also
+ * asks a charger for PPS for apollo-fastcharge. Sink first; the first
+ * contract is always 5 V. USB 2.0 only, so only the HS port is wired.
  */
 &pm8150b_typec {
 	vdd-pdphy-supply = <&vreg_l2a_3p1>;
@@ -844,13 +872,32 @@
 
 	connector {
 		compatible = "usb-c-connector";
-		power-role = "sink";
-		data-role = "device";
+		power-role = "dual";
+		data-role = "dual";
+		try-power-role = "sink";
 		self-powered;
 		op-sink-microwatt = <2500000>;
-		sink-pdos = <PDO_FIXED(5000, 3000, PDO_FIXED_USB_COMM)
+		source-pdos = <PDO_FIXED(5000, 1500, PDO_FIXED_DUAL_ROLE |
+					PDO_FIXED_USB_COMM |
+					PDO_FIXED_DATA_SWAP)>;
+		sink-pdos = <PDO_FIXED(5000, 3000, PDO_FIXED_DUAL_ROLE |
+				       PDO_FIXED_USB_COMM |
+				       PDO_FIXED_DATA_SWAP)
 			     PDO_PPS_APDO(3300, 11000, 3000)>;
 		vbus-supply = <&pm8150b_vbus>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				pm8150b_hs_in: endpoint {
+					remote-endpoint = <&usb_1_dwc3_hs_out>;
+				};
+			};
+		};
 	};
 };
 

@@ -84,6 +84,9 @@ Each is off in the image and gets switched on one per boot, on the phone.
 | NFC (a try) | SN100U on i2c1 0x28 with mainline `nxp-nci` on Xiaomi's pins, as the OnePlus 8T does; module blacklisted; neard | `apollo-nfc enable` |
 | GPS | in the SDX55M: GeoClue's modem source reads it through ModemManager while an app wants an exact position; `omamobile-gnss` (the quick settings' Location tile, same commands as Omamobile's) turns that source and the GeoClue agent on and unlocks the modem's GPS engine (QMI LOC Set Engine Lock: none, kept in the EFS copies), at once and at every modem start; assistance data (`apollo-gnss-xtra`, timer enabled by the switch): Qualcomm's predicted orbits (XTRA, from the servers the modem names, Wi-Fi only unless `XTRA_CELLULAR=1` in `/etc/omamobile-apollo/gnss.conf`) through ModemManager, and the time when the clock is NTP-synced (QMI LOC Inject UTC Time 0x0038); no SUPL | the Location tile, or `omamobile-gnss on` (needs the modem on) |
 | Proximity (in calls) | ultrasound, run by Xiaomi's engine (MIUS) in the ADSP firmware: kernel patches 0009 (q6afe: pseudo ports, vendor module parameters, the engine's events) and 0010 (TERT TDM RX_1 in slot 2 and TX_CODEC_DMA_TX_4, both 96 kHz mono), driver `q6afe-mius` (IIO proximity, blacklisted), `apollo-proximityd` (in a call: links + engine on; near: backlight off and touch inhibited) | `apollo-proximity enable`; bring-up: `apollo-proximity test` |
+| USB host, Type-C | the port's driver `qcom_pmic_tcpm` (blacklisted) picks the USB role: device to a computer, host to an OTG adapter (5 V to it, USB 2.0); without it USB stays a peripheral (`role-switch-default-mode`). After host mode udev rule 81 binds the USB network gadget again (`apollo-usb-gadget`). Starts at the next restart only | `apollo-usbc enable`, restart |
+| IR blaster | an IR LED on SPI 2 (Xiaomi's `ir-spi`), mainline `ir_spi` (blacklisted), `/dev/lirc0` for the user at the screen; sending with `ir-ctl` (v4l-utils). A remote app comes later | `apollo-ir enable` |
+| Restart on a hang | systemd pets the SoC watchdog (`qcom_wdt`): 30 s without it restarts the phone. The kernel reports lockups and restarts on a hard one (`panic=10`); the log survives in ramoops and `systemd-pstore` (on) keeps it in `/var/lib/systemd/pstore` | `apollo-watchdog enable`, restart |
 | Fast charging (33 W) | kernel patches 0020 (BQ25970 driver safe to drive) and 0021 (PM8150B hands charging to the pump), the pump and a sink-only PD port in the DT, `bq25970_charger` and `qcom_pmic_tcpm` blacklisted, `apollo-fastchargd` (the policy, `apollo-fastcharge.service`); Daily use, below | `apollo-fastcharge enable` |
 | Clock across restarts | the PM8150 RTC can't be set from Linux; `apollo-rtc` keeps the offset on userdata (saved at network sync, hourly, at shutdown) | `systemctl enable apollo-rtc.service` |
 
@@ -409,7 +412,8 @@ loaded profiles and the active one; if Three UK's isn't active,
   reports both working). The charger's float voltage comes from the DT
   battery, 4.48 V (the stock battery profile's maximum). Without fast
   charging, expect the PMIC's own rate at 5 V.
-- **Fast charging (33 W)**: off until `apollo-fastcharge enable`. One TI
+- **Fast charging (33 W)**: off until `apollo-usbc enable` (a restart) and
+  then `apollo-fastcharge enable`. One TI
   BQ25970 charge pump (I2C 15 at 0x66, IRQ on GPIO 68; the stock DT's SMB1390
   nodes are disabled leftovers) halves a USB-PD PPS supply's voltage into the
   battery. Kernel patch 0020 makes its driver safe to drive (no blind enable
@@ -475,12 +479,35 @@ On the phone, in this order (each with the modem on unless said):
 6. Charge limit: Settings, Battery, 80 %; on the cable the charger's
    `status` goes "Not charging" at 80 and charging resumes at 75
    (`dmesg | grep "charge limit"`).
-7. Fast charging, its own boot: `apollo-fastcharge enable`, then a PPS
+7. Fast charging, its own boot after the Type-C port's (9 under Gates):
+   `apollo-fastcharge enable`, then a PPS
    charger at about 30 %. `apollo-fastcharge status`: "pump on", bus about
    9 V and up to 3 A, `faults=0x00`, `tdie_dc` sane (body temperature at the
    start). Unplug: "pump off: unplugged", the PMIC charges again on the next
    plug-in. A plain 5 V charger: "no PPS", ordinary charging. If anything
    looks wrong, `apollo-fastcharge disable`.
+
+### Battery check list (on the phone, once it runs itself)
+
+Measured with `tools/power-ab` (on the phone, as root, the cable out; it
+alternates A and B so drift cancels out). Screen at 144 Hz throughout: the
+owner's choice, and refresh rate barely moved battery life on their laptop.
+In this order, each against the one before:
+1. `power-ab baseline`: the noise floor.
+2. Asleep against awake, screen off. `power-ab s2idle` needs the gauge's
+   charge counter, which the PM8150B gauge driver (`qcom_fg`) doesn't offer
+   yet (only `current_now` and the %): add it first (the gauge's CC_SOC, as
+   Xiaomi's `charge_counter`), or use step 6's night. Asleep should be well
+   under awake; if not, `/sys/kernel/debug/wakeup_sources` and
+   `/sys/kernel/debug/pm_genpd/pm_genpd_summary` say what stays up.
+3. `power-ab units --units ModemManager.service` with the modem on: what
+   keeping the modem in M0 for calls costs (kernel patch 0011). If it is a
+   lot, try PCIe L1 substates on the modem's link before anything else.
+4. `power-ab units --units hexagonrpcd-sdsp.service` with the sensors on.
+5. `power-ab ufs-delay --delay-ms 4`: stock Android's Hibern8 delay.
+6. A night asleep, modem on: the % lost and the wakeups (step 5 under
+   Sleep).
+Results go in this file with the date and kernel.
 
 ## Build
 
@@ -583,4 +610,17 @@ Also:
 6. Sensors, clock
 7. Fingerprint, one step per boot (Fingerprint, above)
 8. Cameras, one step per boot (Cameras, above)
-9. Fast charging (`apollo-fastcharge enable`, check 7 under Sleep)
+9. Type-C port, its own boot: `apollo-usbc enable`, restart. The computer
+   still gets the USB network (`apollo-usbc status`: role device); unplug and
+   replug it; then an OTG adapter with a USB stick: `lsusb` lists it, and
+   back on the computer the USB network returns (`journalctl -t
+   apollo-usb-gadget`). If the USB network is lost: Wi-Fi SSH, `apollo-usbc
+   disable`, restart. Then USB-C headphones on the adapter (`aplay -l`)
+10. Fast charging (`apollo-fastcharge enable`, check 7 under Sleep)
+11. IR blaster: `apollo-ir enable`, then `ir-ctl -d /dev/lirc0 -S nec:0x40`
+    at a TV, or at a phone camera (the IR LED shows as a flash)
+12. Restart on a hang: `apollo-watchdog enable`, restart; `apollo-watchdog
+    status` shows the watchdog active. Test once: `echo c >
+    /proc/sysrq-trigger` (a crash on purpose) restarts the phone in about 10 s,
+    and the crash log is in `/var/lib/systemd/pstore`
+13. Battery (Battery check list under Daily use)

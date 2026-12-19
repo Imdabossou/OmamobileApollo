@@ -4,15 +4,16 @@
 # 33 W charging on the Mi 10T Pro: a USB-PD PPS adapter (Xiaomi's own 33 W
 # one, or any PPS adapter of at least 10 V and 2 A) and the BQ25970 charge
 # pump, run by apollo-fastchargd. Other adapters charge as before, from the
-# PMIC alone. Ships off: the pump and Type-C PD drivers are blacklisted by
+# PMIC alone. Ships off: the pump's driver is blacklisted by
 # /usr/lib/modprobe.d/omamobile-apollo-fastcharge.conf, and enable overrides
-# that with an empty file of the same name in /etc/modprobe.d. Switched on,
-# the Type-C port's PD side runs: this takes effect fully after a restart,
-# and the next plug-in.
+# that with an empty file of the same name in /etc/modprobe.d. It needs the
+# Type-C port's driver for PD (apollo-usbc enable, then a restart); it takes
+# effect at the next plug-in.
 set -eu
 CONF=omamobile-apollo-fastcharge.conf
 ETC=/etc/modprobe.d/$CONF
-MODS="bq25970_charger qcom_pmic_tcpm"
+MODS="bq25970_charger"
+TCPM=qcom_pmic_tcpm
 S=/sys/class/power_supply
 
 loaded() { grep -qs "^$1 " /proc/modules; }
@@ -20,7 +21,7 @@ loaded() { grep -qs "^$1 " /proc/modules; }
 case ${1:-status} in
 status)
 	if [ -e "$ETC" ]; then echo "fast charging: switched on"; else echo "fast charging: off"; fi
-	for m in $MODS; do
+	for m in $MODS $TCPM; do
 		if loaded "$m"; then echo "driver $m: loaded"; else echo "driver $m: not loaded"; fi
 	done
 	echo "apollo-fastcharge.service: $(systemctl is-active apollo-fastcharge.service 2>/dev/null || true)"
@@ -35,6 +36,10 @@ status)
 	journalctl -b -u apollo-fastcharge.service -n 5 --no-pager -o cat 2>/dev/null || true
 	;;
 enable)
+	if ! loaded "$TCPM"; then
+		echo "33 W charging needs the Type-C port: apollo-usbc enable, restart, then this" >&2
+		exit 1
+	fi
 	printf '# Switched on by apollo-fastcharge (overrides /usr/lib/modprobe.d/%s)\n' "$CONF" >"$ETC"
 	for m in $MODS; do modprobe "$m"; done
 	systemctl enable --now apollo-fastcharge.service

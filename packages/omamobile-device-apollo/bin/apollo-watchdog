@@ -1,0 +1,38 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# apollo-watchdog  status | enable | disable
+# Restart the phone by itself when it hangs. systemd pets the SoC's
+# hardware watchdog (qcom_wdt, /dev/watchdog0) every 15 s; if nothing runs
+# for 30 s the watchdog restarts the phone (and a stuck shutdown after
+# 2 minutes). Ships off: enable writes a systemd drop-in in /etc, used from
+# the next restart. Kept across the restart either way: the kernel log of
+# the hang (ramoops), which systemd-pstore saves to /var/lib/systemd/pstore.
+set -eu
+DROPIN=/etc/systemd/system.conf.d/omamobile-apollo-watchdog.conf
+
+case ${1:-status} in
+status)
+	if [ -e "$DROPIN" ]; then echo "watchdog: switched on"; else echo "watchdog: off"; fi
+	echo "systemd: RuntimeWatchdogUSec=$(systemctl show -p RuntimeWatchdogUSec --value 2>/dev/null || echo ?)"
+	for w in /sys/class/watchdog/watchdog*; do
+		[ -e "$w/identity" ] || continue
+		echo "${w##*/}: $(cat "$w/identity"), $(cat "$w/state" 2>/dev/null || echo ?), timeout $(cat "$w/timeout" 2>/dev/null || echo ?) s"
+	done
+	n=$(find /var/lib/systemd/pstore -type f 2>/dev/null | wc -l)
+	echo "crash logs kept: $n (/var/lib/systemd/pstore)"
+	;;
+enable)
+	mkdir -p "${DROPIN%/*}"
+	printf '%s\n' "# Written by apollo-watchdog: restart the phone when it hangs" \
+		"[Manager]" "RuntimeWatchdogSec=30s" "RebootWatchdogSec=2min" >"$DROPIN"
+	echo "switched on from the next restart (apollo-watchdog status then shows it)"
+	;;
+disable)
+	rm -f "$DROPIN"
+	echo "switched off from the next restart"
+	;;
+*)
+	echo "usage: apollo-watchdog status | enable | disable" >&2
+	exit 2
+	;;
+esac

@@ -1,30 +1,59 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# apollo-vibration | apollo-nfc  status | enable | disable
+# apollo-vibration | apollo-nfc | apollo-ir | apollo-usbc  status | enable | disable
 # Drivers the Mi 10T ships with switched off: vibration (Awinic AW8697,
-# aw8695_haptics) and NFC (NXP SN100U, nxp_nci_i2c). Each module is
-# blacklisted by /usr/lib/modprobe.d/omamobile-apollo-FEATURE.conf; enable
-# overrides that with an empty file of the same name in /etc/modprobe.d.
+# aw8695_haptics), NFC (NXP SN100U, nxp_nci_i2c), the IR blaster (ir_spi)
+# and the Type-C port (qcom_pmic_tcpm: USB host on an OTG adapter, and the
+# PD side apollo-fastcharge needs). Each module is blacklisted by
+# /usr/lib/modprobe.d/omamobile-apollo-FEATURE.conf; enable overrides that
+# with an empty file of the same name in /etc/modprobe.d.
+# The Type-C port takes over the USB role, the USB network included, so it
+# starts only at the next restart, never under a live USB connection.
 set -eu
+now=1
 case ${0##*/} in
 apollo-vibration) feature=vibration mod=aw8695_haptics try="fftest, or feedbackd's fbcli -e phone-incoming-call" ;;
 apollo-nfc) feature=nfc mod=nxp_nci_i2c try="nfctool -l (neard), or dmesg | grep -i nci" ;;
-*) echo "call this as apollo-vibration or apollo-nfc" >&2; exit 2 ;;
+apollo-ir) feature=ir mod=ir_spi try="ir-ctl -d /dev/lirc0 -S nec:0x40 (v4l-utils: NEC address 0, command 0x40)" ;;
+apollo-usbc)
+	feature=usbc mod=qcom_pmic_tcpm now=0
+	try="after the restart, a computer still gets the USB network; an OTG adapter with a USB stick or headphones shows in lsusb"
+	;;
+*) echo "call this as apollo-vibration, apollo-nfc, apollo-ir or apollo-usbc" >&2; exit 2 ;;
 esac
 CONF=omamobile-apollo-$feature.conf
 ETC=/etc/modprobe.d/$CONF
+FASTCHARGE=/etc/modprobe.d/omamobile-apollo-fastcharge.conf
 
 case ${1:-status} in
 status)
 	if [ -e "$ETC" ]; then echo "$feature: switched on"; else echo "$feature: off"; fi
 	if grep -qs "^$mod " /proc/modules; then echo "driver $mod: loaded"; else echo "driver $mod: not loaded"; fi
+	if [ "$feature" = usbc ]; then
+		for r in /sys/class/usb_role/*/role; do
+			if [ -r "$r" ]; then echo "USB role: $(cat "$r")"; fi
+		done
+		for p in /sys/class/typec/port*; do
+			if [ -r "$p/data_role" ]; then
+				echo "Type-C ${p##*/}: data $(cat "$p/data_role"), power $(cat "$p/power_role")"
+			fi
+		done
+	fi
 	;;
 enable)
 	printf '# Switched on by %s (overrides /usr/lib/modprobe.d/%s)\n' "${0##*/}" "$CONF" >"$ETC"
-	modprobe "$mod"
-	echo "switched on; try: $try"
+	if [ "$now" = 1 ]; then
+		modprobe "$mod"
+		echo "switched on; try: $try"
+	else
+		echo "switched on from the next restart; then: $try"
+	fi
 	;;
 disable)
+	if [ "$feature" = usbc ] && [ -e "$FASTCHARGE" ]; then
+		echo "33 W charging needs the Type-C port: apollo-fastcharge disable first" >&2
+		exit 1
+	fi
 	rm -f "$ETC"
 	modprobe -r "$mod" 2>/dev/null || echo "the driver unloads at the next restart"
 	echo "switched off"

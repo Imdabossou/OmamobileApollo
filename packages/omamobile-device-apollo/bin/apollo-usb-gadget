@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# apollo-usb-gadget UDC: bind the initramfs's USB network gadget (g1: NCM +
+# ACM) to UDC when it has none, as after a stretch in USB host mode (udev
+# rule 81). Leaves a bound gadget alone.
+g=${APOLLO_USB_GADGET:-/sys/kernel/config/usb_gadget/g1}
+udc=${1:-}
+[ -n "$udc" ] || { echo "usage: apollo-usb-gadget UDC" >&2; exit 2; }
+[ -d "$g" ] || exit 0
+cur=$(cat "$g/UDC" 2>/dev/null) || exit 0
+[ -z "$cur" ] || exit 0
+echo "$udc" >"$g/UDC" && echo "apollo-usb-gadget: USB network back on $udc"

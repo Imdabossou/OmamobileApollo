@@ -551,6 +551,11 @@ the bootloader (not `flash_all_lock`).
 
 ## Before offering this to Omamobile
 
+On hold (owner, 2026-12-19): this stays a separate fork. Omamobile installs
+to slot B so Android stays on slot A, and this phone has one set of boot
+partitions, so it can't meet that rule. The owner will ask the maintainer
+about an exception for phones without slots.
+
 Its ground rules are stricter than this build:
 - only boot images and `userdata` are flashed: `vbmeta` must stay stock's;
 - only slot B is written, and this phone has no slots: ask the maintainer;

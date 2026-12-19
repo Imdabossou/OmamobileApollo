@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+# Xiaomi's fingerprint HAL in a small read-only Android root, and the bridge
+# fprintd talks to (apollo-fingerprint). Shipped off: apollo-fingerprint
+# enable.
+[Unit]
+Description=Mi 10T fingerprint (vendor HAL and bridge)
+After=omamobile-apollo-firmware.service systemd-modules-load.service
+ConditionPathExists=/etc/modprobe.d/omamobile-apollo-fingerprint.conf
+
+[Service]
+ExecStartPre=/usr/bin/modprobe qseecom_user
+ExecStartPre=/usr/bin/modprobe fpc1020_tee
+ExecStart=/usr/bin/apollo-fingerprint start
+# no Restart=: a failed start leaves the PIN on the lock screen, and a
+# second qseecomd start in one boot is refused anyway
+Restart=no
+TimeoutStopSec=30
+ExecStopPost=-/usr/bin/rm -f /run/omamobile-fp/sock/bridge.sock
+
+[Install]
+WantedBy=multi-user.target

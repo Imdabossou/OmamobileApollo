@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 bash -n PKGBUILD
 for f in bin/apollo-amp-tune bin/apollo-speaker-cal bin/apollo-rtc bin/apollo-driver bin/*-display-wait reboot; do sh -n "$f"; done
-for f in bin/apollo-modem bin/apollo-sensors; do bash -n "$f"; done
+for f in bin/apollo-modem bin/apollo-sensors bin/apollo-fingerprint; do bash -n "$f"; done
 python3 -I -m py_compile bin/apollo-efs-sync bin/apollo-qrtr-seq bin/apollo-voicecal 2>&1 && rm -rf bin/__pycache__
 echo ok scripts
 python3 -I - bin/omamobile-apollo-firmware <<'PY'
@@ -60,6 +60,32 @@ grep -q 'blacklist sdx55m_pon' modprobe.d/omamobile-apollo.conf
 grep -q '^blacklist aw8695_haptics$' modprobe.d/omamobile-apollo-vibration.conf
 grep -q '^blacklist nxp_nci_i2c$' modprobe.d/omamobile-apollo-nfc.conf
 echo ok storage
+# The fingerprint: shipped off, Android partitions read-only, persist never
+# mounted (its calibration is copied with debugfs), qseecomd behind a hand-made file
+grep -qx 'blacklist qseecom_user' modprobe.d/omamobile-apollo-fingerprint.conf
+grep -qx 'blacklist fpc1020_tee' modprobe.d/omamobile-apollo-fingerprint.conf
+grep -qx 'ConditionPathExists=/etc/modprobe.d/omamobile-apollo-fingerprint.conf' systemd/apollo-fingerprint.service
+! grep -n 'apollo-fingerprint' <(sed -n '/for w in omamobile-apollo-firmware/,/done/p' PKGBUILD) || exit 1
+grep -q 'dmsetup create --readonly' bin/apollo-fingerprint
+! grep -nE 'mount.*(\$persist|part persist)|of=/dev|setrw|blockdev' bin/apollo-fingerprint || exit 1
+grep -q 'opts=ro,nodev,nosuid' bin/apollo-fingerprint
+grep -q '\[\[ -e \$QSEECOMD_GATE \]\] && start_qseecomd' bin/apollo-fingerprint
+# the APEX payload's byte range inside its zip
+t=$(mktemp -d)
+python3 -I - "$t/a.apex" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("apex_manifest.pb", b"m" * 34)
+    z.writestr(zipfile.ZipInfo("apex_payload.img"), b"P" * 5000)
+    z.writestr("x", b"x" * 99, compress_type=zipfile.ZIP_DEFLATED)
+PY
+eval "$(sed -n '/^apex_range() {/,/^}/p' bin/apollo-fingerprint)"
+read -r off size < <(apex_range "$t/a.apex")
+[[ $size == 5000 && $(tail -c +$((off + 1)) "$t/a.apex" | head -c "$size" | tr -d P | wc -c) == 0 ]]
+python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "w").writestr("apex_payload.img", b"P" * 50, compress_type=zipfile.ZIP_DEFLATED)' "$t/b.apex"
+! apex_range "$t/b.apex" 2>/dev/null || exit 1
+rm -r "$t"
+echo ok fingerprint
 # The modem never writes a partition: no setrw, nothing opened on /dev for
 # writing but its own port, and the EFS sync writes only into its directory
 ! grep -nE 'setrw|of=/dev|>\s*"?\$d"?\b|>\s*/dev/sd' bin/apollo-modem || exit 1

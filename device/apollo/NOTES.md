@@ -81,7 +81,8 @@ Each is off in the image and gets switched on one per boot, on the phone.
 | Proximity (in calls) | ultrasound, run by Xiaomi's engine (MIUS) in the ADSP firmware: kernel patches 0009 (q6afe: pseudo ports, vendor module parameters, the engine's events) and 0010 (TERT TDM RX_1 in slot 2 and TX_CODEC_DMA_TX_4, both 96 kHz mono), driver `q6afe-mius` (IIO proximity, blacklisted), `apollo-proximityd` (in a call: links + engine on; near: backlight off and touch inhibited) | `apollo-proximity enable`; bring-up: `apollo-proximity test` |
 | Clock across restarts | the PM8150 RTC can't be set from Linux; `apollo-rtc` keeps the offset on userdata (saved at network sync, hourly, at shutdown) | `systemctl enable apollo-rtc.service` |
 
-Still missing: fingerprint (side-mounted, in the power key; goodix or fpc) and camera.
+Fingerprint: written, off, never run on the phone (next section). Still
+missing: camera.
 
 ## Proximity: ultrasound in the ADSP
 
@@ -144,6 +145,82 @@ with `ASSISTANCE=0` against one with it.
 Not yet done against the other port: tqftpserv's "unlink" option. Upstream
 ignores it and opens the file for writing instead; if the journal shows the
 modem's unlink requests, add Clap404's tqftpserv patch.
+
+## Fingerprint: FPC in the power key, matched in the secure world
+
+The reader is an FPC sensor in the power key (Xiaomi's DT: `fingerprint_fpc`,
+`fpc,fpc1020`; its `fingerprint_goodix` node is shared with other phones and
+unused here). Supply L8C at 1.8 V, finger interrupt GPIO 23, reset GPIO 24
+(high, low, high). Templates and matching live in Qualcomm's secure world, in
+the trusted app `fpcapo` (64-bit, on the modem partition beside the other
+TAs), which Xiaomi's HAL `vendor/lib64/hw/fingerprint.fpc.so` (an AOSP
+legacy module) loads through `libQSEEComAPI` and drives. The HAL finds the
+sensor by looking for "fingerprint_fpc" in `/sys/bus/platform/devices/*/modalias`
+and then uses that device's files: `device_prepare`, `request_vreg`, `irq`
+(polled), `irq_enable`, `wakeup_enable`, `fingerdown_wait`, `hw_reset`.
+
+What this port adds, all off until `apollo-fingerprint enable`:
+- kernel patch 0012: `qcom_scm_qseecom_raw_call()`, one QSEECOM call with
+  the lock mainline already holds;
+- `qseecom-user` (module `qseecom_user`): `/dev/qseecom` with the uapi
+  `libQSEEComAPI` uses (load/query/send/modfd/listeners), for TZ firmware that
+  loads apps itself (`qcom,appsbl-qseecom-support`: cmnlib and keymaster are
+  in already). RPMB provisioning and erase are refused; the only "service"
+  call let through is RPMB's provisioned-status query;
+- `fpc1020-tee` (module `fpc1020_tee`): the sensor's power, reset and
+  interrupt behind the sysfs files above, on `/fingerprint_fpc` in the DT;
+- `apollo-fingerprint` and `apollo-fingerprint.service`: Xiaomi's HAL in a
+  small Android root in its own mount and PID namespace. system and vendor are
+  mapped read-only from super (device-mapper `--readonly`, the parser
+  `omamobile-apollo-firmware --lp` shares with the firmware copy), the runtime
+  and VNDK APEXes are loop-mounted in place from system, the TAs come from
+  the modem partition mounted read-only, the factory calibration
+  (`persist:/data/fpc`) is copied once with debugfs (persist is never
+  mounted). Prints and the HAL's files stay in `/var/lib/apollo-fingerprint`.
+- `omamobile-fp-bridge-apollo` (in `fingerprint/`): opens the HAL and serves
+  fprintd's `omamobile_udfps` driver at `/run/omamobile-fp/sock/bridge.sock`
+  (the same protocol as the Pixels' bridge); `omamobile-fp-shim-apollo.so`
+  is the S20 FE's preload (properties from files, ION on the CMA heap).
+
+The bridge and the preload link against the phone's own bionic, so they are
+built from the stock ROM and never committed:
+
+    simg2img super.img super.raw && lpunpack -p system super.raw .
+    debugfs -R 'dump /system/apex/com.android.runtime.apex runtime.apex' system.img
+    unzip runtime.apex apex_payload.img
+    mkdir bionic && for l in libc libdl; do
+      debugfs -R "dump /lib64/bionic/$l.so bionic/$l.so" apex_payload.img; done
+    make -C fingerprint -f Makefile.apollo BIONIC=$PWD/bionic
+
+which puts them in `packages/omamobile-device-apollo/prebuilt/` for the
+package. Checked off the phone (2026-12-19): the kernel and modules build
+with W=1 clean, the DT passes the overlay check with Xiaomi's dtbo, and
+under qemu-user the HAL loads in the bridge, asks the sensor files for power
+and stops at `/dev/qseecom`, as it must without the phone. The runner's APEX
+offsets match the payloads byte for byte, and the calibration copy works on
+an ext4 stand-in.
+
+Unknown until the phone: whether the secure world accepts buffers from the
+CMA heap without an SHM bridge (mainline runs it in "generic" mode); the
+whitelist path; whether `fpcapo` needs qseecomd's listeners or RPMB; whether
+enrolment needs a Gatekeeper-signed token (the bridge sends an unsigned one:
+Qualcomm's Gatekeeper is HIDL only); the interrupt's polarity and waking; the
+CMA size (32 MB now).
+
+On the phone, one step per boot, each read before the next:
+1. `modprobe fpc1020_tee`: `/sys/bus/platform/devices/fingerprint_fpc/`,
+   `echo enable > device_prepare`, touch the key, `cat irq` goes 1.
+2. `modprobe qseecom_user`: dmesg names the QSEE version and whitelist
+   support; nothing is loaded yet.
+3. `apollo-fingerprint check`, then `apollo-fingerprint probe`: the HAL
+   loads `fpcapo` and lists no prints. No qseecomd.
+4. `apollo-fingerprint enable`, `fprintd-enroll`: if it fails on the token,
+   Gatekeeper through Qualcomm's HIDL library is the next piece.
+5. qseecomd (RPMB: real writes to the storage chip) only if step 3 or 4
+   shows the TA asking for a listener, and only with the owner's yes after
+   gate 2's backup: `touch /etc/omamobile-apollo/fp-qseecomd`. It needs
+   `modprobe sg`; the shim reads RPMB's size from `sg1`, so check that first.
+6. Asleep: a finger on the key wakes the phone and unlocks.
 
 ## Carrier: Three UK
 
@@ -286,3 +363,4 @@ Its ground rules are stricter than this build:
 4. Wi-Fi, Bluetooth, sound
 5. Modem, after gate 2's backup is checked (`apollo-modem enable`)
 6. Sensors, clock
+7. Fingerprint, one step per boot (Fingerprint, above)

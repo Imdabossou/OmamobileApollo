@@ -16,6 +16,9 @@ Goes to /usr/lib/firmware/updates, which the kernel searches first.
 
   omamobile-apollo-firmware [--boot] [--force] [--touch-fw FILE]
   omamobile-apollo-firmware --part NAME    print a partition's device
+  omamobile-apollo-firmware --lp NAME      print a read-only device-mapper
+                                           table for a logical partition in
+                                           super (apollo-fingerprint)
 
 --boot: do nothing once complete; after the first copy restart the phone
 once, so every driver starts with its firmware. A marker stops a loop.
@@ -156,19 +159,24 @@ def lp_table(f, want):
         for x in range(first, first + num):
             ns, kind, data, src = struct.unpack_from("<QIQI", t, eo + x * es)
             if kind != 0 or src != 0:
-                raise RuntimeError("an extent of vendor is not linear on super")
+                raise RuntimeError("an extent of %s is not linear on super" % want[0])
             rows.append((at, ns, data))
             at += ns
         if rows:
             return rows
-    raise RuntimeError("no vendor partition in super")
+    raise RuntimeError("no %s partition in super" % want[0])
+
+
+def dm_table(name):
+    """The device-mapper table that maps a logical partition of super."""
+    dev = part("super")
+    with open(dev, "rb") as f:
+        rows = lp_table(f, (name, name + "_a", name + "_b"))
+    return "\n".join("%d %d linear %s %d" % (a, n, dev, o) for a, n, o in rows)
 
 
 def from_vendor():
-    dev = part("super")
-    with open(dev, "rb") as f:
-        rows = lp_table(f, ("vendor", "vendor_a", "vendor_b"))
-    table = "\n".join("%d %d linear %s %d" % (a, n, dev, o) for a, n, o in rows)
+    table = dm_table("vendor")
     run("modprobe", "dm_mod")
     run("dmsetup", "create", "--readonly", "apollo-vendor", "--table", table)
     try:
@@ -250,9 +258,13 @@ def main():
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--touch-fw")
     ap.add_argument("--part")
+    ap.add_argument("--lp")
     a = ap.parse_args()
     if a.part:
         print(part(a.part))
+        return 0
+    if a.lp:
+        print(dm_table(a.lp))
         return 0
     if not a.force and os.path.exists(STAMP):
         with open(STAMP) as f:

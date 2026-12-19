@@ -1,0 +1,337 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# apollo-fingerprint  status | enable | disable | check | probe | start
+#
+# The Mi 10T Pro's fingerprint reader: an FPC sensor in the power key. Its
+# templates and matching live in a trusted app (fpcapo) in Qualcomm's secure
+# world, driven by Xiaomi's fingerprint HAL. That HAL runs here, unchanged,
+# in a small Android root inside its own mount and PID namespace, with
+# omamobile-fp-bridge-apollo in front of it for fprintd (libfprint's
+# omamobile_udfps driver, socket /run/omamobile-fp/sock/bridge.sock).
+#
+#   status    what is switched on, loaded and running
+#   enable    switch on: load the drivers, start apollo-fingerprint.service
+#   disable   switch off
+#   check     read-only check that everything the HAL needs is in place
+#   probe     open the HAL once, list the enrolled prints, close it
+#   start     run the HAL and the bridge (apollo-fingerprint.service)
+#
+# Everything comes from the phone itself, read-only: system and vendor from
+# super (device-mapper, --readonly), the trusted apps from the modem
+# partition, the sensor calibration copied once from persist with debugfs
+# (persist is never mounted). Prints and the HAL's files stay in
+# /var/lib/apollo-fingerprint on userdata.
+#
+# qseecomd (Qualcomm's listener daemon: RPMB, secure files) does not run
+# unless /etc/omamobile-apollo/fp-qseecomd exists. RPMB writes are real
+# writes to the storage chip, so that file is created by hand, only after
+# the steps in device/apollo/NOTES.md (Fingerprint).
+set -euo pipefail
+
+MODS="qseecom_user fpc1020_tee"
+CONF=omamobile-apollo-fingerprint.conf
+ETC=/etc/modprobe.d/$CONF
+QSEECOMD_GATE=/etc/omamobile-apollo/fp-qseecomd
+LIB=/usr/lib/omamobile-apollo/fp
+SHIM=$LIB/omamobile-fp-shim-apollo.so
+BRIDGE=$LIB/omamobile-fp-bridge-apollo
+STATE=/var/lib/apollo-fingerprint
+RUN=/run/omamobile-fp
+FW=/usr/bin/omamobile-apollo-firmware
+SYSFS=/sys/bus/platform/devices/fingerprint_fpc
+# the lock screen's fingerprint conversation (Omarchy's own file name)
+PAM=/etc/pam.d/omarchy-lock-fingerprint
+PAM_MARK="# written by apollo-fingerprint"
+HEAP=/dev/dma_heap/default_cma_region
+# UFS's RPMB well-known logical unit (0xC4), for qseecomd only
+RPMB_LUN=49476
+ROOT=$RUN/root
+SOCKDIR=$RUN/sock
+DM_SYSTEM=apollo-fp-system
+DM_VENDOR=apollo-fp-vendor
+
+say() { printf 'apollo-fingerprint: %s\n' "$*" >&2; }
+die() { say "error: $*"; exit 1; }
+
+part() { "$FW" --part "$1"; }
+
+# A partition must be read-only and not mounted writable
+check_ro() {
+	local dev
+	dev=$(part "$1") || die "no partition $1"
+	[[ $(cat "/sys/class/block/${dev#/dev/}/ro" 2>/dev/null) == 1 ]] ||
+		die "$1 ($dev) is not read-only; refusing to start"
+	if awk -v d="$dev" '$1 == d && $4 ~ /(^|,)rw(,|$)/ {f = 1} END {exit !f}' /proc/mounts; then
+		die "$1 ($dev) is mounted writable; refusing to start"
+	fi
+	printf '%s\n' "$dev"
+}
+
+rpmb_sg() {
+	local d
+	for d in /sys/class/scsi_generic/sg*; do
+		[[ -e $d/device ]] || continue
+		[[ $(basename "$(readlink -f "$d/device")") == *:$RPMB_LUN ]] && { basename "$d"; return 0; }
+	done
+	return 1
+}
+
+status() {
+	if [[ -e $ETC ]]; then echo "fingerprint: switched on"; else echo "fingerprint: off"; fi
+	local m
+	for m in $MODS; do
+		if grep -qs "^$m " /proc/modules; then echo "driver $m: loaded"; else echo "driver $m: not loaded"; fi
+	done
+	[[ -c /dev/qseecom ]] && echo "/dev/qseecom: present" || echo "/dev/qseecom: missing"
+	[[ -d $SYSFS ]] && echo "sensor: $SYSFS" || echo "sensor: not probed"
+	[[ -e $QSEECOMD_GATE ]] && echo "qseecomd: allowed" || echo "qseecomd: not allowed"
+	echo "apollo-fingerprint.service: $(systemctl is-active apollo-fingerprint.service 2>/dev/null || true)"
+}
+
+check() {
+	local ok=1 m
+	[[ $EUID -eq 0 ]] || die "run as root"
+	for m in "$SHIM" "$BRIDGE"; do
+		[[ -f $m ]] || { say "missing $m (built with fingerprint/Makefile.apollo)"; ok=0; }
+	done
+	[[ -c /dev/qseecom ]] || { say "missing /dev/qseecom (modprobe qseecom_user)"; ok=0; }
+	[[ -e $SYSFS/device_prepare ]] || { say "missing $SYSFS (modprobe fpc1020_tee)"; ok=0; }
+	[[ -c $HEAP ]] || { say "missing $HEAP (the HAL's shared buffers)"; ok=0; }
+	for m in super modem persist; do
+		check_ro "$m" >/dev/null || ok=0
+	done
+	if [[ -e $QSEECOMD_GATE ]]; then
+		rpmb_sg >/dev/null || { say "qseecomd is allowed but there is no RPMB sg device (modprobe sg)"; ok=0; }
+	fi
+	((ok)) || exit 1
+	say "ready"
+}
+
+# The calibration FPC wrote at the factory, copied once from persist
+# (read-only, through debugfs: persist is never mounted)
+provision() {
+	local persist
+	persist=$(check_ro persist)
+	install -d -m 0700 "$STATE" "$STATE/persist/data" "$STATE/data/vendor/fpc" \
+		"$STATE/data/vendor_de/0/fpdata" "$STATE/data/fpc" "$STATE/data/fpc_tpl"
+	[[ -e $STATE/persist/data/fpc ]] && return 0
+	command -v debugfs >/dev/null || die "debugfs (e2fsprogs) is needed to copy the calibration"
+	debugfs -R "rdump /data/fpc $STATE/persist/data" "$persist" >/dev/null 2>&1 || true
+	if [[ -d $STATE/persist/data/fpc ]]; then
+		find "$STATE/persist/data/fpc" -type f -exec sha256sum {} + >"$STATE/provenance"
+		say "calibration copied from persist ($(find "$STATE/persist/data/fpc" -type f | wc -l) files)"
+	else
+		install -d -m 0700 "$STATE/persist/data/fpc"
+		say "warning: no /data/fpc on persist; the HAL starts without calibration"
+	fi
+}
+
+map_super() {
+	modprobe dm_mod
+	local name dm
+	for name in system vendor; do
+		dm=apollo-fp-$name
+		[[ -e /dev/mapper/$dm ]] && continue
+		dmsetup create --readonly "$dm" --table "$("$FW" --lp "$name")"
+	done
+}
+
+unmap_super() {
+	dmsetup remove --retry "$DM_SYSTEM" 2>/dev/null || true
+	dmsetup remove --retry "$DM_VENDOR" 2>/dev/null || true
+}
+
+mount_ro() {
+	local type=$1 src=$2 dst=$3 opts=ro,nodev,nosuid
+	[[ $type == ext4 ]] && opts+=,noload
+	mount -t "$type" -o "$opts${4:+,$4}" "$src" "$dst"
+}
+
+# An APEX keeps its payload stored (not compressed) in its zip, so it mounts
+# in place: a loop device over the file's byte range
+apex_range() {
+	python3 -I - "$1" <<-'PY'
+	import struct, sys, zipfile
+	z = zipfile.ZipFile(sys.argv[1])
+	i = z.getinfo("apex_payload.img")
+	if i.compress_type != zipfile.ZIP_STORED:
+	    sys.exit("apex_payload.img is compressed")
+	with open(sys.argv[1], "rb") as f:
+	    f.seek(i.header_offset)
+	    h = f.read(30)
+	n, x = struct.unpack_from("<HH", h, 26)
+	print(i.header_offset + 30 + n + x, i.file_size)
+	PY
+}
+
+mount_apex() {
+	local file=$1 dst=$2 off size
+	read -r off size < <(apex_range "$file") || die "cannot read $file"
+	mkdir -p "$dst"
+	mount_ro ext4 "$file" "$dst" "loop,offset=$off,sizelimit=$size"
+}
+
+setup_props() {
+	local p=$ROOT/dev/__omamobile_props__ k v serial
+	mkdir -p "$p"
+	if [[ -f $ROOT/vendor/build.prop ]]; then
+		while IFS='=' read -r k v; do
+			[[ -z $k || $k == \#* || $k == */* || $k == *' '* ]] && continue
+			printf '%s' "$v" >"$p/$k"
+		done <"$ROOT/vendor/build.prop"
+	fi
+	serial=$(sed -n 's/.*androidboot\.serialno=\([^ ]*\).*/\1/p' /proc/cmdline)
+	printf '%s' kona >"$p/ro.board.platform"
+	printf '%s' qcom >"$p/ro.boot.hardware"
+	printf '%s' user >"$p/ro.build.type"
+	printf '%s' 0 >"$p/ro.debuggable"
+	printf '%s' "$serial" >"$p/ro.boot.serialno"
+	printf '%s' false >"$p/vendor.sys.listeners.registered"
+}
+
+# The Android root, on a tmpfs inside this namespace only
+setup_root() {
+	local sys=$RUN/android n apex
+	mkdir -p "$ROOT" "$sys" "$SOCKDIR"
+	chmod 0700 "$SOCKDIR"
+	rm -f "$SOCKDIR/bridge.sock"
+	mount -t tmpfs -o mode=0755,size=16M tmpfs "$ROOT"
+	mkdir -p "$ROOT"/{system,vendor,apex,proc,sys,dev,data,persist,mnt/vendor/persist,usr/lib,tmp}
+	mkdir -p "$ROOT"/dev/{dma_heap,socket/omamobile-fp}
+
+	# system is system-as-root: its /system is what Android calls /system
+	mount_ro ext4 "/dev/mapper/$DM_SYSTEM" "$sys"
+	mount --bind "$sys/system" "$ROOT/system"
+	mount_ro ext4 "/dev/mapper/$DM_VENDOR" "$ROOT/vendor"
+	# bionic and the VNDK libraries the HAL links against
+	for n in runtime vndk.current; do
+		apex=$sys/system/apex/com.android.$n.apex
+		[[ -f $apex ]] || die "no $(basename "$apex") in system"
+	done
+	mount_apex "$sys/system/apex/com.android.runtime.apex" "$ROOT/apex/com.android.runtime"
+	mount_apex "$sys/system/apex/com.android.vndk.current.apex" "$ROOT/apex/com.android.vndk.v31"
+	# the trusted apps (fpcapo.*), where the HAL loads them from
+	mount_ro vfat "$(part modem)" "$ROOT/vendor/firmware_mnt" noexec
+
+	install -m 0755 "$SHIM" "$ROOT/usr/lib/omamobile-fp-shim-apollo.so"
+	install -m 0755 "$BRIDGE" "$ROOT/usr/lib/omamobile-fp-bridge-apollo"
+
+	mount -t proc proc "$ROOT/proc"
+	# the HAL finds the sensor's controls in /sys/bus/platform/devices
+	mount --rbind /sys "$ROOT/sys"
+	mount --make-rslave "$ROOT/sys"
+	for n in /dev/null /dev/zero /dev/urandom /dev/qseecom "$HEAP"; do
+		touch "$ROOT$n"
+		mount --bind "$n" "$ROOT$n"
+	done
+
+	mount --bind "$STATE/data" "$ROOT/data"
+	mount --bind "$STATE/persist" "$ROOT/persist"
+	mount --bind "$STATE/persist" "$ROOT/mnt/vendor/persist"
+	mount --bind "$SOCKDIR" "$ROOT/dev/socket/omamobile-fp"
+	setup_props
+}
+
+in_root() {
+	local env=()
+	while [[ $1 != -- ]]; do env+=("$1"); shift; done
+	shift
+	env -i PATH=/vendor/bin:/system/bin \
+		LD_LIBRARY_PATH=/vendor/lib64:/apex/com.android.vndk.v31/lib64:/system/lib64 \
+		LD_PRELOAD=/usr/lib/omamobile-fp-shim-apollo.so \
+		OMAMOBILE_FP_PROPS=/dev/__omamobile_props__ \
+		OMAMOBILE_FP_LOGLEVEL="${OMAMOBILE_FP_LOGLEVEL:-3}" \
+		"${env[@]}" /usr/bin/chroot "$ROOT" "$@"
+}
+
+QSEECOMD_PID=""
+BRIDGE_PID=""
+
+stop_children() {
+	[[ -n $BRIDGE_PID ]] && { kill -TERM "$BRIDGE_PID" 2>/dev/null || true; wait "$BRIDGE_PID" 2>/dev/null || true; }
+	[[ -n $QSEECOMD_PID ]] && { kill -TERM "$QSEECOMD_PID" 2>/dev/null || true; wait "$QSEECOMD_PID" 2>/dev/null || true; }
+	return 0
+}
+
+start_qseecomd() {
+	local sg i
+	sg=$(rpmb_sg) || die "no RPMB sg device"
+	touch "$ROOT/dev/$sg"
+	mount --bind "/dev/$sg" "$ROOT/dev/$sg"
+	say "starting qseecomd (RPMB on /dev/$sg)"
+	in_root OMAMOBILE_FP_KEEP_ROOT=1 -- /vendor/bin/qseecomd &
+	QSEECOMD_PID=$!
+	for ((i = 0; i < 100; i++)); do
+		kill -0 "$QSEECOMD_PID" 2>/dev/null || die "qseecomd exited"
+		[[ $(cat "$ROOT/dev/__omamobile_props__/vendor.sys.listeners.registered" 2>/dev/null) == true ]] && return 0
+		sleep 0.1
+	done
+	say "warning: qseecomd registered no listeners in 10 s"
+}
+
+inner() {
+	trap stop_children EXIT
+	trap 'exit 143' TERM INT
+	setup_root
+	[[ -e $QSEECOMD_GATE ]] && start_qseecomd
+	case $1 in
+	probe) in_root -- /usr/lib/omamobile-fp-bridge-apollo --probe ;;
+	start)
+		in_root -- /usr/lib/omamobile-fp-bridge-apollo \
+			--socket /dev/socket/omamobile-fp/bridge.sock \
+			--store /data/vendor_de/0/fpdata &
+		BRIDGE_PID=$!
+		if [[ -n $QSEECOMD_PID ]]; then wait -n "$QSEECOMD_PID" "$BRIDGE_PID" || true; else wait "$BRIDGE_PID" || true; fi
+		say "stopped"
+		;;
+	esac
+}
+
+outer() {
+	check
+	provision
+	install -d -m 0755 "$RUN"
+	# qseecomd's listeners stay registered in the secure world until a
+	# reboot: one start per boot while it is allowed
+	if [[ -e $QSEECOMD_GATE ]]; then
+		(set -o noclobber; echo "$$" >"$RUN/qseecomd-started") 2>/dev/null ||
+			die "qseecomd already ran this boot: restart the phone first"
+	fi
+	map_super
+	# a stop waits for the namespace to end, then unmaps super
+	trap unmap_super EXIT
+	trap 'exit 143' TERM INT
+	local rc=0
+	unshare --mount --pid --fork --mount-proc --propagation private "$0" __inner "$1" || rc=$?
+	rm -f "$SOCKDIR/bridge.sock"
+	return "$rc"
+}
+
+case ${1:-status} in
+status) status ;;
+check) check ;;
+enable)
+	[[ -f $BRIDGE && -f $SHIM ]] || die "the bridge is not installed (fingerprint/Makefile.apollo)"
+	printf '# Switched on by apollo-fingerprint (overrides /usr/lib/modprobe.d/%s)\n' "$CONF" >"$ETC"
+	for m in $MODS; do modprobe "$m"; done
+	if [[ ! -e $PAM ]]; then
+		printf '#%%PAM-1.0\n%s\nauth       required    pam_fprintd.so\naccount    include     system-local-login\n' \
+			"$PAM_MARK" >"$PAM"
+	fi
+	systemctl enable --now apollo-fingerprint.service
+	echo "switched on: enrol a finger with fprintd-enroll; the lock screen offers it once one is enrolled"
+	;;
+disable)
+	systemctl disable --now apollo-fingerprint.service || true
+	rm -f "$ETC"
+	grep -qsxF "$PAM_MARK" "$PAM" && rm -f "$PAM"
+	for m in $MODS; do modprobe -r "$m" 2>/dev/null || true; done
+	echo "switched off (a driver still loaded unloads at the next restart)"
+	;;
+probe | start) outer "$1" ;;
+__inner) inner "$2" ;;
+*)
+	echo "usage: apollo-fingerprint status | enable | disable | check | probe | start" >&2
+	exit 2
+	;;
+esac

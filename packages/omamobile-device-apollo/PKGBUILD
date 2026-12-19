@@ -10,7 +10,9 @@ license=(MIT)
 depends=('mesa>=1:26.3' vulkan-freedreno bash systemd omamobile-keyring alsa-ucm-conf alsa-utils linux-firmware-qcom
          linux-firmware-atheros python device-mapper lz4 util-linux
          # from Arch Linux ARM, for call audio and the sensors (off until switched on)
-         callaudiod iio-sensor-proxy geoclue curl iproute2)
+         callaudiod iio-sensor-proxy geoclue curl iproute2
+         # the fingerprint (off until apollo-fingerprint enable)
+         fprintd e2fsprogs)
 optdepends=('qrtr: the modem (apollo-modem)' 'tqftpserv: the modem (apollo-modem)'
             'modemmanager: calls, texts and mobile data'
             'hexagonrpc: the sensors (apollo-sensors)')
@@ -49,7 +51,17 @@ package() {
   install -Dm644 "$s/systemd/tqftpserv/10-apollo.conf" "$u/tqftpserv.service.d/10-apollo.conf"
   install -Dm644 "$s/systemd/rmtfs/10-apollo.conf" "$u/rmtfs.service.d/10-apollo.conf"
   install -Dm644 "$s/systemd/hexagonrpcd-sdsp/10-apollo.conf" "$u/hexagonrpcd-sdsp.service.d/10-apollo.conf"
-  install -Dm755 -t "$pkgdir/usr/bin" "$s/bin/apollo-sensors" "$s/bin/apollo-driver" "$s/bin/apollo-proximity"
+  install -Dm644 "$s/systemd/fprintd/10-apollo.conf" "$u/fprintd.service.d/10-apollo.conf"
+  # The fingerprint bridge and preload, built against the phone's own bionic
+  # (fingerprint/Makefile.apollo, OUT=packages/omamobile-device-apollo/prebuilt);
+  # never committed. Without them apollo-fingerprint enable refuses.
+  for w in omamobile-fp-shim-apollo.so omamobile-fp-bridge-apollo; do
+    if [[ -f $s/prebuilt/$w ]]; then
+      install -Dm755 "$s/prebuilt/$w" "$pkgdir/usr/lib/omamobile-apollo/fp/$w"
+    fi
+  done
+  install -Dm755 -t "$pkgdir/usr/bin" "$s/bin/apollo-sensors" "$s/bin/apollo-driver" "$s/bin/apollo-proximity" \
+    "$s/bin/apollo-fingerprint"
   ln -s apollo-driver "$pkgdir/usr/bin/apollo-vibration"
   ln -s apollo-driver "$pkgdir/usr/bin/apollo-nfc"
   # Location: the same switch, units and polkit rule as Omamobile's omamobile-gnss

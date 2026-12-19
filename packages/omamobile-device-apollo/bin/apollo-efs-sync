@@ -1,0 +1,162 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Answer the SDX55M modem's EFS sync sessions, into files on userdata.
+
+The modem keeps its settings (EFS) in RAM and offers them to the host every
+so often as a sahara memory-debug session on the MHI "EFS" channel; with no
+host answering it crashes about 15 s after boot. Android's `ks` writes each
+region back to the mdm1m9kefs* partitions. Here each region goes into the
+copy of that partition kept under DIR instead (apollo-modem fills them from
+the partitions, read-only, when the modem is switched on), and the sahara
+loader boots the modem from those copies. The partitions are never opened.
+
+Protocol handling from Clap404/pmos-xiaomi-apollo's sdx55m-efs-sync (MIT).
+
+  apollo-efs-sync [-d DIR] [--once] [PORT]
+
+A region is written only when its name is one of NAMES, a copy of that name
+already exists in DIR (no new files), it is no longer than the copy and it
+isn't all zeros. It replaces the start of the copy, like a write at offset 0
+of the partition; the copy is replaced whole (write, fsync, rename) and the
+one before is kept as NAME.prev.
+"""
+import argparse, os, struct, sys, time
+
+HELLO, HELLO_RESP, READ_DATA, END_OF_IMAGE, DONE, DONE_RESP, RESET, RESET_RESP = range(1, 9)
+MEM_DEBUG, MEM_READ, CMD_READY, SWITCH_MODE = 9, 10, 11, 12
+MEM_DEBUG64, MEM_READ64 = 0x10, 0x11
+MODE_MEMORY_DEBUG = 2
+MAX_READ = 0xfff0
+NAMES = ("m9kefs1", "m9kefs2", "m9kefs3")
+DIR = "/var/lib/omamobile-apollo/modem/efs"
+PORT = "/dev/wwan0qcdm1"
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def store(outdir, name, data):
+    """Put one region into the copy NAME in outdir. Returns why not, or None."""
+    if name not in NAMES:
+        return "not an EFS region this phone keeps"
+    path = os.path.join(outdir, name)
+    try:
+        with open(path, "rb") as f:
+            old = f.read()
+    except FileNotFoundError:
+        return "no copy of it (apollo-modem enable makes them)"
+    if not data or len(data) > len(old):
+        return "%d bytes, the copy holds %d" % (len(data), len(old))
+    if not any(data):
+        return "all zeros"
+    new = data + old[len(data):]
+    if new == old:
+        return None
+    with open(path + ".tmp", "wb") as f:
+        f.write(new)
+        f.flush()
+        os.fsync(f.fileno())
+    # keep the previous generation: hard link it before the rename replaces it
+    try:
+        os.unlink(path + ".prev")
+    except FileNotFoundError:
+        pass
+    os.link(path, path + ".prev")
+    os.replace(path + ".tmp", path)
+    dfd = os.open(outdir, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+    return None
+
+
+class Sahara:
+    def __init__(self, fd, outdir):
+        self.fd, self.outdir = fd, outdir
+        self.use64 = False
+
+    def send(self, cmd, payload=b""):
+        os.write(self.fd, struct.pack("<II", cmd, 8 + len(payload)) + payload)
+
+    def recv(self):
+        return os.read(self.fd, 65536)
+
+    def read_mem(self, addr, length):
+        data = b""
+        while len(data) < length:
+            chunk = min(length - len(data), MAX_READ)
+            if self.use64:
+                self.send(MEM_READ64, struct.pack("<QQ", addr + len(data), chunk))
+            else:
+                self.send(MEM_READ, struct.pack("<II", addr + len(data), chunk))
+            got = b""
+            while len(got) < chunk:
+                pkt = self.recv()
+                if len(pkt) == 16 and struct.unpack_from("<I", pkt)[0] == END_OF_IMAGE:
+                    img, status = struct.unpack_from("<II", pkt, 8)
+                    raise RuntimeError("END_OF_IMAGE during a read: image %d status %d" % (img, status))
+                got += pkt
+            data += got[:chunk]
+        return data
+
+    def dump(self, table_addr, table_len):
+        table = self.read_mem(table_addr, table_len)
+        esz = 64 if self.use64 else 52
+        regions = []
+        for i in range(table_len // esz):
+            e = table[i * esz:(i + 1) * esz]
+            if self.use64:
+                _, addr, length = struct.unpack_from("<QQQ", e)
+                name = e[44:64]
+            else:
+                _, addr, length = struct.unpack_from("<III", e)
+                name = e[32:52]
+            regions.append((addr, length, name.split(b"\0")[0].decode(errors="replace")))
+        for addr, length, name in regions:
+            data = self.read_mem(addr, length)
+            why = store(self.outdir, name, data)
+            log("%s: %d bytes %s" % (name or "?", len(data), "kept" if why is None else "skipped: " + why))
+
+    def run(self, once=False):
+        while True:
+            pkt = self.recv()
+            if len(pkt) < 8:
+                continue
+            cmd, _ = struct.unpack_from("<II", pkt)
+            if cmd == HELLO:
+                self.send(HELLO_RESP, struct.pack("<IIII", 2, 1, 0, MODE_MEMORY_DEBUG) + bytes(24))
+            elif cmd in (MEM_DEBUG, MEM_DEBUG64):
+                self.use64 = cmd == MEM_DEBUG64
+                fmt = "<QQ" if self.use64 else "<II"
+                addr, tlen = struct.unpack_from(fmt, pkt, 8)
+                try:
+                    self.dump(addr, tlen)
+                except Exception as e:
+                    log("sync failed:", e)
+                # end the session, or the modem crashes ~20 s later
+                self.send(RESET)
+                if once:
+                    return
+            elif cmd == CMD_READY:
+                self.send(SWITCH_MODE, struct.pack("<I", MODE_MEMORY_DEBUG))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("-d", "--dir", default=DIR)
+    ap.add_argument("--once", action="store_true")
+    ap.add_argument("port", nargs="?", default=PORT)
+    a = ap.parse_args()
+    if not os.path.isdir(a.dir):
+        sys.exit("apollo-efs-sync: no %s: the modem is not switched on (apollo-modem enable)" % a.dir)
+    while not os.path.exists(a.port):
+        time.sleep(0.5)
+    log("answering EFS syncs on", a.port, "into", a.dir)
+    fd = os.open(a.port, os.O_RDWR)
+    Sahara(fd, a.dir).run(once=a.once)
+
+
+if __name__ == "__main__":
+    main()

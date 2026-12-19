@@ -2,13 +2,15 @@
 pkgname=omamobile-device-apollo
 pkgver=$(cat "${startdir:-.}/version")
 pkgrel=1
-pkgdesc="Omamobile support for the Xiaomi Mi 10T and Mi 10T Pro (apollo): firmware from its own partitions, display start, audio, storage guard"
+pkgdesc="Omamobile support for the Xiaomi Mi 10T and Mi 10T Pro (apollo): firmware from its own partitions, display start, audio, storage guard, modem (off until switched on)"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(MIT)
 # Arch Linux ARM's Mesa: Omamobile's (1:26.2) has no freedreno, the Adreno 650's driver
 depends=('mesa>=1:26.3' vulkan-freedreno bash systemd omamobile-keyring alsa-ucm-conf alsa-utils linux-firmware-qcom
          linux-firmware-atheros python device-mapper lz4 util-linux)
+optdepends=('qrtr: the modem (apollo-modem)' 'tqftpserv: the modem (apollo-modem)'
+            'modemmanager: calls, texts and mobile data')
 provides=(omamobile-device)
 conflicts=(omamobile-device)
 backup=(etc/pacman.d/omamobile-mirrorlist)
@@ -25,16 +27,18 @@ package() {
   install -Dm755 "$s/reboot" "$pkgdir/usr/local/bin/reboot"
   install -Dm755 -t "$pkgdir/usr/bin" "$s"/bin/omamobile-apollo-*
   install -Dm755 -t "$pkgdir/usr/lib/omamobile-apollo" "$s"/bin/apollo-*
+  install -Dm755 "$s/bin/apollo-modem" "$pkgdir/usr/bin/apollo-modem"
   install -Dm644 "$s/20-usb-gadget.network" "$pkgdir/usr/lib/systemd/network/20-usb-gadget.network"
   install -Dm644 "$s/10-omamobile-usb.conf" "$pkgdir/usr/lib/NetworkManager/conf.d/10-omamobile-usb.conf"
   install -Dm644 "$s/sshd-omamobile.conf" "$pkgdir/etc/ssh/sshd_config.d/omamobile.conf"
   install -Dm644 "$s/sshd.sysusers" "$pkgdir/usr/lib/sysusers.d/omamobile-sshd.conf"
   install -Dm644 "$s/omamobile-mirrorlist" "$pkgdir/etc/pacman.d/omamobile-mirrorlist"
-  install -Dm644 "$s/udev/10-omamobile-storage.rules" "$pkgdir/usr/lib/udev/rules.d/10-omamobile-storage.rules"
+  install -Dm644 -t "$pkgdir/usr/lib/udev/rules.d" "$s"/udev/*.rules
   install -Dm644 "$s/modprobe.d/omamobile-apollo.conf" "$pkgdir/usr/lib/modprobe.d/omamobile-apollo.conf"
   install -Dm644 -t "$u" "$s"/systemd/*.service
   install -Dm644 "$s/systemd/10-omamobile-apollo.conf" "$u/display-manager.service.d/10-omamobile-apollo.conf"
   install -Dm644 "$s/systemd/plymouth-start/10-omamobile-apollo.conf" "$u/plymouth-start.service.d/10-omamobile-apollo.conf"
+  install -Dm644 "$s/systemd/tqftpserv/10-apollo.conf" "$u/tqftpserv.service.d/10-apollo.conf"
   install -Dm644 -t "$pkgdir/usr/share/alsa/ucm2/Xiaomi/apollo" "$s"/ucm2/*.conf
   install -d "$pkgdir/usr/share/alsa/ucm2/conf.d/sm8250" "$u/multi-user.target.wants"
   ln -s ../../Xiaomi/apollo/apollo.conf "$pkgdir/usr/share/alsa/ucm2/conf.d/sm8250/Xiaomi Mi 10T.conf"

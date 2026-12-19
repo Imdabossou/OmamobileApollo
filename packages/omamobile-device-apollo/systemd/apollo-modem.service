@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+# The SDX55M modem: shipped off, switched on with "apollo-modem enable"
+# (which enables this unit). Boots the modem from the EFS copies on userdata.
+[Unit]
+Description=Mi 10T modem (SDX55M) bring-up
+ConditionPathExists=/var/lib/omamobile-apollo/modem/enabled
+After=local-fs.target systemd-udevd.service omamobile-apollo-firmware.service
+Wants=apollo-efs-sync.service tqftpserv.service ModemManager.service msm-modem-uim-selection.service 81voltd.service
+Before=ModemManager.service msm-modem-uim-selection.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/apollo-modem start
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

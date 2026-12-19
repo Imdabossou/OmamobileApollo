@@ -1,0 +1,40 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+# From Clap404/pmos-xiaomi-apollo (MIT).
+"""Send QMI requests in order on ONE QRTR socket (= one QMI client), print the TLVs of
+each response. Usage: qrtr-seq.py NODE SERVICE MSGID[:TLVHEX] ...
+  TLVHEX is the raw TLV area (T LEN(2) V ...), e.g. 98:010400 01000000 for IMS Bind.
+Example: qrtr-seq.py 3 18 0098:01040001000000 0090"""
+import socket, struct, subprocess, sys
+
+AF_QIPCRTR = 42
+
+
+def main():
+    node, service = int(sys.argv[1]), int(sys.argv[2])
+    out = subprocess.check_output(["qrtr-lookup"]).decode()
+    port = next(int(l.split()[4]) for l in out.splitlines()
+                if len(l.split()) >= 5 and l.split()[0] == str(service) and l.split()[3] == str(node))
+    s = socket.socket(AF_QIPCRTR, socket.SOCK_DGRAM)
+    s.bind((1, 0))
+    s.settimeout(10)
+    for txn, arg in enumerate(sys.argv[3:], 1):
+        msg, _, tlvs = arg.partition(":")
+        body = bytes.fromhex(tlvs.replace(" ", ""))
+        s.sendto(struct.pack("<BHHH", 0, txn, int(msg, 16), len(body)) + body, (node, port))
+        while True:
+            d, _ = s.recvfrom(65536)
+            ctrl, rtxn, rmsg, _ = struct.unpack_from("<BHHH", d)
+            if ctrl == 2 and rtxn == txn:
+                break
+            print("  (indication %#06x %s)" % (rmsg, d[7:].hex()))
+        print("msg %#06x:" % rmsg)
+        off = 7
+        while off + 3 <= len(d):
+            t, l = struct.unpack_from("<BH", d, off)
+            print("   TLV %#04x: %s" % (t, d[off + 3:off + 3 + l].hex()))
+            off += 3 + l
+
+
+if __name__ == "__main__":
+    main()

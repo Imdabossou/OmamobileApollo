@@ -1,0 +1,165 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# apollo-modem: switch the Mi 10T's SDX55M modem (calls, texts, mobile data)
+# on or off. It ships off. The NV partitions that hold the phone's IMEI and
+# radio calibration are never written: the modem boots from copies of its
+# EFS kept on userdata (/var/lib/omamobile-apollo/modem/efs), which
+# apollo-efs-sync keeps current, and every partition stays read-only.
+#
+#   apollo-modem status
+#   apollo-modem enable SHA256SUMS   switch on, given the SHA256SUMS of a
+#                                    backup taken with tools/nv-backup
+#   apollo-modem disable             switch off (the copies are kept)
+#   apollo-modem start               what apollo-modem.service runs
+#
+# enable refuses unless SHA256SUMS lists every NV partition and each one on
+# the phone still has that checksum: the backup is of this phone, as it is
+# now. Then it copies the EFS and DDR training partitions (read-only) into
+# the copies, checks them against the backup and enables the services.
+set -euo pipefail
+
+NV_PARTS="modemst1 modemst2 fsg fsc mdm1m9kefs1 mdm1m9kefs2 mdm1m9kefs3 mdm1m9kefsc mdmddr persist modem"
+# partition -> copy, and the sahara image id the modem asks for it by
+COPIES="mdm1m9kefs1:m9kefs1:16 mdm1m9kefs2:m9kefs2:17 mdm1m9kefs3:m9kefs3:20 mdmddr:mdmddr:34"
+STATE=/var/lib/omamobile-apollo/modem
+EFS=$STATE/efs
+ON=$STATE/enabled
+PCI=/sys/bus/pci/devices/0002:01:00.0
+QRTR_SEQ=/usr/lib/omamobile-apollo/apollo-qrtr-seq
+UNITS="apollo-modem.service apollo-efs-sync.service tqftpserv.service ModemManager.service"
+
+die() { printf 'apollo-modem: %s\n' "$*" >&2; exit 1; }
+
+# A partition's device by the kernel's PARTNAME (no by-partlabel links here)
+part() {
+  local u
+  for u in /sys/class/block/sd*/uevent; do
+    if grep -qx "PARTNAME=$1" "$u"; then
+      u=${u%/uevent}
+      echo "/dev/${u##*/}"
+      return
+    fi
+  done
+  return 1
+}
+
+readonly_ok() {
+  local d=$1
+  [[ $(cat "/sys/class/block/${d##*/}/ro") == 1 ]]
+}
+
+status() {
+  if [[ -f $ON ]]; then echo "modem: switched on (since $(cat "$ON"))"; else echo "modem: off"; fi
+  local c p
+  for c in $COPIES; do
+    p=$EFS/$(cut -d: -f2 <<<"$c")
+    [[ -f $p ]] && echo "copy ${p##*/}: $(stat -c '%s bytes, changed %y' "$p")"
+  done
+  systemctl is-active $UNITS 2>/dev/null | paste -d' ' <(tr ' ' '\n' <<<"$UNITS") - || true
+  [[ -e /sys/class/net/mhi_hwip0 ]] && echo "modem link: mhi_hwip0 up (mission mode)" || echo "modem link: down"
+}
+
+enable() {
+  local sums=${1:-}
+  [[ $EUID == 0 ]] || die "run as root"
+  [[ -f $sums ]] || die "usage: apollo-modem enable SHA256SUMS (from tools/nv-backup's backup directory)"
+  declare -A want=()
+  local sum name p d got
+  while read -r sum name; do
+    [[ $sum =~ ^[0-9a-f]{64}$ ]] || continue
+    name=${name#\*}
+    want[${name%.img}]=$sum
+  done <"$sums"
+  for p in $NV_PARTS; do
+    [[ -n ${want[$p]:-} ]] || die "$sums has no $p: take a backup with tools/nv-backup first"
+  done
+  echo "checking the NV partitions against the backup (read-only)..."
+  for p in $NV_PARTS; do
+    d=$(part "$p") || die "no partition $p"
+    readonly_ok "$d" || die "$p is writable: the storage guard isn't holding, stopping"
+    got=$(sha256sum <"$d" | cut -d' ' -f1)
+    [[ $got == "${want[$p]}" ]] ||
+      die "$p differs from the backup: this backup is not of the phone as it is now; take a new one"
+    echo "  $p: same"
+  done
+  install -d -m 700 "$STATE" "$EFS"
+  local c copy
+  for c in $COPIES; do
+    p=${c%%:*} copy=$(cut -d: -f2 <<<"$c")
+    [[ -f $EFS/$copy ]] && { echo "  copy $copy: kept (the modem's own since $(cat "$ON" 2>/dev/null || echo before))"; continue; }
+    d=$(part "$p")
+    cat "$d" >"$EFS/$copy.tmp"
+    got=$(sha256sum <"$EFS/$copy.tmp" | cut -d' ' -f1)
+    [[ $got == "${want[$p]}" ]] || { rm -f "$EFS/$copy.tmp"; die "the copy of $p doesn't match the backup"; }
+    chmod 600 "$EFS/$copy.tmp"
+    mv "$EFS/$copy.tmp" "$EFS/$copy"
+    echo "  copy $copy: made from $p"
+  done
+  install -m 600 "$sums" "$STATE/nv-backup.sha256"
+  sync
+  date -Is >"$ON"
+  systemctl enable apollo-modem.service
+  echo "switched on: the modem starts at the next boot, or now with: systemctl start apollo-modem"
+}
+
+disable() {
+  [[ $EUID == 0 ]] || die "run as root"
+  systemctl disable --now apollo-modem.service apollo-efs-sync.service || true
+  rm -f "$ON"
+  echo "switched off; the copies stay in $EFS (restart the phone to power the modem down)"
+}
+
+start() {
+  [[ -f $ON ]] || die "switched off (apollo-modem enable)"
+  local c p d images=""
+  for p in $NV_PARTS; do
+    d=$(part "$p") || die "no partition $p"
+    readonly_ok "$d" || die "$p is writable: the storage guard isn't holding, not starting the modem"
+  done
+  for c in $COPIES; do
+    p=$EFS/$(cut -d: -f2 <<<"$c")
+    [[ -s $p ]] || die "no copy $p"
+    images+="${images:+,}${c##*:}:$p"
+  done
+  # the EFS sync and the TFTP server must answer before the modem is up
+  systemctl start apollo-efs-sync.service tqftpserv.service
+  modprobe sdx55m_pon
+  modprobe mhi_sahara images="$images"
+  local i
+  for i in $(seq 1 300); do
+    [[ -e /sys/class/net/mhi_hwip0 ]] && break
+    sleep 0.2
+  done
+  [[ -e /sys/class/net/mhi_hwip0 ]] || die "the modem didn't reach mission mode (journalctl -k | grep -i -e mhi -e sahara)"
+  # runtime PM (M3) breaks QMI over QRTR
+  echo on >"$PCI/power/control"
+  ip link set mhi_hwip0 up
+  ims &
+}
+
+# VoLTE: with 3G gone, calls need the modem's IMS. Pin the voice domain to
+# PS-preferred (CS-preferred quietly disables IMS) and make sure IMS is on;
+# a changed IMS setting applies after low-power mode -> online. Settings the
+# modem keeps in its EFS, i.e. in the copies.
+ims() {
+  local i
+  for i in $(seq 1 60); do
+    qrtr-lookup 2>/dev/null | awk '$1==18 && $4==3 {f=1} END {exit !f}' && break
+    sleep 1
+  done
+  "$QRTR_SEQ" 3 3 0033:23040003000000 >/dev/null 2>&1 || true
+  if "$QRTR_SEQ" 3 18 0098:01040000000000 0090 2>/dev/null | grep -q "TLV 0x19: 00"; then
+    "$QRTR_SEQ" 3 18 0098:01040000000000 008f:18010001 >/dev/null 2>&1 || true
+    "$QRTR_SEQ" 3 2 002e:01010001 >/dev/null 2>&1 || true
+    sleep 2
+    "$QRTR_SEQ" 3 2 002e:01010000 >/dev/null 2>&1 || true
+  fi
+}
+
+case ${1:-status} in
+  status) status ;;
+  enable) enable "${2:-}" ;;
+  disable) disable ;;
+  start) start ;;
+  *) die "usage: apollo-modem status | enable SHA256SUMS | disable" ;;
+esac

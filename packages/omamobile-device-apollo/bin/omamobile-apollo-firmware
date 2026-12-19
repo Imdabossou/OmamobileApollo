@@ -4,7 +4,9 @@
 
 Everything is opened read-only. Sources, as in Clap404/pmos-xiaomi-apollo,
 whose xiaomi-apollo-firmware this derives from:
-  modem (vfat)       audio DSP
+  modem (vfat)       audio DSP; the SDX55M modem's images and its MPSS
+                     configuration (modem_pr), staged for when the modem is
+                     switched on (apollo-modem)
   bluetooth (vfat)   QCA6390 Bluetooth
   vendor (in super)  GPU zap shader, speaker amplifier firmware and tuning
   recovery           Novatek touch firmware, inside Xiaomi's kernel
@@ -18,7 +20,7 @@ once, so every driver starts with its firmware. A marker stops a loop.
 """
 import argparse, glob, hashlib, os, struct, subprocess, sys, tempfile, time, zlib
 
-VERSION = "1"
+VERSION = "2"
 FW = "/usr/lib/firmware/updates"
 BOARD = "qcom/sm8250/xiaomi/apollo"
 STATE = "/var/lib/omamobile"
@@ -93,6 +95,21 @@ def from_modem():
             raise RuntimeError("no adsp.mdt on the modem partition")
         for p in files + [m + "/image/adspr.jsn", m + "/image/adspua.jsn"]:
             install(p, os.path.join(FW, BOARD, os.path.basename(p)))
+        # The modem's images, for the sahara loader (qcom/sdx55m/...); its
+        # efs*.bin are blank stand-ins, never served (apollo-modem maps the
+        # real EFS). modem_pr goes beside the audio DSP's firmware, where
+        # tqftpserv looks for the files the modem asks for over QRTR.
+        copy_tree(m + "/image/sdx55m", os.path.join(FW, "qcom/sdx55m"))
+        copy_tree(m + "/image/modem_pr", os.path.join(FW, BOARD, "modem_pr"))
+
+
+def copy_tree(src, dst):
+    if not os.path.isdir(src):
+        raise RuntimeError("no %s on the modem partition" % os.path.basename(src))
+    for root, dirs, files in os.walk(src):
+        for f in files:
+            p = os.path.join(root, f)
+            install(p, os.path.join(dst, os.path.relpath(p, src)))
 
 
 def from_bluetooth():

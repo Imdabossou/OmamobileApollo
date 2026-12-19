@@ -4,7 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 bash -n PKGBUILD
-for f in bin/apollo-* bin/*-display-wait reboot; do sh -n "$f"; done
+for f in bin/apollo-amp-tune bin/apollo-speaker-cal bin/*-display-wait reboot; do sh -n "$f"; done
+bash -n bin/apollo-modem
+python3 -I -m py_compile bin/apollo-efs-sync bin/apollo-qrtr-seq 2>&1 && rm -rf bin/__pycache__
 echo ok scripts
 python3 -I - bin/omamobile-apollo-firmware <<'PY'
 import gzip, hashlib, importlib.machinery, importlib.util, io, struct, sys
@@ -56,3 +58,32 @@ grep -q '"create", "--readonly"' bin/omamobile-apollo-firmware
 grep -q 'mount -t ext4 -o ro,noload' bin/apollo-speaker-cal
 grep -q 'blacklist sdx55m_pon' modprobe.d/omamobile-apollo.conf
 echo ok storage
+# The modem never writes a partition: no setrw, nothing opened on /dev for
+# writing but its own port, and the EFS sync writes only into its directory
+! grep -nE 'setrw|of=/dev|>\s*"?\$d"?\b|>\s*/dev/sd' bin/apollo-modem
+! grep -nE 'by-partlabel|/dev/sd|/sys/class/block' bin/apollo-efs-sync
+grep -q 'ReadWritePaths=/var/lib/omamobile-apollo/modem/efs' systemd/apollo-efs-sync.service
+grep -q 'ProtectSystem=strict' systemd/apollo-efs-sync.service
+# shipped off: nothing modem-related is enabled by the package
+! grep -n 'apollo-modem\|apollo-efs-sync\|tqftpserv\|ModemManager' <(sed -n '/for w in/,/done/p' PKGBUILD)
+python3 -I - bin/apollo-efs-sync <<'PY'
+import importlib.machinery, importlib.util, os, sys, tempfile
+sys.dont_write_bytecode = True
+l = importlib.machinery.SourceFileLoader("efs", sys.argv[1])
+efs = importlib.util.module_from_spec(importlib.util.spec_from_loader("efs", l)); l.exec_module(efs)
+d = tempfile.mkdtemp()
+p = os.path.join(d, "m9kefs1")
+open(p, "wb").write(b"A" * 64)
+assert efs.store(d, "m9kefs1", b"B" * 16) is None
+assert open(p, "rb").read() == b"B" * 16 + b"A" * 48
+assert open(p + ".prev", "rb").read() == b"A" * 64
+assert efs.store(d, "m9kefs1", b"C" * 65) is not None      # longer than the partition
+assert efs.store(d, "m9kefs1", bytes(16)) is not None      # all zeros
+assert efs.store(d, "m9kefs2", b"D" * 8) is not None       # no copy: never created
+assert not os.path.exists(os.path.join(d, "m9kefs2"))
+assert efs.store(d, "../m9kefs1", b"E" * 8) is not None    # unknown name
+assert efs.store(d, "modemst1", b"E" * 8) is not None
+assert open(p, "rb").read() == b"B" * 16 + b"A" * 48
+assert sorted(os.listdir(d)) == ["m9kefs1", "m9kefs1.prev"]
+PY
+echo ok modem

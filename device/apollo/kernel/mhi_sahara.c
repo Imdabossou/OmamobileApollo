@@ -2,14 +2,15 @@
 /*
  * Sahara image loader for flashless PCIe modems (SDX55M on SM8250 phones).
  * Serves the images the modem SBL requests over the MHI "SAHARA" channel from
- * /lib/firmware or, for per-device data (EFS, DDR training), straight from a
- * block device, and collects memory-debug crash dumps via devcoredump.
+ * /lib/firmware or, for per-device data (EFS, DDR training), from a block
+ * device or a file at an absolute path, and collects memory-debug crash dumps via devcoredump.
  * Protocol handling adapted from drivers/accel/qaic/sahara.c.
  */
 
 #include <linux/blkdev.h>
 #include <linux/devcoredump.h>
 #include <linux/firmware.h>
+#include <linux/kernel_read_file.h>
 #include <linux/fs.h>
 #include <linux/limits.h>
 #include <linux/mhi.h>
@@ -196,7 +197,7 @@ static const struct {
 
 /*
  * "id:path,id:path" overrides, paths relative to /lib/firmware, or absolute
- * block device paths (e.g. /dev/disk/by-partlabel/mdm1m9kefs1) read as a whole
+ * paths, block devices or files (e.g. a copy of mdm1m9kefs1), read whole
  */
 static bool noreset;
 module_param(noreset, bool, 0644);
@@ -204,7 +205,7 @@ MODULE_PARM_DESC(noreset, "do not send the sahara RESET once all images are tran
 
 static char *images;
 module_param(images, charp, 0644);
-MODULE_PARM_DESC(images, "extra sahara image mappings: id:path[,id:path...], /dev/... = block device");
+MODULE_PARM_DESC(images, "extra sahara image mappings: id:path[,id:path...]; an absolute path is read at request time (block device or file)");
 
 static void sahara_build_table(struct sahara_context *context)
 {
@@ -250,9 +251,10 @@ static void sahara_build_table(struct sahara_context *context)
 }
 
 /*
- * Per-device images (EFS, DDR training data) live in partitions that the
- * modem's EFS sync keeps writing back; read them at request time so every
- * modem (re)start boots the current contents, as Android's ks does.
+ * Per-device images (EFS, DDR training data) live in partitions, or in
+ * copies of them that the modem's EFS sync keeps current; read them at
+ * request time so every modem (re)start boots the current contents, as
+ * Android's ks does.
  */
 static int sahara_read_bdev(struct sahara_context *context, const char *path)
 {
@@ -263,8 +265,29 @@ static int sahara_read_bdev(struct sahara_context *context, const char *path)
 	int ret = 0;
 
 	bdev_file = bdev_file_open_by_path(path, BLK_OPEN_READ, NULL, NULL);
-	if (IS_ERR(bdev_file))
-		return PTR_ERR(bdev_file);
+	if (IS_ERR(bdev_file)) {
+		/*
+		 * Not a block device: a file, e.g. a copy of the EFS on userdata
+		 * that the EFS sync keeps current, so the NV partitions are never
+		 * written. Read the same way, whole, at request time.
+		 */
+		ssize_t len;
+
+		buf = NULL;
+		len = kernel_read_file_from_path_initns(path, 0, &buf, SZ_64M, NULL,
+						 READING_FIRMWARE);
+		if (len < 0)
+			return len;
+		if (!len) {
+			vfree(buf);
+			return -EINVAL;
+		}
+		context->bdev_image.data = buf;
+		context->bdev_image.size = len;
+		context->firmware = &context->bdev_image;
+		context->image_from_bdev = true;
+		return 0;
+	}
 
 	size = bdev_nr_bytes(file_bdev(bdev_file));
 	if (!size || size > SZ_64M) {

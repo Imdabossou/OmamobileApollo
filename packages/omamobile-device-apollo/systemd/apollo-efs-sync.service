@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# Answers the modem's EFS syncs into the copies on userdata; without it the
+# modem crashes ~15 s after boot. Started by apollo-modem.service.
+[Unit]
+Description=Mi 10T modem EFS sync (into userdata)
+ConditionPathExists=/var/lib/omamobile-apollo/modem/enabled
+After=systemd-udevd.service
+
+[Service]
+ExecStart=/usr/lib/omamobile-apollo/apollo-efs-sync
+# the port goes away when the modem restarts: wait for it again
+Restart=always
+RestartSec=2
+ProtectSystem=strict
+ReadWritePaths=/var/lib/omamobile-apollo/modem/efs
+NoNewPrivileges=yes

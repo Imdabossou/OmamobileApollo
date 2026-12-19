@@ -27,8 +27,8 @@ share the board; nobody has confirmed it.
 - royka1's postmarketOS kernel for apollo (gitlab.postmarketos.org/royka1/linux,
   branch `apollo-7.1`, GPL-2.0): the camera drivers, camss C-PHY support and
   camera DT (patches 0014, 0016, 0017 keep royka1 as author; the IMX682 of
-  the China SKU and its overlay loader are left out). Patch 0018 brings back
-  the S5KHMX 24 Mpixel table from royka1's commit e58cdbfe69.
+  the China SKU and its overlay loader are left out). Patch 0018's S5KHMX
+  24 Mpixel table is from royka1's commit e58cdbfe69.
 
 ## The phone
 
@@ -249,13 +249,21 @@ ultra-wide); this port moves it to the 7.2 tree:
 - patch 0016: dw9714 takes the camera IO rail (the macro motor's pull-ups);
 - patch 0017: the S5KHMX (binned 3008x2256), S5K3T2 and S5K5E9 drivers;
   OV13B10 and AK7375 are mainline;
-- patch 0018 (ours): the S5KHMX's 5760x4320 full-resolution centre crop
-  (the stock 2x zoom, 20.7 fps at 880 Msym/s per trio), off unless the
-  module is loaded with `full_res_crop=1`: it is the largest size, and
-  libcamera's simple pipeline takes the largest as its default, which
-  would open the camera zoomed in. Also each mode's crop in the selection
-  API, and frame timing from the pixel array rate rather than the link
-  rate (the binned mode is 30.06 fps, not the 10.8 the link rate implied);
+- patch 0018 (ours): three more S5KHMX modes the stock camera uses,
+  6016x4512 at 30 fps (2x2 binned, the whole field of view: 27 Mpixel),
+  4864x2736 at 60 fps (4K video) and the 5760x4320 full-resolution 2x
+  crop at 20.7 fps (24 Mpixel). They are off unless the module is loaded
+  with `extra_modes=1`: they run the link at up to 1.8 Gsym/s per trio,
+  and libcamera's simple pipeline takes the largest size as its default,
+  which would open the camera zoomed in or at 27 Mpixel through the CPU
+  debayer. Also: each mode's crop in the selection API, a mode offered only
+  if the DT lists its rate, and frame timing from the pixel array rate
+  rather than the link rate (the binned mode is 30.06 fps, not the 10.8
+  the link rate implied);
+- patch 0019 (ours): camss runs the CSIPHY clocks at their top rate for
+  C-PHY, as Xiaomi's DT does (`clock-cntl-level = "turbo"`, 400 and 300 MHz,
+  for every rate). Its D-PHY rule, a quarter of the link rate, refused the
+  1.8 Gsym/s modes ("Pixel clock is too high for CSIPHY");
 - the DT section "Cameras", the camera options in `kernel/apollo.config`;
 - libcamera patch 0058: sensor helpers, properties and uncalibrated tuning
   for the four sensors (simple pipeline, software ISP, contrast autofocus on
@@ -268,11 +276,16 @@ The sensors' register sequences have no public datasheet behind them: royka1
 recovered them from Xiaomi's vendor camera libraries with a script in that
 tree. That is common for mainline sensor drivers, but it is the part of this
 port with the least clear provenance. Checked 2026-12-19 with that script
-against the stock vendor image: the S5KHMX's global setup and both mode
-tables match Xiaomi's entry for entry. The stock module holds ten S5KHMX
-modes; the other eight (full 108 Mpixel at 10 fps, 2x2-binned 6016x4512 at
-30 fps, 4K60, 1080p120 and video crops) are not ported. The vendor blobs
-stay out of this repo.
+against the stock vendor image: every S5KHMX, S5K3T2 and S5K5E9 table in
+the drivers (setup and modes) matches Xiaomi's entry for entry. The
+ultra-wide uses the mainline OV13B10 driver, whose tables are not
+Xiaomi's: the same PLL within 1%, but other frame lengths, a row offset
+of 9 rather than 8, and Xiaomi sets analogue registers mainline leaves
+alone (0x0325, 0x3502, 0x371a); royka1 reports it working as is. Of the
+S5KHMX's ten stock modes, six are not ported: full 108 Mpixel at 10 fps
+(no binning, so it may come out in the sensor's 2x2 colour pattern rather
+than Bayer), 1080p120 (uneven binning and the sensor's scaler), three
+video crops and a 1600x1216 centre crop (7.5x zoom). The vendor blobs stay out of this repo.
 
 Checked off the phone (2026-12-19): the patches apply to the 7.2 tree and
 build, the DT passes the overlay check with Xiaomi's dtbo, every PM8008
@@ -288,10 +301,14 @@ On the phone, one step per boot, each read before the next:
    (dmesg); a mismatch or no answer names the sensor to look at.
 3. `apollo-camera enable`, then `cam -l` lists four cameras; `cam -c 1
    --capture=3 --file=/tmp/f#.ppm`, and so on for each.
-4. The wide's 24 Mpixel crop, the first use of the 880 Msym/s C-PHY rate:
-   `echo options s5khmx full_res_crop=1 > /etc/modprobe.d/s5khmx-crop.conf`,
-   reboot, then `cam -c 1 -s width=5760,height=4320 --capture=3` and watch
-   dmesg for CSID errors. Remove the file to turn the mode off again.
+4. The wide's extra modes, the first use of the faster C-PHY rates:
+   `echo options s5khmx extra_modes=1 > /etc/modprobe.d/s5khmx-modes.conf`,
+   reboot, then one capture per mode, slowest link first, reading dmesg
+   for CSID or CSIPHY errors after each: `cam -c 1 -s
+   width=5760,height=4320 --capture=3` (880 Msym/s), then 4864x2736 and
+   6016x4512 (1.8 Gsym/s). The 24 Mpixel crop is full resolution: check
+   its frames are plain Bayer, not the sensor's 2x2 colour pattern. Remove
+   the file to turn the modes off again.
 5. Autofocus on the wide and macro (the macro's motor is reported not to
    move there: check it with `v4l2-ctl -d` on its subdev); the flash as a
    torch: `/sys/class/leds/white:flash/brightness`.

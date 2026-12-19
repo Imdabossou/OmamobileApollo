@@ -136,8 +136,8 @@ start() {
   echo on >"$PCI/power/control"
   ip link set mhi_hwip0 up
   ims &
-  # Location on: unlock the modem's GPS engine once its LOC service is up
-  [[ -f $GNSS_ON ]] && /usr/bin/omamobile-gnss unlock &
+  # GPS: engine unlock, then assistance data (orbits, time) for a quick fix
+  [[ -f $GNSS_ON ]] && { /usr/bin/omamobile-gnss unlock; /usr/lib/omamobile-apollo/apollo-gnss-xtra inject; } &
   return 0
 }
 

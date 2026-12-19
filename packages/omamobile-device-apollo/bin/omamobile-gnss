@@ -18,6 +18,9 @@
 # modem switched on (apollo-modem enable); without it Location is on but
 # there is no GPS, only what GeoClue's other sources give.
 #
+# "on" also keeps the GPS's assistance data fresh (apollo-gnss-xtra.timer):
+# predicted satellite orbits and the time, for a first fix in seconds.
+#
 # on/off/force/unforce need root. As another user they go through
 # omamobile-gnss-location@.service, which polkit lets the active local user
 # start (the tile uses exactly that), and on/off also start/stop the
@@ -29,6 +32,8 @@ ON=$STATE/enabled
 CONF=${OMAMOBILE_GNSS_GEOCLUE_CONF:-/etc/geoclue/conf.d/95-omamobile-apollo-location.conf}
 AGENT=omamobile-geoclue-agent.service
 FORCE=omamobile-gnss-force.service
+XTRA=${OMAMOBILE_GNSS_XTRA:-/usr/lib/omamobile-apollo/apollo-gnss-xtra}
+XTRA_TIMER=apollo-gnss-xtra.timer
 QRTR_SEQ=${OMAMOBILE_GNSS_QRTR_SEQ:-/usr/lib/omamobile-apollo/apollo-qrtr-seq}
 WAIT=${OMAMOBILE_GNSS_WAIT:-60}
 MODEM_NODE=3
@@ -104,20 +109,25 @@ powered() {
 }
 
 status() {
-  local location run forced agent pow
+  local location run forced agent pow xtra
   location=$([[ -f $ON ]] && echo on || echo off)
   run=$(running)
   forced=$([[ $(systemctl is-active $FORCE 2>/dev/null) == active ]] && echo yes || echo no)
   agent=$([[ $(systemctl --global is-enabled $AGENT 2>/dev/null) == enabled ]] && echo on || echo off)
   pow=$(powered)
+  xtra=$("$XTRA" age 2>/dev/null) || xtra=unknown
   if [[ ${1:-} == --json ]]; then
     printf '{"location":"%s","running":"%s","forced":"%s","powered":"%s","agent":"%s","lto_age_hours":"%s","installed":%s}\n' \
-      "$location" "$run" "$forced" "$pow" "$agent" "none" "true"
+      "$location" "$run" "$forced" "$pow" "$agent" "$xtra" "true"
   else
     echo "location: $location"
     echo "GPS running: $run$([[ $forced == yes ]] && echo " (forced)")"
     echo "modem: $([[ $pow == modem ]] && echo up || echo "down (apollo-modem status)")"
     echo "GeoClue agent: $agent"
+    case $xtra in
+      none|unknown) echo "assistance data (XTRA): $xtra" ;;
+      *) echo "assistance data (XTRA): ${xtra} h old" ;;
+    esac
   fi
 }
 
@@ -128,6 +138,7 @@ case ${1:-} in
     date -Is >"$ON"
     geoclue_conf true
     systemctl --global enable "$AGENT"
+    systemctl enable --now "$XTRA_TIMER" 2>/dev/null || true
     # the modem may come up later: apollo-modem start unlocks it then
     if [[ $(powered) == modem ]]; then unlock || true; fi
     ;;
@@ -138,6 +149,7 @@ case ${1:-} in
     mmcli -m any --location-disable-gps-nmea --location-disable-gps-raw >/dev/null 2>&1 || true
     geoclue_conf false
     systemctl --global disable "$AGENT"
+    systemctl disable --now "$XTRA_TIMER" 2>/dev/null || true
     ;;
   force)
     as_root force

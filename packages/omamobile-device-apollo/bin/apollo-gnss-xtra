@@ -1,0 +1,185 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# apollo-gnss-xtra: GPS assistance data for the Mi 10T Pro's modem, so a
+# first fix takes seconds, not minutes.
+#
+#   apollo-gnss-xtra fetch    download Qualcomm's predicted orbits (XTRA) when
+#                             the copy is older than XTRA_MAX_AGE_HOURS
+#   apollo-gnss-xtra inject   give the modem the copy (if under 7 days old)
+#                             and the time (if the clock is synced)
+#   apollo-gnss-xtra update   both (apollo-gnss-xtra.timer, apollo-modem start)
+#   apollo-gnss-xtra age      the copy's age in whole hours, or "none"
+#
+# XTRA is the file Android's location stack downloads from the same servers:
+# satellite orbits predicted for the next days. The servers the modem asks
+# for (ModemManager's "assistance servers") come first. Plain HTTPS GET, no
+# account or device identifier; the server sees the IP address and the
+# time, as for any download. SUPL (which sends the cell ID) is not used.
+#
+# Settings in /etc/omamobile-apollo/gnss.conf: ASSISTANCE (1/0),
+# XTRA_MAX_AGE_HOURS (20), XTRA_CELLULAR (0: only download over Wi-Fi, USB
+# or Ethernet), XTRA_URL (empty: the modem's servers, then Qualcomm's).
+# Only runs while Location is on. Every failure is reported, none is fatal.
+set -uo pipefail
+
+STATE=${OMAMOBILE_GNSS_STATE:-/var/lib/omamobile-apollo/gnss}
+CONF=${APOLLO_GNSS_CONF:-/etc/omamobile-apollo/gnss.conf}
+QRTR_SEQ=${OMAMOBILE_GNSS_QRTR_SEQ:-/usr/lib/omamobile-apollo/apollo-qrtr-seq}
+FILE=$STATE/xtra.bin
+ON=$STATE/enabled
+MIN_BYTES=10000		# XTRA3 files are 30-100 KB; anything tiny is an error page
+MAX_BYTES=1000000
+VALID_HOURS=168		# predictions last about a week
+DEFAULT_URLS=(
+  https://xtrapath1.izatcloud.net/xtra3grcej.bin
+  https://xtrapath2.izatcloud.net/xtra3grcej.bin
+  https://xtrapath3.izatcloud.net/xtra3grcej.bin
+)
+
+say() { printf 'apollo-gnss-xtra: %s\n' "$*" >&2; }
+
+# Settings: KEY=value lines, each checked against its pattern
+ASSISTANCE=1
+XTRA_MAX_AGE_HOURS=20
+XTRA_CELLULAR=0
+XTRA_URL=
+read_conf() {
+  local key val
+  [[ -r $CONF ]] || return 0
+  while IFS='=' read -r key val; do
+    [[ $key =~ ^[A-Z_]+$ ]] || continue
+    case $key in
+      ASSISTANCE|XTRA_CELLULAR) [[ $val =~ ^[01]$ ]] || { say "$CONF: bad $key"; continue; } ;;
+      XTRA_MAX_AGE_HOURS) [[ $val =~ ^[0-9]{1,4}$ ]] || { say "$CONF: bad $key"; continue; } ;;
+      XTRA_URL) [[ -z $val || $val =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9./_-]*$ ]] ||
+        { say "$CONF: bad $key"; continue; } ;;
+      *) continue ;;
+    esac
+    printf -v "$key" '%s' "$val"
+  done < <(grep -E '^[A-Z_]+=' "$CONF")
+}
+
+# Hours since the predictions were made (the server's file time), or since
+# the download when the server gave none; negative when the clock is behind
+age() {
+  [[ -s $FILE ]] || { echo none; return; }
+  echo $(( ($(date +%s) - $(stat -c %Y "$FILE")) / 3600 ))
+}
+
+# Is the device a mobile data link? ModemManager's bearers (wwan, rmnet,
+# mhi, its QMAP links qmapmux*), or what NetworkManager calls a modem
+cellular() {
+  case $1 in wwan*|rmnet*|mhi*|qmapmux*|ppp*) return 0 ;; esac
+  [[ $(nmcli -g GENERAL.TYPE device show "$1" 2>/dev/null) == gsm ]]
+}
+
+# The servers the modem names (mmcli keyvalue output), then the defaults
+urls() {
+  if [[ -n $XTRA_URL ]]; then echo "$XTRA_URL"; return; fi
+  mmcli -m any --location-status -K 2>/dev/null |
+    sed -n 's/^modem\.location\.gps\.assistance-servers\.value\[[0-9]*\] *: *//p' |
+    grep -E '^https?://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9./_-]*$'
+  printf '%s\n' "${DEFAULT_URLS[@]}"
+}
+
+fetch() {
+  local a dev url tmp code size
+  a=$(age)
+  # a negative age (the clock behind the file) says nothing: download
+  if [[ $a != none ]] && (( a >= 0 && a < XTRA_MAX_AGE_HOURS )); then
+    say "the copy is ${a} h old (limit ${XTRA_MAX_AGE_HOURS} h); not downloading"
+    return 0
+  fi
+  dev=$(ip -o route get 1.1.1.1 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)
+  [[ -n $dev ]] || { say "no network; not downloading"; return 0; }
+  if [[ $XTRA_CELLULAR != 1 ]] && cellular "$dev"; then
+    say "only mobile data ($dev); not downloading (XTRA_CELLULAR=0)"
+    return 0
+  fi
+  install -d -m 755 "$STATE"
+  tmp=$(mktemp "$STATE/.xtra.XXXXXX")
+  # shellcheck disable=SC2064 # the name now, while it is set
+  trap "rm -f '$tmp'" EXIT
+  while read -r url; do
+    code=$(curl -sS -R --proto =https,http --max-time 60 --max-filesize "$MAX_BYTES" \
+      -o "$tmp" -w '%{http_code}' "$url" 2>&1) || { say "$url: ${code:-curl error}"; continue; }
+    [[ $code == 200 ]] || { say "$url: HTTP $code"; continue; }
+    size=$(stat -c %s "$tmp")
+    if (( size < MIN_BYTES )) || [[ $(head -c 1 "$tmp") == "<" ]]; then
+      say "$url: $size bytes that don't look like XTRA data"
+      continue
+    fi
+    chmod 644 "$tmp"
+    # the file keeps the server's time (-R; the download's if it gave
+    # none), unless that is in the future
+    if (( $(stat -c %Y "$tmp") > $(date +%s) )); then
+      touch "$tmp"
+    fi
+    mv -f "$tmp" "$FILE"
+    trap - EXIT
+    say "downloaded $size bytes from $url via $dev"
+    return 0
+  done < <(urls | awk '!seen[$0]++')
+  rm -f "$tmp"
+  say "no server gave XTRA data; the old copy is kept"
+  return 0
+}
+
+# little-endian hex of an unsigned number, $2 bytes
+le() {
+  local n=$1 i out=
+  for ((i = 0; i < $2; i++)); do
+    out+=$(printf '%02x' $(( n & 0xff )))
+    n=$(( n >> 8 ))
+  done
+  echo "$out"
+}
+
+inject() {
+  local a out ms
+  # ModemManager may still be setting the modem up (apollo-modem start)
+  for _ in $(seq 1 "${OMAMOBILE_GNSS_WAIT:-60}"); do
+    mmcli -m any >/dev/null 2>&1 && break
+    sleep 1
+  done
+  a=$(age)
+  if [[ $a == none ]]; then
+    say "no XTRA data yet"
+  elif (( a < 0 )); then
+    say "the clock is behind the XTRA data's time; not injected"
+  elif (( a >= VALID_HOURS )); then
+    say "the XTRA data is ${a} h old, past its week; not injected"
+  elif out=$(mmcli -m any --location-inject-assistance-data="$FILE" 2>&1); then
+    say "XTRA data (${a} h old) injected"
+  else
+    say "the modem didn't take the XTRA data: $out"
+  fi
+  # The time, only from a synced clock (a wrong one is worse than none):
+  # QMI LOC Inject UTC Time (0x0038), TLV 1 UTC in ms, TLV 2 uncertainty ms
+  if [[ $(timedatectl show -p NTPSynchronized --value 2>/dev/null) != yes ]]; then
+    say "the clock isn't synced; time not injected"
+    return 0
+  fi
+  ms=$(date +%s%3N)
+  if out=$("$QRTR_SEQ" 3 16 "0038:010800$(le "$ms" 8)020400$(le 500 4)" 2>&1) &&
+     grep -q "TLV 0x02: 00000000" <<<"$out"; then
+    say "time injected"
+  else
+    say "the modem didn't take the time: $out"
+  fi
+  return 0
+}
+
+read_conf
+case ${1:-} in
+  age) age; exit 0 ;;
+  fetch|inject|update) ;;
+  *) sed -n '5,11s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac
+[[ -f $ON ]] || { say "Location is off; nothing to do"; exit 0; }
+[[ $ASSISTANCE == 1 ]] || { say "assistance is off (ASSISTANCE=0 in $CONF)"; exit 0; }
+case $1 in
+  fetch) fetch ;;
+  inject) inject ;;
+  update) fetch; inject ;;
+esac

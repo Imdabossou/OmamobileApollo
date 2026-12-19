@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+# GPS assistance data: download the predicted orbits when stale and give
+# them to the modem with the time (apollo-gnss-xtra). Run by its timer,
+# which the Location switch enables.
+[Unit]
+Description=Mi 10T GPS assistance data (XTRA)
+After=network-online.target ModemManager.service apollo-modem.service
+ConditionPathExists=/var/lib/omamobile-apollo/gnss/enabled
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omamobile-apollo/apollo-gnss-xtra update
+# downloads from the internet: no more than it needs (QRTR and D-Bus stay)
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/omamobile-apollo/gnss
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+# Keeps the GPS assistance data fresh while Location is on (enabled and
+# disabled by omamobile-gnss on/off). The service downloads only when the
+# copy is older than XTRA_MAX_AGE_HOURS, so a short interval costs nothing.
+[Unit]
+Description=Mi 10T GPS assistance data, every few hours
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=3h
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

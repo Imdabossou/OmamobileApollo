@@ -77,7 +77,7 @@ Each is off in the image and gets switched on one per boot, on the phone.
 | Sensors | SLPI enabled in the DT without its firmware; first boot stages the firmware and the vendor sensor configuration; `hexagonrpcd` (tree in `/var/lib/omamobile-apollo/sensors`, registry copied from persist), iio-sensor-proxy with libssc | `apollo-sensors enable` |
 | Vibration | AW8697 on i2c11 0x5a (reset gpio 130, irq gpio 129) driven by the pmOS tree's `aw8695-haptics`, as on the OnePlus 8T, with Xiaomi's values; module blacklisted; feedbackd rule | `apollo-vibration enable` |
 | NFC (a try) | SN100U on i2c1 0x28 with mainline `nxp-nci` on Xiaomi's pins, as the OnePlus 8T does; module blacklisted; neard | `apollo-nfc enable` |
-| GPS | in the SDX55M: GeoClue's modem source reads it through ModemManager while an app wants an exact position; `omamobile-gnss` (the quick settings' Location tile, same commands as Omamobile's) turns that source and the GeoClue agent on and unlocks the modem's GPS engine (QMI LOC Set Engine Lock: none, kept in the EFS copies), at once and at every modem start | the Location tile, or `omamobile-gnss on` (needs the modem on) |
+| GPS | in the SDX55M: GeoClue's modem source reads it through ModemManager while an app wants an exact position; `omamobile-gnss` (the quick settings' Location tile, same commands as Omamobile's) turns that source and the GeoClue agent on and unlocks the modem's GPS engine (QMI LOC Set Engine Lock: none, kept in the EFS copies), at once and at every modem start; assistance data (`apollo-gnss-xtra`, timer enabled by the switch): Qualcomm's predicted orbits (XTRA, from the servers the modem names, Wi-Fi only unless `XTRA_CELLULAR=1` in `/etc/omamobile-apollo/gnss.conf`) through ModemManager, and the time when the clock is NTP-synced (QMI LOC Inject UTC Time 0x0038); no SUPL | the Location tile, or `omamobile-gnss on` (needs the modem on) |
 | Proximity (in calls) | ultrasound, run by Xiaomi's engine (MIUS) in the ADSP firmware: kernel patches 0009 (q6afe: pseudo ports, vendor module parameters, the engine's events) and 0010 (TERT TDM RX_1 in slot 2 and TX_CODEC_DMA_TX_4, both 96 kHz mono), driver `q6afe-mius` (IIO proximity, blacklisted), `apollo-proximityd` (in a call: links + engine on; near: backlight off and touch inhibited) | `apollo-proximity enable`; bring-up: `apollo-proximity test` |
 | Clock across restarts | the PM8150 RTC can't be set from Linux; `apollo-rtc` keeps the offset on userdata (saved at network sync, hourly, at shutdown) | `systemctl enable apollo-rtc.service` |
 
@@ -131,10 +131,15 @@ runs the links and the engine with no call and prints what comes back):
    don't come.
 
 GPS, to check on the phone: ModemManager only offers location while the
-modem is enabled, so with no SIM there may be no GPS; the first fix is a cold
-start (no assistance data yet: no time injection, XTRA or SUPL), so test it
-outdoors and allow several minutes; `omamobile-gnss force` then
-`mmcli -m any --location-get` shows the NMEA without an app.
+modem is enabled, so with no SIM there may be no GPS. Test the first fix
+outdoors; `omamobile-gnss force` then `mmcli -m any --location-get` shows
+the NMEA without an app. Assistance: `omamobile-gnss status` gives the XTRA
+copy's age; `journalctl -u apollo-gnss-xtra` says whether the modem took the
+file and the time. Unchecked: that `mmcli --location-status` lists the
+modem's XTRA servers (else xtrapath1-3 `xtra3grcej.bin`, which the modem
+may refuse if it wants another variant), and the time message's id and
+layout (from Qualcomm's LOC API v02, not in libqmi). Compare a cold fix
+with `ASSISTANCE=0` against one with it.
 
 Not yet done against the other port: tqftpserv's "unlink" option. Upstream
 ignores it and opens the file for writing instead; if the journal shows the

@@ -120,12 +120,14 @@ echo "   TLV 0x02: ${RESULT:-00000000}"
 SH
 chmod +x "$t/bin/"*
 g() { T=$t PATH=$t/bin:$PATH OMAMOBILE_GNSS_STATE=$t/state OMAMOBILE_GNSS_GEOCLUE_CONF=$t/conf.d/95.conf \
-      OMAMOBILE_GNSS_QRTR_SEQ=$t/bin/qrtr-seq OMAMOBILE_GNSS_WAIT=1 unshare -r bash bin/omamobile-gnss "$@"; }
+      OMAMOBILE_GNSS_QRTR_SEQ=$t/bin/qrtr-seq OMAMOBILE_GNSS_WAIT=1 OMAMOBILE_GNSS_XTRA=$PWD/bin/apollo-gnss-xtra \
+      unshare -r bash bin/omamobile-gnss "$@"; }
 [[ $(g status --json) == '{"location":"off","running":"no","forced":"no","powered":"no","agent":"off","lto_age_hours":"none","installed":true}' ]]
 g on
 [[ -f $t/state/enabled ]]
 grep -qx 'enable=true' "$t/conf.d/95.conf"
 grep -q 'try-restart geoclue.service' "$t/log"
+grep -q 'systemctl enable --now apollo-gnss-xtra.timer' "$t/log"
 [[ $(g status --json) == '{"location":"on","running":"no","forced":"no","powered":"no","agent":"on","lto_age_hours":"none","installed":true}' ]]
 [[ $(MM_GPS=1 g status --json) == *'"running":"yes"'* ]]
 ! g unlock 2>/dev/null || exit 1                                  # no LOC service yet
@@ -136,10 +138,101 @@ g off
 [[ ! -f $t/state/enabled ]]
 grep -qx 'enable=false' "$t/conf.d/95.conf"
 grep -q 'location-disable-gps-nmea' "$t/log"
+grep -q 'systemctl disable --now apollo-gnss-xtra.timer' "$t/log"
 [[ $(g status --json) == *'"location":"off"'*'"agent":"off"'* ]]
 ! g force 2>/dev/null || exit 1                                   # Location off: refused
 # shipped off: GeoClue's modem source is off until the switch writes its file
 grep -A1 -x '\[modem-gps\]' geoclue/90-omamobile-apollo.conf | grep -qx 'enable=false'
+rm -r "$t"
+
+# GPS assistance data (apollo-gnss-xtra), with stand-ins for mmcli, curl,
+# ip, timedatectl and the QRTR sender
+t=$(mktemp -d)
+mkdir "$t/bin" "$t/state"
+cat >"$t/bin/mmcli" <<'SH'
+#!/bin/sh
+echo "mmcli $*" >>"$T/log"
+case "$*" in
+  *-K*) echo "modem.location.gps.assistance-servers.length : 2"
+        echo "modem.location.gps.assistance-servers.value[1] : https://xtra.example/a.bin"
+        echo "modem.location.gps.assistance-servers.value[2] : not a url; rm -rf x" ;;
+  *inject-assistance-data*) [ -z "$INJECT_FAIL" ] || { echo "error: nope"; exit 1; } ;;
+esac
+exit 0
+SH
+cat >"$t/bin/curl" <<'SH'
+#!/bin/sh
+url= out=
+while [ $# -gt 0 ]; do case $1 in -o) out=$2; shift ;; http*) url=$1 ;; esac; shift; done
+echo "curl $url" >>"$T/log"
+case "$url" in
+  *xtra.example*) [ -n "$BAD" ] && printf '<html>' >"$out" || head -c 30000 /dev/zero >"$out" ;;
+  *) head -c 40000 /dev/zero >"$out" ;;
+esac
+[ -z "$SERVER_TIME" ] || touch -d "$SERVER_TIME" "$out"
+printf 200
+SH
+cat >"$t/bin/nmcli" <<'SH'
+#!/bin/sh
+case "$*" in *usb0*) echo gsm ;; *) echo wifi ;; esac
+SH
+cat >"$t/bin/ip" <<'SH'
+#!/bin/sh
+[ -n "$DEV" ] && echo "1.1.1.1 via 192.0.2.1 dev $DEV src 192.0.2.2 uid 0"
+exit 0
+SH
+cat >"$t/bin/timedatectl" <<'SH'
+#!/bin/sh
+echo "${SYNCED:-yes}"
+SH
+cat >"$t/bin/qrtr-seq" <<'SH'
+#!/bin/sh
+echo "qrtr-seq $*" >>"$T/log"
+echo "   TLV 0x02: 00000000"
+SH
+chmod +x "$t/bin/"*
+x() { T=$t PATH=$t/bin:$PATH OMAMOBILE_GNSS_STATE=$t/state APOLLO_GNSS_CONF=$t/gnss.conf \
+      OMAMOBILE_GNSS_QRTR_SEQ=$t/bin/qrtr-seq OMAMOBILE_GNSS_WAIT=1 bash bin/apollo-gnss-xtra "$@"; }
+[[ $(x age) == none ]]
+DEV=wlan0 x update 2>/dev/null; [[ ! -e $t/log ]]              # Location off: nothing
+touch "$t/state/enabled"
+x fetch 2>/dev/null; [[ ! -e $t/state/xtra.bin ]]                # no network
+DEV=wlan0 x fetch 2>/dev/null
+[[ $(stat -c %s "$t/state/xtra.bin") == 30000 ]]                 # the modem's server first
+[[ $(grep -c '^curl' "$t/log") == 1 ]]
+! grep -q 'rm -rf' "$t/log" || exit 1                              # junk server names dropped
+[[ $(x age) == 0 ]]
+DEV=wlan0 x fetch 2>/dev/null; [[ $(grep -c '^curl' "$t/log") == 1 ]]   # fresh: no download
+touch -d '-30 hours' "$t/state/xtra.bin"
+DEV=rmnet_data0 x fetch 2>/dev/null; [[ $(grep -c '^curl' "$t/log") == 1 ]]  # mobile data: no
+DEV=qmapmux0.0 x fetch 2>/dev/null; [[ $(grep -c '^curl' "$t/log") == 1 ]]   # MM's QMAP link
+DEV=usb0 x fetch 2>/dev/null; [[ $(grep -c '^curl' "$t/log") == 1 ]]         # NM says modem
+printf 'XTRA_CELLULAR=1\nXTRA_MAX_AGE_HOURS=abc\n' >"$t/gnss.conf"
+BAD=1 DEV=rmnet_data0 x fetch 2>/dev/null                         # allowed; bad page skipped
+[[ $(stat -c %s "$t/state/xtra.bin") == 40000 ]]                 # the next server's
+grep -q '^curl https://xtrapath1.izatcloud.net/' "$t/log"
+x inject 2>/dev/null
+grep -q "mmcli -m any --location-inject-assistance-data=$t/state/xtra.bin" "$t/log"
+grep -Eq '^qrtr-seq 3 16 0038:010800[0-9a-f]{16}020400f4010000$' "$t/log"
+: >"$t/log"; SYNCED=no x inject 2>/dev/null; ! grep -q qrtr-seq "$t/log" || exit 1   # clock not synced
+touch -d '-8 days' "$t/state/xtra.bin"; : >"$t/log"
+x inject 2>/dev/null; ! grep -q inject-assistance "$t/log" || exit 1                # past its week
+touch "$t/state/xtra.bin"                                        # refused: reported, not fatal
+[[ $(INJECT_FAIL=1 x inject 2>&1) == *"didn't take the XTRA data: error: nope"* ]]
+# the server's file time is kept; one in the future becomes the download's
+: >"$t/gnss.conf"; touch -d '-30 hours' "$t/state/xtra.bin"
+SERVER_TIME='-5 hours' DEV=wlan0 x fetch 2>/dev/null; [[ $(x age) == 5 ]]
+touch -d '-30 hours' "$t/state/xtra.bin"
+SERVER_TIME='+3 days' DEV=wlan0 x fetch 2>/dev/null; [[ $(x age) == 0 ]]
+[[ -z $(find "$t/state" -name '.xtra.*') ]]                         # no temp files left
+# the clock behind the file: not fresh (downloads again), not injected
+touch -d '+2 days' "$t/state/xtra.bin"; : >"$t/log"
+x update 2>/dev/null; ! grep -q inject-assistance "$t/log" || exit 1   # no network
+DEV=wlan0 x update 2>/dev/null; grep -q '^curl' "$t/log"
+grep -q inject-assistance "$t/log"                                   # the new copy is
+echo ASSISTANCE=0 >"$t/gnss.conf"; : >"$t/log"
+DEV=wlan0 x update 2>/dev/null; [[ ! -s $t/log ]]                 # switched off in the conf
+grep -qx 'ASSISTANCE=1' geoclue/gnss.conf
 rm -r "$t"
 echo ok location
 # The in-call proximity service (apollo-proximityd), against a fake sysfs

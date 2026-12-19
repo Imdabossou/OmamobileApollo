@@ -15,13 +15,13 @@ set -euo pipefail
 O=${KERNEL_OUT:?}; W=${1:?a work directory}; shift
 mkdir -p "$W"; disk=$W/disk.img
 if [[ ! -f $disk ]]; then
-  size=512; [[ -z ${ROOT_IMG:-} ]] || size=$(( $(stat -c %s "$ROOT_IMG") / 1048576 + 2048 ))
+  size=512; [[ -z ${ROOT_IMG:-} ]] || size=$(( $(stat -Lc %s "$ROOT_IMG") / 1048576 + 2048 ))
   # name, MiB, what goes in it
   parts=("persist 16 -" "mdm1m9kefs1 16 -" "boot 64 -" "userdata $size ${ROOT_IMG:--}")
   if [[ -n ${STOCK:-} ]]; then
     for p in modem:NON-HLOS.bin bluetooth:BTFM.bin recovery:recovery.img super:super.raw.img; do
       f=$STOCK/${p#*:}; [[ -f $f ]] || { echo "no $f" >&2; exit 1; }
-      parts+=("${p%%:*} $(( ($(stat -c %s "$f") + 1048575) / 1048576 )) $f")
+      parts+=("${p%%:*} $(( ($(stat -Lc %s "$f") + 1048575) / 1048576 )) $f")
     done
     mkdir -p "$W/nv"
     for n in modemst1 modemst2 fsg fsc mdm1m9kefs2 mdm1m9kefs3 mdm1m9kefsc mdmddr; do

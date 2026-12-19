@@ -8,10 +8,12 @@ url="https://github.com/derekross/omamobile"
 license=(MIT)
 # Arch Linux ARM's Mesa: Omamobile's (1:26.2) has no freedreno, the Adreno 650's driver
 depends=('mesa>=1:26.3' vulkan-freedreno bash systemd omamobile-keyring alsa-ucm-conf alsa-utils linux-firmware-qcom
-         linux-firmware-atheros python device-mapper lz4 util-linux)
+         linux-firmware-atheros python device-mapper lz4 util-linux
+         # from Arch Linux ARM, for call audio and the sensors (off until switched on)
+         callaudiod iio-sensor-proxy)
 optdepends=('qrtr: the modem (apollo-modem)' 'tqftpserv: the modem (apollo-modem)'
             'modemmanager: calls, texts and mobile data'
-            'hexagonrpc: the sensors (apollo-sensors)' 'iio-sensor-proxy: the sensors (apollo-sensors)')
+            'hexagonrpc: the sensors (apollo-sensors)')
 provides=(omamobile-device)
 conflicts=(omamobile-device)
 backup=(etc/pacman.d/omamobile-mirrorlist)

@@ -41,6 +41,8 @@ enable() {
   [[ $EUID == 0 ]] || die "run as root"
   [[ -f $STAGED/slpi/slpi.mdt ]] || die "no staged sensor DSP firmware (omamobile-apollo-firmware --force)"
   [[ -f $STAGED/sensors/sns_reg.conf ]] || die "no staged sensor configuration (omamobile-apollo-firmware --force)"
+  local r
+  r=$(slpi) || die "no sensor DSP in the device tree"
   rm -rf "$ROOT.new"
   install -d -m 755 "$ROOT.new/sensors/registry"
   cp -r "$STAGED/sensors/config" "$STAGED/sensors/sns_reg.conf" "$ROOT.new/sensors/"
@@ -67,8 +69,6 @@ enable() {
   mv "$ROOT.new" "$ROOT"
   install -d "$FW"
   install -m 644 "$STAGED"/slpi/* "$FW/"
-  local r
-  r=$(slpi) || die "no sensor DSP in the device tree"
   [[ $(cat "$r/state") == running ]] || echo start >"$r/state"
   echo "switched on: the sensor DSP is $(cat "$r/state")"
 }

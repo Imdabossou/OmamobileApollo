@@ -1,0 +1,310 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 16:00:33 +0000
+Subject: [PATCH] libcamera: Add the Xiaomi Mi 10T Pro's sensors
+
+The Mi 10T Pro (apollo, SM8250) has four cameras behind Qualcomm's camss,
+which the simple pipeline handler already drives with the software ISP:
+the Samsung S5KHMX (main), S5K5E9 (macro) and S5K3T2 (front), and the
+OmniVision OV13B10 (ultra-wide).
+
+Add a camera sensor helper for each. The Samsung parts take a linear
+analogue gain of code / 32 (0x20 is 1x), the OV13B10 code / 128 as the
+OV13858 does; the black levels, 64 at 10 bits, are the usual ones for
+these vendors and not measured yet. Add the sensor properties with the
+unit cells from the public specifications (0.8 um for the S5KHMX and
+S5K3T2, 1.12 um for the S5K5E9 and OV13B10) and, for the Samsung parts,
+two-frame control delays. Add uncalibrated tuning files, with contrast
+autofocus on the two cameras that have a focus motor.
+
+---
+ src/ipa/libipa/camera_sensor_helper.cpp       | 52 +++++++++++++++++++
+ src/ipa/simple/data/meson.build               |  4 ++
+ src/ipa/simple/data/ov13b10.yaml              | 21 ++++++++
+ src/ipa/simple/data/s5k3t2.yaml               | 21 ++++++++
+ src/ipa/simple/data/s5k5e9.yaml               | 26 ++++++++++
+ src/ipa/simple/data/s5khmx.yaml               | 26 ++++++++++
+ .../sensor/camera_sensor_properties.cpp       | 38 ++++++++++++++
+ 7 files changed, 188 insertions(+)
+ create mode 100644 src/ipa/simple/data/ov13b10.yaml
+ create mode 100644 src/ipa/simple/data/s5k3t2.yaml
+ create mode 100644 src/ipa/simple/data/s5k5e9.yaml
+ create mode 100644 src/ipa/simple/data/s5khmx.yaml
+
+diff --git a/src/ipa/libipa/camera_sensor_helper.cpp b/src/ipa/libipa/camera_sensor_helper.cpp
+index aab98a1..cc358ac 100644
+--- a/src/ipa/libipa/camera_sensor_helper.cpp
++++ b/src/ipa/libipa/camera_sensor_helper.cpp
+@@ -844,6 +844,19 @@ public:
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("ov13858", CameraSensorHelperOv13858)
+ 
++class CameraSensorHelperOv13b10 : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperOv13b10()
++	{
++		/* 64 at 10 bits, the usual OmniVision level; not measured yet. */
++		blackLevel_ = 4096;
++		/* Code / 128: 0x80 is 1x, as on the OV13858. */
++		gain_ = AnalogueGainLinear{ 1, 0, 0, 128 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("ov13b10", CameraSensorHelperOv13b10)
++
+ class CameraSensorHelperS5k3j1 : public CameraSensorHelper
+ {
+ public:
+@@ -857,6 +870,32 @@ public:
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("s5k3j1", CameraSensorHelperS5k3j1)
+ 
++class CameraSensorHelperS5k3t2 : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperS5k3t2()
++	{
++		/* 64 at 10 bits, as on the other Samsung sensors; not measured yet. */
++		blackLevel_ = 4096;
++		/* Code / 32: the driver offers 0x20 (1x) to 0x400 (32x). */
++		gain_ = AnalogueGainLinear{ 1, 0, 0, 32 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("s5k3t2", CameraSensorHelperS5k3t2)
++
++class CameraSensorHelperS5k5e9 : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperS5k5e9()
++	{
++		/* 64 at 10 bits, as on the other Samsung sensors; not measured yet. */
++		blackLevel_ = 4096;
++		/* Code / 32: the driver offers 0x20 (1x) to 0x400 (32x). */
++		gain_ = AnalogueGainLinear{ 1, 0, 0, 32 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("s5k5e9", CameraSensorHelperS5k5e9)
++
+ class CameraSensorHelperS5kgm5 : public CameraSensorHelper
+ {
+ public:
+@@ -896,6 +935,19 @@ public:
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("s5kgn8", CameraSensorHelperS5kgn8)
+ 
++class CameraSensorHelperS5khmx : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperS5khmx()
++	{
++		/* 64 at 10 bits, as on the other Samsung sensors; not measured yet. */
++		blackLevel_ = 4096;
++		/* Code / 32: the driver offers 0x20 (1x) to 0x400 (32x). */
++		gain_ = AnalogueGainLinear{ 1, 0, 0, 32 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("s5khmx", CameraSensorHelperS5khmx)
++
+ class CameraSensorHelperVd55g1 : public CameraSensorHelper
+ {
+ public:
+diff --git a/src/ipa/simple/data/meson.build b/src/ipa/simple/data/meson.build
+index eaef79f..c6768dd 100644
+--- a/src/ipa/simple/data/meson.build
++++ b/src/ipa/simple/data/meson.build
+@@ -2,10 +2,14 @@
+ 
+ conf_files = files([
+     'imx386.yaml',
++    'ov13b10.yaml',
+     's5k3j1.yaml',
++    's5k3t2.yaml',
++    's5k5e9.yaml',
+     's5kgm5.yaml',
+     's5kgn1.yaml',
+     's5kgn8.yaml',
++    's5khmx.yaml',
+     'uncalibrated.yaml',
+ ])
+ 
+diff --git a/src/ipa/simple/data/ov13b10.yaml b/src/ipa/simple/data/ov13b10.yaml
+new file mode 100644
+index 0000000..b43edb7
+--- /dev/null
++++ b/src/ipa/simple/data/ov13b10.yaml
+@@ -0,0 +1,21 @@
++# SPDX-License-Identifier: CC0-1.0
++#
++# OmniVision OV13B10 (the Xiaomi Mi 10T Pro's ultra-wide, fixed focus), not calibrated yet. The black level comes from the sensor's
++# helper. No colour matrix until one is fitted on daylight shots.
++%YAML 1.1
++---
++version: 1
++algorithms:
++  - BlackLevel:
++  - Awb:
++  # Defaults for applications that do not set the controls.
++  - Adjust:
++      contrast: 1.2
++      saturation: 1.1
++  # Luma and chroma noise reduction and sharpening, scaled with the gain
++  - Detail:
++      sharpen: 0.6
++      denoise: 0.015
++      chromaDenoise: 0.03
++  - Agc:
++...
+diff --git a/src/ipa/simple/data/s5k3t2.yaml b/src/ipa/simple/data/s5k3t2.yaml
+new file mode 100644
+index 0000000..8b1f493
+--- /dev/null
++++ b/src/ipa/simple/data/s5k3t2.yaml
+@@ -0,0 +1,21 @@
++# SPDX-License-Identifier: CC0-1.0
++#
++# Samsung S5K3T2 (the Xiaomi Mi 10T Pro's front camera, fixed focus), not calibrated yet. The black level comes from the sensor's
++# helper. No colour matrix until one is fitted on daylight shots.
++%YAML 1.1
++---
++version: 1
++algorithms:
++  - BlackLevel:
++  - Awb:
++  # Defaults for applications that do not set the controls.
++  - Adjust:
++      contrast: 1.2
++      saturation: 1.1
++  # Luma and chroma noise reduction and sharpening, scaled with the gain
++  - Detail:
++      sharpen: 0.6
++      denoise: 0.015
++      chromaDenoise: 0.03
++  - Agc:
++...
+diff --git a/src/ipa/simple/data/s5k5e9.yaml b/src/ipa/simple/data/s5k5e9.yaml
+new file mode 100644
+index 0000000..ca5f2be
+--- /dev/null
++++ b/src/ipa/simple/data/s5k5e9.yaml
+@@ -0,0 +1,26 @@
++# SPDX-License-Identifier: CC0-1.0
++#
++# Samsung S5K5E9 (the Xiaomi Mi 10T Pro's macro camera), not calibrated yet. The black level comes from the sensor's
++# helper. No colour matrix until one is fitted on daylight shots.
++%YAML 1.1
++---
++version: 1
++algorithms:
++  - BlackLevel:
++  - Awb:
++  # Defaults for applications that do not set the controls.
++  - Adjust:
++      contrast: 1.2
++      saturation: 1.1
++  # Luma and chroma noise reduction and sharpening, scaled with the gain
++  - Detail:
++      sharpen: 0.6
++      denoise: 0.015
++      chromaDenoise: 0.03
++  - Agc:
++  # Contrast autofocus through the module's DW9714 lens (0-1023), with the scan
++  # steps of the Pixel 7 Pro's main camera
++  - Af:
++      coarseSteps: 8
++      fineSteps: 32
++...
+diff --git a/src/ipa/simple/data/s5khmx.yaml b/src/ipa/simple/data/s5khmx.yaml
+new file mode 100644
+index 0000000..e5f303f
+--- /dev/null
++++ b/src/ipa/simple/data/s5khmx.yaml
+@@ -0,0 +1,26 @@
++# SPDX-License-Identifier: CC0-1.0
++#
++# Samsung S5KHMX (the Xiaomi Mi 10T Pro's main camera), not calibrated yet. The black level comes from the sensor's
++# helper. No colour matrix until one is fitted on daylight shots.
++%YAML 1.1
++---
++version: 1
++algorithms:
++  - BlackLevel:
++  - Awb:
++  # Defaults for applications that do not set the controls.
++  - Adjust:
++      contrast: 1.2
++      saturation: 1.1
++  # Luma and chroma noise reduction and sharpening, scaled with the gain
++  - Detail:
++      sharpen: 0.6
++      denoise: 0.015
++      chromaDenoise: 0.03
++  - Agc:
++  # Contrast autofocus through the module's AK7375 lens (0-4095), with the scan
++  # steps of the Pixel 7 Pro's main camera
++  - Af:
++      coarseSteps: 8
++      fineSteps: 32
++...
+diff --git a/src/libcamera/sensor/camera_sensor_properties.cpp b/src/libcamera/sensor/camera_sensor_properties.cpp
+index a2502a2..da69aa9 100644
+--- a/src/libcamera/sensor/camera_sensor_properties.cpp
++++ b/src/libcamera/sensor/camera_sensor_properties.cpp
+@@ -519,6 +519,14 @@ const CameraSensorProperties *CameraSensorProperties::get(const std::string &sen
+ 			},
+ 			.sensorDelays = { },
+ 		} },
++		{ "ov13b10", {
++			.unitCellSize = { 1120, 1120 },
++			.testPatternModes = {
++				{ controls::draft::TestPatternModeOff, 0 },
++				{ controls::draft::TestPatternModeColorBars, 1 },
++			},
++			.sensorDelays = { },
++		} },
+ 		{ "s5k3j1", {
+ 			.unitCellSize = { 1220, 1220 },
+ 			.testPatternModes = {},
+@@ -529,6 +537,26 @@ const CameraSensorProperties *CameraSensorProperties::get(const std::string &sen
+ 				.hblankDelay = 2
+ 			},
+ 		} },
++		{ "s5k3t2", {
++			.unitCellSize = { 800, 800 },
++			.testPatternModes = {},
++			.sensorDelays = {
++				.exposureDelay = 2,
++				.gainDelay = 2,
++				.vblankDelay = 2,
++				.hblankDelay = 2
++			},
++		} },
++		{ "s5k5e9", {
++			.unitCellSize = { 1120, 1120 },
++			.testPatternModes = {},
++			.sensorDelays = {
++				.exposureDelay = 2,
++				.gainDelay = 2,
++				.vblankDelay = 2,
++				.hblankDelay = 2
++			},
++		} },
+ 		{ "s5kgm5", {
+ 			.unitCellSize = { 700, 700 },
+ 			.testPatternModes = {},
+@@ -559,6 +587,16 @@ const CameraSensorProperties *CameraSensorProperties::get(const std::string &sen
+ 				.hblankDelay = 2
+ 			},
+ 		} },
++		{ "s5khmx", {
++			.unitCellSize = { 800, 800 },
++			.testPatternModes = {},
++			.sensorDelays = {
++				.exposureDelay = 2,
++				.gainDelay = 2,
++				.vblankDelay = 2,
++				.hblankDelay = 2
++			},
++		} },
+ 		{ "vd55g1", {
+ 			.unitCellSize = { 2160, 2160 },
+ 			.testPatternModes = {

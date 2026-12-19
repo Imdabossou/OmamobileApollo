@@ -86,6 +86,22 @@ python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "w").writestr("
 ! apex_range "$t/b.apex" 2>/dev/null || exit 1
 rm -r "$t"
 echo ok fingerprint
+# The Settings app's charge limit, on the PM8150B charger (kernel patch 0013)
+grep -qx 'supply=pm8150b-charger' charge-limit.conf
+grep -q 'charge-limit.conf" "$pkgdir/usr/share/omamobile/charge-limit.conf"' PKGBUILD
+[[ $(grep -v '^#' udev/75-omamobile-charge-limit.rules | grep -c .) == 1 ]]
+grep -qxF 'SUBSYSTEM=="power_supply", KERNEL=="pm8150b-charger", TAG+="systemd", ENV{SYSTEMD_WANTS}+="omamobile-charge-limit-apply.service"' udev/75-omamobile-charge-limit.rules
+grep -qx 'ExecStart=/usr/lib/omamobile-settings/charge-limit' systemd/omamobile-charge-limit-apply.service
+! grep -q '^\[Install\]' systemd/omamobile-charge-limit-apply.service || exit 1
+p=../../device/apollo/kernel/0013-power-supply-pm8150b-charger-charge-control-thresholds.patch
+grep -q 'POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD' "$p"
+grep -q 'POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD' "$p"
+echo ok charge-limit
+# Asleep, ModemManager keeps the modem in terse mode rather than dropping it
+grep -qx 'ExecStart=' systemd/ModemManager/10-apollo.conf
+grep -qx 'ExecStart=/usr/bin/ModemManager --test-quick-suspend-resume' systemd/ModemManager/10-apollo.conf
+grep -q 'ModemManager.service.d/10-apollo.conf' PKGBUILD
+echo ok modem-sleep
 # The modem never writes a partition: no setrw, nothing opened on /dev for
 # writing but its own port, and the EFS sync writes only into its directory
 ! grep -nE 'setrw|of=/dev|>\s*"?\$d"?\b|>\s*/dev/sd' bin/apollo-modem || exit 1

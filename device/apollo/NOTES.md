@@ -252,16 +252,29 @@ loaded profiles and the active one; if Three UK's isn't active,
   reports both working). The charger's float voltage comes from the DT
   battery, 4.48 V (the stock battery profile's maximum). No fast charging:
   the two charge pumps behind Xiaomi's 33 W aren't driven, so expect the
-  PMIC's own charge rate at 5 V. No charge limit yet: Omamobile's Settings
-  page needs `charge_control_end_threshold` on the charger, which this
-  driver doesn't have (a kernel change, later).
+  PMIC's own charge rate at 5 V.
+- **Charge limit**: the Settings app's Battery page (50 to 100 %), through
+  kernel patch 0013: `charge_control_end_threshold` and
+  `charge_control_start_threshold` on `pm8150b-charger`. The PMIC has no
+  stop by state of charge, so the driver switches charging off at the limit
+  and on again 5 below, by the fuel gauge's capacity (on each of its change
+  reports, at plug-in, and every minute while awake on the cable); the phone
+  runs from the charger meanwhile, and the status reads "not charging".
+  Asleep on the cable it can overshoot until something wakes it. The saved
+  limit is applied at boot (`charge-limit.conf`, udev rule 75,
+  `omamobile-charge-limit-apply.service`, as on the Pixel 8 Pro).
 - **Sleep** is Omamobile's (`omamobile-sleepd`, off until
   `omarchy-toggle omamobile-sleep on`), suspend-to-idle only
   (`sleep.conf.d/10-omamobile-apollo.conf`). The modem would be lost across
   a normal MHI suspend (M3: QMI over QRTR doesn't come back, the reason
   runtime PM is off) and deaf with its link down, so kernel patch 0011
   keeps it in M0 with the PCIe link up for s2idle and makes its data a
-  system wakeup: a call or a text should wake the phone.
+  system wakeup: a call or a text should wake the phone. ModemManager runs
+  with `--test-quick-suspend-resume` (`ModemManager.service.d/10-apollo.conf`):
+  by default it drops every modem before sleep and probes again after, which
+  would leave nothing to wake the phone; quick mode keeps the modem and puts
+  it in "terse" mode instead (registration and signal-strength reports off,
+  calls and texts on) and re-reads its state on waking.
 - **Alarms**: `WakeSystem=` timers program the PM8150 RTC's alarm through
   the kernel's alarmtimer, which counts from the RTC's own reading, so the
   RTC's wrong time (it can't be set, `apollo-rtc`) doesn't matter.
@@ -278,8 +291,13 @@ On the phone, in this order (each with the modem on unless said):
    (GPIO 87) as a wakeup.
 3. `tools/alarm-wake-test check`, then `SUSPEND=1 arm`: the alarm wakes it.
 4. Plug the charger in while asleep: it charges (the plug-in IRQ wakes).
-5. A night asleep: count wakeups (the modem's signal reports may wake it
-   often; if so, quiet those indications before sleep) and the % lost.
+5. A night asleep: count wakeups and the % lost. `journalctl -u
+   ModemManager` shows "terse" before each sleep; wakeups the MHI device
+   still causes with terse mode on are mobile data (push messages and the
+   like), not reports.
+6. Charge limit: Settings, Battery, 80 %; on the cable the charger's
+   `status` goes "Not charging" at 80 and charging resumes at 75
+   (`dmesg | grep "charge limit"`).
 
 ## Build
 

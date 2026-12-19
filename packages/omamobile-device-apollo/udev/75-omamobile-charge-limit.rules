@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Apply the saved charge limit (/etc/omamobile/charge-limit) when the PM8150B charger appears, at every boot,
+# through omamobile-charge-limit-apply.service (omamobile-settings' helper; no saved file: nothing is touched).
+# No ACTION filter, as on husky: with ACTION=="add" the unit can miss the boot.
+SUBSYSTEM=="power_supply", KERNEL=="pm8150b-charger", TAG+="systemd", ENV{SYSTEMD_WANTS}+="omamobile-charge-limit-apply.service"

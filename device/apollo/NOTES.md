@@ -145,6 +145,26 @@ Not yet done against the other port: tqftpserv's "unlink" option. Upstream
 ignores it and opens the file for writing instead; if the journal shows the
 modem's unlink requests, add Clap404's tqftpserv patch.
 
+## Carrier: Three UK
+
+Three UK has no 2G and switched 3G off, so every call is VoLTE: no IMS, no
+calls. The modem's carrier profiles (MCFG) are in the Global ROM's
+`NON-HLOS.bin`, `image/modem_pr/mcfg/configs/mcfg_sw/`; Three UK's is
+`generic/EU/H3G/Commercial/UK/mcfg_sw.mbn`, in both Qualcomm's list
+(`mbn_sw.txt`) and Xiaomi's (`oem_sw.txt`, the one MIUI loads into the
+modem), and it carries Three's IMS settings. MIUI loads the profiles into the
+modem's EFS, and the modem picks one by SIM; our build runs from copies of
+that EFS, so it inherits what MIUI left.
+
+Before unlock day: put the Three SIM in the Mi 10T Pro on MIUI, make a call
+and check VoLTE (Settings, SIM cards: the VoLTE switch, and "4G"/"VoLTE" in
+the status bar during the call). That proves Three accepts this phone for
+VoLTE and leaves the Three UK profile active in the EFS we copy.
+
+On the phone: `qmicli -d qrtr://3 --pdc-list-configs=software` lists the
+loaded profiles and the active one; if Three UK's isn't active,
+`--pdc-activate-config` with its id (from the list), then restart the modem.
+
 ## Daily use: battery, sleep, waking
 
 - **Power key**: a short press opens the system menu, as on the Pixels

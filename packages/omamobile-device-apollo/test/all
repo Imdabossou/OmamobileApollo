@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 bash -n PKGBUILD
-for f in bin/apollo-amp-tune bin/apollo-speaker-cal bin/apollo-rtc bin/apollo-driver bin/*-display-wait reboot; do sh -n "$f"; done
+for f in bin/apollo-amp-tune bin/apollo-speaker-cal bin/apollo-rtc bin/apollo-driver bin/apollo-camera bin/*-display-wait reboot; do sh -n "$f"; done
 for f in bin/apollo-modem bin/apollo-sensors bin/apollo-fingerprint; do bash -n "$f"; done
 python3 -I -m py_compile bin/apollo-efs-sync bin/apollo-qrtr-seq bin/apollo-voicecal 2>&1 && rm -rf bin/__pycache__
 echo ok scripts
@@ -102,6 +102,39 @@ grep -qx 'ExecStart=' systemd/ModemManager/10-apollo.conf
 grep -qx 'ExecStart=/usr/bin/ModemManager --test-quick-suspend-resume' systemd/ModemManager/10-apollo.conf
 grep -q 'ModemManager.service.d/10-apollo.conf' PKGBUILD
 echo ok modem-sleep
+# The cameras: shipped off, every driver in the switch's list blacklisted
+# (and nothing else), the PMIC first and the receiver last
+mods=$(sed -n 's/^MODS="\(.*\)"$/\1/p' bin/apollo-camera)
+[[ $mods == qcom_pm8008\ * && $mods == *\ qcom_camss ]]
+diff <(tr ' ' '\n' <<<"$mods" | sort) <(sed -n 's/^blacklist //p' modprobe.d/omamobile-apollo-camera.conf | sort)
+! grep -n 'apollo-camera' <(sed -n '/for w in omamobile-apollo-firmware/,/done/p' PKGBUILD) || exit 1
+grep -q 'bin/apollo-camera"' PKGBUILD
+grep -qx 'LIBCAMERA_SOFTISP_MODE=cpu' environment.d/70-apollo-libcamera.conf
+grep -q 'environment.d/70-apollo-libcamera.conf"' PKGBUILD
+k=../../device/apollo/kernel
+for c in VIDEO_S5KHMX VIDEO_S5K3T2 VIDEO_S5K5E9 VIDEO_AK7375 VIDEO_DW9714 LEDS_QCOM_FLASH; do grep -qx "CONFIG_$c=m" $k/apollo.config; done
+for m in s5khmx s5k3t2 s5k5e9; do
+  grep -qF "+obj-\$(CONFIG_VIDEO_${m^^}) += $m.o" $k/0017-*.patch
+  grep -q "compatible = \"samsung,$m\"" $k/sm8250-xiaomi-apollo.dts
+  grep -q "REGISTER_CAMERA_SENSOR_HELPER(\"$m\"" ../libcamera/0058-*.patch
+done
+grep -q 'REGISTER_CAMERA_SENSOR_HELPER("ov13b10"' ../libcamera/0058-*.patch
+grep -q 'case V4L2_MBUS_CSI2_CPHY:' $k/0014-*.patch
+# the PM8008's LDO bounds sit on its 8 mV grid, or the regulator fails to register
+python3 -I - $k/sm8250-xiaomi-apollo.dts <<'PY'
+import re, sys
+dts = open(sys.argv[1]).read()
+pm = dts[dts.index("pm8008: pmic@8"):]
+pm = pm[:pm.index("\n};")]
+n = 0
+for ldo, lo, hi in re.findall(r"vreg_l(\d)p: ldo\d \{.*?min-microvolt = <(\d+)>.*?max-microvolt = <(\d+)>", pm, re.S):
+    base = 528000 if ldo in "12" else 1504000
+    for v in (int(lo), int(hi)):
+        assert (v - base) % 8000 == 0, (ldo, v)
+    n += 1
+assert n == 7, n
+PY
+echo ok camera
 # The modem never writes a partition: no setrw, nothing opened on /dev for
 # writing but its own port, and the EFS sync writes only into its directory
 ! grep -nE 'setrw|of=/dev|>\s*"?\$d"?\b|>\s*/dev/sd' bin/apollo-modem || exit 1

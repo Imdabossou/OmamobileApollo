@@ -1,0 +1,50 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# apollo-camera  status | enable | disable
+# The Mi 10T Pro's four cameras (wide S5KHMX, macro S5K5E9, ultra-wide
+# OV13B10, front S5K3T2) and the flash LED, through camss and libcamera's
+# software ISP. Ships off: the drivers are blacklisted by
+# /usr/lib/modprobe.d/omamobile-apollo-camera.conf, and enable overrides
+# that with an empty file of the same name in /etc/modprobe.d.
+set -eu
+CONF=omamobile-apollo-camera.conf
+ETC=/etc/modprobe.d/$CONF
+# In power-up order: the camera PMIC first, the receiver last, so every
+# sensor has registered before camss waits for them
+MODS="qcom_pm8008 qcom_pm8008_regulator i2c_qcom_cci leds_qcom_flash ak7375 dw9714 s5khmx s5k5e9 ov13b10 s5k3t2 qcom_camss"
+
+loaded() { grep -qs "^$1 " /proc/modules; }
+
+case ${1:-status} in
+status)
+	if [ -e "$ETC" ]; then echo "camera: switched on"; else echo "camera: off"; fi
+	for m in $MODS; do
+		if loaded "$m"; then echo "driver $m: loaded"; else echo "driver $m: not loaded"; fi
+	done
+	for e in /sys/class/video4linux/v4l-subdev*; do
+		[ -e "$e/name" ] || continue
+		n=$(cat "$e/name")
+		case $n in s5k* | ov13b10* | ak7375* | dw9714*) echo "subdev: $n" ;; esac
+	done
+	if command -v cam >/dev/null 2>&1; then cam -l 2>/dev/null | sed -n 's/^\([0-9]*: \)/camera \1/p'; fi
+	;;
+enable)
+	# the switch is written only once every driver has loaded
+	for m in $MODS; do modprobe "$m"; done
+	printf '# Switched on by apollo-camera (overrides /usr/lib/modprobe.d/%s)\n' "$CONF" >"$ETC"
+	echo "switched on; check with: apollo-camera status (then cam -l)"
+	;;
+disable)
+	rm -f "$ETC"
+	rev=
+	for m in $MODS; do rev="$m $rev"; done
+	gone=1
+	for m in $rev; do modprobe -r "$m" 2>/dev/null || gone=0; done
+	[ "$gone" = 1 ] || echo "a driver is still in use; it unloads at the next restart"
+	echo "switched off"
+	;;
+*)
+	echo "usage: apollo-camera status | enable | disable" >&2
+	exit 2
+	;;
+esac

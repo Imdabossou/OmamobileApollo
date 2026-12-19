@@ -15,7 +15,8 @@ depends=('mesa>=1:26.3' vulkan-freedreno bash systemd omamobile-keyring alsa-ucm
          fprintd e2fsprogs)
 optdepends=('qrtr: the modem (apollo-modem)' 'tqftpserv: the modem (apollo-modem)'
             'modemmanager: calls, texts and mobile data'
-            'hexagonrpc: the sensors (apollo-sensors)')
+            'hexagonrpc: the sensors (apollo-sensors)'
+            'libcamera-tools: cam, to check the cameras (apollo-camera)')
 provides=(omamobile-device)
 # this package has its own omamobile-gnss (the Location switch, GPS in the modem)
 conflicts=(omamobile-device omamobile-gnss)
@@ -64,7 +65,9 @@ package() {
     fi
   done
   install -Dm755 -t "$pkgdir/usr/bin" "$s/bin/apollo-sensors" "$s/bin/apollo-driver" "$s/bin/apollo-proximity" \
-    "$s/bin/apollo-fingerprint"
+    "$s/bin/apollo-fingerprint" "$s/bin/apollo-camera"
+  # libcamera's software ISP on the CPU (the GPU debayer locks up on r8q's Adreno 650)
+  install -Dm644 -t "$pkgdir/usr/lib/environment.d" "$s/environment.d/70-apollo-libcamera.conf"
   ln -s apollo-driver "$pkgdir/usr/bin/apollo-vibration"
   ln -s apollo-driver "$pkgdir/usr/bin/apollo-nfc"
   # Location: the same switch, units and polkit rule as Omamobile's omamobile-gnss

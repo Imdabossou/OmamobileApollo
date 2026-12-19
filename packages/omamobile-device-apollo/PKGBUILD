@@ -18,7 +18,7 @@ provides=(omamobile-device)
 # this package has its own omamobile-gnss (the Location switch, GPS in the modem)
 conflicts=(omamobile-device omamobile-gnss)
 backup=(etc/pacman.d/omamobile-mirrorlist etc/geoclue/conf.d/90-omamobile-apollo.conf
-        etc/omamobile-apollo/gnss.conf)
+        etc/omamobile-apollo/gnss.conf etc/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf)
 
 build() {
   gcc -nostdlib -static -ffreestanding -fno-stack-protector \
@@ -35,6 +35,9 @@ package() {
   install -Dm755 "$s/bin/apollo-modem" "$pkgdir/usr/bin/apollo-modem"
   install -Dm644 "$s/20-usb-gadget.network" "$pkgdir/usr/lib/systemd/network/20-usb-gadget.network"
   install -Dm644 "$s/10-omamobile-usb.conf" "$pkgdir/usr/lib/NetworkManager/conf.d/10-omamobile-usb.conf"
+  install -Dm644 -t "$pkgdir/etc/NetworkManager/conf.d" "$s/NetworkManager/zz-omamobile-wifi-powersave.conf"
+  install -Dm644 -t "$pkgdir/usr/lib/systemd/logind.conf.d" "$s/logind/10-omamobile-power-key.conf"
+  install -Dm644 -t "$pkgdir/usr/lib/systemd/sleep.conf.d" "$s/sleep/10-omamobile-apollo.conf"
   install -Dm644 "$s/sshd-omamobile.conf" "$pkgdir/etc/ssh/sshd_config.d/omamobile.conf"
   install -Dm644 "$s/sshd.sysusers" "$pkgdir/usr/lib/sysusers.d/omamobile-sshd.conf"
   install -Dm644 "$s/omamobile-mirrorlist" "$pkgdir/etc/pacman.d/omamobile-mirrorlist"

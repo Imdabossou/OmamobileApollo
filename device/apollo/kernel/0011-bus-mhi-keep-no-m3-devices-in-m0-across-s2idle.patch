@@ -1,0 +1,198 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] bus: mhi: keep devices without M3 in M0 across suspend-to-idle
+
+A device marked no_m3 (the SDX55M in phones such as the Xiaomi Mi 10T
+Pro) only gave up runtime PM: system sleep still put it in M3, disabled
+it and let the PCI core take it to D3 and the link to L2. On the phone
+QMI over QRTR doesn't come back from M3, and with the link down nothing
+tells the AP of an incoming call: the modem would be lost or deaf after
+every sleep.
+
+For suspend-to-idle, keep such a device in M0 and D0 with the link up
+(saving the PCI state ourselves tells the PCI core to leave the power
+state alone), and stop the health check and any pending recovery. The
+MHI interrupts are IRQF_NO_SUSPEND already, so their handlers run while
+the system is suspended; while the controller asks for it
+(mhi_controller.wake_on_event) they only report a hard wakeup, because
+processing touches the device over MMIO and the host bridge drops its
+CPU-PCIe interconnect vote for s2idle. mhi_resume_events() processes
+what came in once the controller resumes. Deeper sleep keeps the M3
+path.
+---
+--- a/include/linux/mhi.h
++++ b/include/linux/mhi.h
+@@ -375,6 +375,8 @@
+  * @bounce_buf: Use of bounce buffer
+  * @fbc_download: MHI host needs to do complete image transfer (optional)
+  * @wake_set: Device wakeup set flag
++ * @wake_on_event: Report each event as a system wakeup (the controller kept
++ *                 the device in M0 across system sleep)
+  * @irq_flags: irq flags passed to request_irq (optional)
+  * @mru: the default MRU for the MHI device
+  *
+@@ -460,6 +462,7 @@
+ 	bool bounce_buf;
+ 	bool fbc_download;
+ 	bool wake_set;
++	bool wake_on_event;
+ 	unsigned long irq_flags;
+ 	u32 mru;
+ };
+@@ -796,4 +799,10 @@
+  */
+ int mhi_get_channel_doorbell_offset(struct mhi_controller *mhi_cntrl, u32 *chdb_offset);
+ 
++/**
++ * mhi_resume_events - Process the events left while wake_on_event was set
++ * @mhi_cntrl: MHI controller, with wake_on_event cleared
++ */
++void mhi_resume_events(struct mhi_controller *mhi_cntrl);
++
+ #endif /* _MHI_H_ */
+--- a/drivers/bus/mhi/host/main.c
++++ b/drivers/bus/mhi/host/main.c
+@@ -429,6 +429,26 @@
+ 	}
+ }
+ 
++/**
++ * mhi_resume_events - Process the events left while wake_on_event was set
++ * @mhi_cntrl: MHI controller, with wake_on_event cleared
++ */
++void mhi_resume_events(struct mhi_controller *mhi_cntrl)
++{
++	struct mhi_event *mhi_event = mhi_cntrl->mhi_event;
++	int i;
++
++	/* a state change (a crash, say) the interrupt vector left */
++	wake_up_all(&mhi_cntrl->state_event);
++	mhi_intvec_threaded_handler(mhi_cntrl->irq[0], mhi_cntrl);
++	for (i = 0; i < mhi_cntrl->total_ev_rings; i++, mhi_event++) {
++		if (mhi_event->offload_ev)
++			continue;
++		mhi_irq_handler(mhi_cntrl->irq[mhi_event->irq], mhi_event);
++	}
++}
++EXPORT_SYMBOL_GPL(mhi_resume_events);
++
+ irqreturn_t mhi_irq_handler(int irq_number, void *dev)
+ {
+ 	struct mhi_event *mhi_event = dev;
+@@ -464,6 +484,16 @@
+ 	if (ev_ring->rp == dev_rp)
+ 		return IRQ_HANDLED;
+ 
++	/*
++	 * A device kept in M0 across system sleep: its data wakes the system.
++	 * Processing the events rings the device's doorbells, which may not be
++	 * reachable until the controller resumes: mhi_resume_events() then.
++	 */
++	if (READ_ONCE(mhi_cntrl->wake_on_event)) {
++		pm_wakeup_dev_event(&mhi_cntrl->mhi_dev->dev, 0, true);
++		return IRQ_HANDLED;
++	}
++
+ 	/* For client managed event ring, notify pending data */
+ 	if (mhi_event->cl_manage) {
+ 		struct mhi_chan *mhi_chan = mhi_event->mhi_chan;
+@@ -539,6 +569,12 @@
+ {
+ 	struct mhi_controller *mhi_cntrl = dev;
+ 
++	/* Kept in M0 across system sleep: reading the state is MMIO, later */
++	if (READ_ONCE(mhi_cntrl->wake_on_event)) {
++		pm_wakeup_dev_event(&mhi_cntrl->mhi_dev->dev, 0, true);
++		return IRQ_HANDLED;
++	}
++
+ 	/* Wake up events waiting for state change */
+ 	wake_up_all(&mhi_cntrl->state_event);
+ 
+--- a/drivers/bus/mhi/host/pci_generic.c
++++ b/drivers/bus/mhi/host/pci_generic.c
+@@ -15,6 +15,7 @@
+ #include <linux/pci.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/property.h>
++#include <linux/suspend.h>
+ #include <linux/timer.h>
+ #include <linux/workqueue.h>
+ 
+@@ -1189,6 +1190,7 @@
+ enum mhi_pci_device_status {
+ 	MHI_PCI_DEV_STARTED,
+ 	MHI_PCI_DEV_SUSPENDED,
++	MHI_PCI_DEV_KEPT_ON,
+ };
+ 
+ struct mhi_pci_device {
+@@ -1198,6 +1200,7 @@
+ 	struct timer_list health_check_timer;
+ 	unsigned long status;
+ 	bool reset_on_remove;
++	bool no_m3;
+ };
+ 
+ static int mhi_pci_read_reg(struct mhi_controller *mhi_cntrl,
+@@ -1514,6 +1517,7 @@
+ 
+ 	if (!pdev->is_virtfn)
+ 		mhi_pdev->reset_on_remove = info->reset_on_remove;
++	mhi_pdev->no_m3 = info->no_m3;
+ 
+ 	if (info->edl_trigger)
+ 		mhi_cntrl->edl_trigger = mhi_pci_generic_edl_trigger;
+@@ -1807,16 +1811,53 @@
+ 	return 0;
+ }
+ 
++/*
++ * A device without M3 (no_m3) loses its state across M3 or D3, so for
++ * suspend-to-idle keep it in M0 and D0, with the link up, and let its data
++ * wake the system: an incoming call or message on a phone's modem.
++ */
++static bool mhi_pci_keep_on(struct mhi_pci_device *mhi_pdev)
++{
++	return mhi_pdev->no_m3 && pm_suspend_target_state == PM_SUSPEND_TO_IDLE &&
++	       test_bit(MHI_PCI_DEV_STARTED, &mhi_pdev->status) &&
++	       mhi_pdev->mhi_cntrl.ee == MHI_EE_AMSS;
++}
++
+ static int  __maybe_unused mhi_pci_suspend(struct device *dev)
+ {
++	struct pci_dev *pdev = to_pci_dev(dev);
++	struct mhi_pci_device *mhi_pdev = dev_get_drvdata(dev);
++
+ 	pm_runtime_disable(dev);
++	if (mhi_pci_keep_on(mhi_pdev)) {
++		if (!pdev->is_virtfn)
++			timer_delete_sync(&mhi_pdev->health_check_timer);
++		cancel_work_sync(&mhi_pdev->recovery_work);
++		WRITE_ONCE(mhi_pdev->mhi_cntrl.wake_on_event, true);
++		/* saved state tells the PCI core to leave the power state alone */
++		pci_save_state(pdev);
++		set_bit(MHI_PCI_DEV_KEPT_ON, &mhi_pdev->status);
++		return 0;
++	}
+ 	return mhi_pci_runtime_suspend(dev);
+ }
+ 
+ static int __maybe_unused mhi_pci_resume(struct device *dev)
+ {
++	struct pci_dev *pdev = to_pci_dev(dev);
++	struct mhi_pci_device *mhi_pdev = dev_get_drvdata(dev);
+ 	int ret;
+ 
++	if (test_and_clear_bit(MHI_PCI_DEV_KEPT_ON, &mhi_pdev->status)) {
++		WRITE_ONCE(mhi_pdev->mhi_cntrl.wake_on_event, false);
++		mhi_resume_events(&mhi_pdev->mhi_cntrl);
++		if (!pdev->is_virtfn)
++			mod_timer(&mhi_pdev->health_check_timer,
++				  jiffies + HEALTH_CHECK_PERIOD);
++		pm_runtime_enable(dev);
++		return 0;
++	}
++
+ 	/* Depending the platform, device may have lost power (d3cold), we need
+ 	 * to resume it now to check its state and recover when necessary.
+ 	 */

@@ -81,7 +81,7 @@ Each is off in the image and gets switched on one per boot, on the phone.
 | Proximity (in calls) | ultrasound, run by Xiaomi's engine (MIUS) in the ADSP firmware: kernel patches 0009 (q6afe: pseudo ports, vendor module parameters, the engine's events) and 0010 (TERT TDM RX_1 in slot 2 and TX_CODEC_DMA_TX_4, both 96 kHz mono), driver `q6afe-mius` (IIO proximity, blacklisted), `apollo-proximityd` (in a call: links + engine on; near: backlight off and touch inhibited) | `apollo-proximity enable`; bring-up: `apollo-proximity test` |
 | Clock across restarts | the PM8150 RTC can't be set from Linux; `apollo-rtc` keeps the offset on userdata (saved at network sync, hourly, at shutdown) | `systemctl enable apollo-rtc.service` |
 
-Still missing: fingerprint (goodix/fpc) and camera.
+Still missing: fingerprint (side-mounted, in the power key; goodix or fpc) and camera.
 
 ## Proximity: ultrasound in the ADSP
 
@@ -144,6 +144,45 @@ with `ASSISTANCE=0` against one with it.
 Not yet done against the other port: tqftpserv's "unlink" option. Upstream
 ignores it and opens the file for writing instead; if the journal shows the
 modem's unlink requests, add Clap404's tqftpserv patch.
+
+## Daily use: battery, sleep, waking
+
+- **Power key**: a short press opens the system menu, as on the Pixels
+  (`logind.conf.d/10-omamobile-power-key.conf`; before 0.6.0 it powered the
+  phone off). A long press is the PMIC's hard reset.
+- **Battery and charging**: the PM8150B's own charger and fuel gauge
+  (`qcom_pm8150b_charger`, `qcom_fg`, both in the kernel; Clap404's port
+  reports both working). The charger's float voltage comes from the DT
+  battery, 4.48 V (the stock battery profile's maximum). No fast charging:
+  the two charge pumps behind Xiaomi's 33 W aren't driven, so expect the
+  PMIC's own charge rate at 5 V. No charge limit yet: Omamobile's Settings
+  page needs `charge_control_end_threshold` on the charger, which this
+  driver doesn't have (a kernel change, later).
+- **Sleep** is Omamobile's (`omamobile-sleepd`, off until
+  `omarchy-toggle omamobile-sleep on`), suspend-to-idle only
+  (`sleep.conf.d/10-omamobile-apollo.conf`). The modem would be lost across
+  a normal MHI suspend (M3: QMI over QRTR doesn't come back, the reason
+  runtime PM is off) and deaf with its link down, so kernel patch 0011
+  keeps it in M0 with the PCIe link up for s2idle and makes its data a
+  system wakeup: a call or a text should wake the phone.
+- **Alarms**: `WakeSystem=` timers program the PM8150 RTC's alarm through
+  the kernel's alarmtimer, which counts from the RTC's own reading, so the
+  RTC's wrong time (it can't be set, `apollo-rtc`) doesn't matter.
+- **Backlight**: the user may switch it off (`bl_power`, udev rule 20), as
+  Omarchy's display off and the sleep path expect. Wi-Fi power save is on.
+
+On the phone, in this order (each with the modem on unless said):
+1. `rtcwake -m freeze -s 20` with the modem off, then on: the phone comes
+   back, `mmcli -m any` answers, a call goes out.
+2. Asleep, call the phone and send it a text: it should ring within a few
+   seconds; `/sys/kernel/debug/wakeup_sources` names the MHI device.
+   If it doesn't wake: the MSI may not reach a sleeping cluster (it isn't a
+   PDC line); try with the cluster idle state off, or wire the PCIe WAKE#
+   (GPIO 87) as a wakeup.
+3. `tools/alarm-wake-test check`, then `SUSPEND=1 arm`: the alarm wakes it.
+4. Plug the charger in while asleep: it charges (the plug-in IRQ wakes).
+5. A night asleep: count wakeups (the modem's signal reports may wake it
+   often; if so, quiet those indications before sleep) and the % lost.
 
 ## Build
 

@@ -304,3 +304,16 @@ grep -q '^blacklist q6afe_mius$' modprobe.d/omamobile-apollo-proximity.conf
 ! grep -n 'apollo-proximity' <(sed -n '/for w in/,/done/p' PKGBUILD) || exit 1
 rm -r "$t"
 echo ok proximity
+
+# Daily use: a short power press doesn't power off; sleep is s2idle (the
+# modem only stays reachable across that); the user may blank the backlight;
+# Wi-Fi power save is read after Omarchy's file
+grep -qx 'HandlePowerKey=ignore' logind/10-omamobile-power-key.conf
+grep -qx 'MemorySleepMode=s2idle' sleep/10-omamobile-apollo.conf
+grep -q 'chgrp video /sys%p/bl_power' udev/20-apollo-display.rules
+grep -qx 'wifi.powersave=3' NetworkManager/zz-omamobile-wifi-powersave.conf
+grep -q 'usr/lib/systemd/logind.conf.d.*10-omamobile-power-key.conf' PKGBUILD
+grep -q 'usr/lib/systemd/sleep.conf.d.*10-omamobile-apollo.conf' PKGBUILD
+grep -q 'etc/NetworkManager/conf.d.*zz-omamobile-wifi-powersave.conf' PKGBUILD
+[[ zz-omamobile-wifi-powersave.conf > omarchy-wifi-powersave.conf ]]
+echo ok power

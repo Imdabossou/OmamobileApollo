@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: MIT
+# The panel's backlight (PM8150L WLED, the phone's only backlight): the video
+# group (the logged-in user) may switch it off and on through bl_power, which
+# Omarchy's display off/on and the sleep path use (omamobile-omarchy patches
+# 0008 and 0021). Brightness itself goes through logind.
+ACTION=="add", SUBSYSTEM=="backlight", RUN+="/usr/bin/chgrp video /sys%p/bl_power", RUN+="/usr/bin/chmod g+w /sys%p/bl_power"

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# 33 W charging through the charge pump (apollo-fastchargd). Shipped off:
+# apollo-fastcharge enable.
+[Unit]
+Description=Mi 10T Pro 33 W charging (PPS and charge pump)
+ConditionPathExists=/etc/modprobe.d/omamobile-apollo-fastcharge.conf
+
+[Service]
+ExecStartPre=-/usr/bin/modprobe bq25970_charger
+ExecStartPre=-/usr/bin/modprobe qcom_pmic_tcpm
+ExecStart=/usr/lib/omamobile-apollo/apollo-fastchargd run
+ExecStopPost=/usr/lib/omamobile-apollo/apollo-fastchargd restore
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -84,6 +84,7 @@ Each is off in the image and gets switched on one per boot, on the phone.
 | NFC (a try) | SN100U on i2c1 0x28 with mainline `nxp-nci` on Xiaomi's pins, as the OnePlus 8T does; module blacklisted; neard | `apollo-nfc enable` |
 | GPS | in the SDX55M: GeoClue's modem source reads it through ModemManager while an app wants an exact position; `omamobile-gnss` (the quick settings' Location tile, same commands as Omamobile's) turns that source and the GeoClue agent on and unlocks the modem's GPS engine (QMI LOC Set Engine Lock: none, kept in the EFS copies), at once and at every modem start; assistance data (`apollo-gnss-xtra`, timer enabled by the switch): Qualcomm's predicted orbits (XTRA, from the servers the modem names, Wi-Fi only unless `XTRA_CELLULAR=1` in `/etc/omamobile-apollo/gnss.conf`) through ModemManager, and the time when the clock is NTP-synced (QMI LOC Inject UTC Time 0x0038); no SUPL | the Location tile, or `omamobile-gnss on` (needs the modem on) |
 | Proximity (in calls) | ultrasound, run by Xiaomi's engine (MIUS) in the ADSP firmware: kernel patches 0009 (q6afe: pseudo ports, vendor module parameters, the engine's events) and 0010 (TERT TDM RX_1 in slot 2 and TX_CODEC_DMA_TX_4, both 96 kHz mono), driver `q6afe-mius` (IIO proximity, blacklisted), `apollo-proximityd` (in a call: links + engine on; near: backlight off and touch inhibited) | `apollo-proximity enable`; bring-up: `apollo-proximity test` |
+| Fast charging (33 W) | kernel patches 0020 (BQ25970 driver safe to drive) and 0021 (PM8150B hands charging to the pump), the pump and a sink-only PD port in the DT, `bq25970_charger` and `qcom_pmic_tcpm` blacklisted, `apollo-fastchargd` (the policy, `apollo-fastcharge.service`); Daily use, below | `apollo-fastcharge enable` |
 | Clock across restarts | the PM8150 RTC can't be set from Linux; `apollo-rtc` keeps the offset on userdata (saved at network sync, hourly, at shutdown) | `systemctl enable apollo-rtc.service` |
 
 Fingerprint and cameras: written, off, never run on the phone (their own
@@ -406,9 +407,29 @@ loaded profiles and the active one; if Three UK's isn't active,
 - **Battery and charging**: the PM8150B's own charger and fuel gauge
   (`qcom_pm8150b_charger`, `qcom_fg`, both in the kernel; Clap404's port
   reports both working). The charger's float voltage comes from the DT
-  battery, 4.48 V (the stock battery profile's maximum). No fast charging:
-  the two charge pumps behind Xiaomi's 33 W aren't driven, so expect the
-  PMIC's own charge rate at 5 V.
+  battery, 4.48 V (the stock battery profile's maximum). Without fast
+  charging, expect the PMIC's own rate at 5 V.
+- **Fast charging (33 W)**: off until `apollo-fastcharge enable`. One TI
+  BQ25970 charge pump (I2C 15 at 0x66, IRQ on GPIO 68; the stock DT's SMB1390
+  nodes are disabled leftovers) halves a USB-PD PPS supply's voltage into the
+  battery. Kernel patch 0020 makes its driver safe to drive (no blind enable
+  30 s after plug-in, ADC readings, a read-only `state` file, no sleep while
+  it runs); patch 0021 lets the PM8150B charger hand charging over
+  (`charge_pump` on `pm8150b-charger`, handed back on unplug, the charge
+  limit still wins). The DT adds the pump with stock's limits and the PD
+  port as a sink only (5 V and a 3.3–11 V PPS range), apart from the USB
+  gadget, which stays as it is. `apollo-fastchargd` is the policy, after
+  Xiaomi's: PPS of 10 V and 2 A or more, battery 10–48 °C, 3.5–4.35 V and
+  under 95 % to start; bus voltage stepped 20 mV at a time toward at most
+  3 A on the bus and 6 A into the battery, battery held under 4.45 V, pump
+  off below 2.2 A for 10 s (the PMIC finishes), at 120 °C on the pump die
+  (eased from 90 °C), on any pump fault, at the charge limit or on a stop
+  signal; it always leaves the pump off, the PMIC on and 5 V selected. After a
+  taper, fault or limit it waits for a replug. Not done: QC3 chargers (5 V
+  only), wireless (this model has none). Unknown until the phone: whether
+  the stock 33 W brick offers PPS (a PD 3.0 PPS charger of 33 W or more
+  does); the pump's die temperature scale; an SC8551 pump (some phones) would
+  fail to probe, and a NU2105 one is refused (no register map).
 - **Charge limit**: the Settings app's Battery page (50 to 100 %), through
   kernel patch 0013: `charge_control_end_threshold` and
   `charge_control_start_threshold` on `pm8150b-charger`. The PMIC has no
@@ -454,6 +475,12 @@ On the phone, in this order (each with the modem on unless said):
 6. Charge limit: Settings, Battery, 80 %; on the cable the charger's
    `status` goes "Not charging" at 80 and charging resumes at 75
    (`dmesg | grep "charge limit"`).
+7. Fast charging, its own boot: `apollo-fastcharge enable`, then a PPS
+   charger at about 30 %. `apollo-fastcharge status`: "pump on", bus about
+   9 V and up to 3 A, `faults=0x00`, `tdie_dc` sane (body temperature at the
+   start). Unplug: "pump off: unplugged", the PMIC charges again on the next
+   plug-in. A plain 5 V charger: "no PPS", ordinary charging. If anything
+   looks wrong, `apollo-fastcharge disable`.
 
 ## Build
 
@@ -539,3 +566,4 @@ Its ground rules are stricter than this build:
 6. Sensors, clock
 7. Fingerprint, one step per boot (Fingerprint, above)
 8. Cameras, one step per boot (Cameras, above)
+9. Fast charging (`apollo-fastcharge enable`, check 7 under Sleep)

@@ -12,6 +12,7 @@
 #include <dt-bindings/sound/qcom,q6asm.h>
 #include <dt-bindings/sound/qcom,q6voice.h>
 #include <dt-bindings/spmi/spmi.h>
+#include <dt-bindings/usb/pd.h>
 #include "sm8250.dtsi"
 #include "pm8150.dtsi"
 #include "pm8150b.dtsi"
@@ -793,6 +794,73 @@
 };
 
 /*
+ * 33 W charging: a TI BQ25970 2:1 charge pump (Xiaomi's apollo overlay,
+ * "bq25970-standalone@66", with its limits) fed by a USB-PD PPS adapter that
+ * apollo-fastchargd steps up and down. Both drivers are modules the
+ * fast-charge switch keeps blacklisted until it is turned on
+ * (apollo-fastcharge), so by default nothing here runs: the PMIC charges
+ * on its own as before.
+ */
+&i2c15 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	charge-pump@66 {
+		compatible = "ti,bq2597x-standalone";
+		reg = <0x66>;
+		interrupts-extended = <&tlmm 68 IRQ_TYPE_EDGE_FALLING>;
+		pinctrl-0 = <&bq2597x_int_default>;
+		pinctrl-names = "default";
+
+		ti,bq2597x,bat-ovp-alarm-disable;
+		ti,bq2597x,bat-ocp-disable;
+		ti,bq2597x,bat-ocp-alarm-disable;
+		ti,bq2597x,bat-ucp-alarm-disable;
+		ti,bq2597x,bat-ucp-disable;
+		ti,bq2597x,bat-therm-disable;
+		ti,bq2597x,bus-therm-disable;
+		ti,bq2597x,die-therm-disable;
+		ti,bq2597x,bat-ovp-threshold = <4525>;
+		ti,bq2597x,bat-ovp-alarm-threshold = <4525>;
+		ti,bq2597x,bus-ovp-threshold = <12000>;
+		ti,bq2597x,bus-ovp-alarm-threshold = <11000>;
+		ti,bq2597x,bus-ocp-threshold = <3750>;
+		ti,bq2597x,bus-ocp-alarm-threshold = <3500>;
+		ti,bq2597x,bat-therm-threshold = <0x15>;
+		ti,bq2597x,bus-therm-threshold = <0x15>;
+		ti,bq2597x,die-therm-threshold = <145>;
+		ti,bq2597x,ac-ovp-threshold = <14>;
+	};
+};
+
+/*
+ * The Type-C port's PD side, only to ask the adapter for PPS. A sink only,
+ * not wired to the USB controller: USB stays the peripheral it always is.
+ * The first contract is always 5 V.
+ */
+&pm8150b_typec {
+	vdd-pdphy-supply = <&vreg_l2a_3p1>;
+	status = "okay";
+
+	connector {
+		compatible = "usb-c-connector";
+		power-role = "sink";
+		data-role = "device";
+		self-powered;
+		op-sink-microwatt = <2500000>;
+		sink-pdos = <PDO_FIXED(5000, 3000, PDO_FIXED_USB_COMM)
+			     PDO_PPS_APDO(3300, 11000, 3000)>;
+		vbus-supply = <&pm8150b_vbus>;
+	};
+};
+
+&pm8150b_vbus {
+	regulator-min-microamp = <500000>;
+	regulator-max-microamp = <3000000>;
+	status = "okay";
+};
+
+/*
  * Audio: two mono CS35L41 amps on TERT TDM (earpiece "RCV" in slot 0, bottom
  * speaker "SPK" in slot 1), WCD9380 for the two analog mics (AMIC1 bottom,
  * AMIC5 top) over the TX SoundWire. No 3.5 mm jack.
@@ -1185,6 +1253,14 @@
 };
 
 &tlmm {
+	bq2597x_int_default: bq2597x-int-state {
+		pins = "gpio68";
+		function = "gpio";
+		drive-strength = <2>;
+		input-enable;
+		bias-pull-up;
+	};
+
 	haptics_int: haptics-int-state {
 		pins = "gpio129";
 		function = "gpio";

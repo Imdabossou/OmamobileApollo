@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# A Mi 10T Pro on a PPS adapter, for apollo-fastchargd's test: called as its
+# nap (APOLLO_FASTCHG_NAP), it advances the phone by that many ms from what
+# the daemon wrote, and writes back what the drivers would show.
+#   fastcharge-sim init DIR     the sysfs tree, plugged into a 33 W adapter
+#   fastcharge-sim MS           one step (DIR from APOLLO_FASTCHG_SYS)
+# DIR/../ctl.json changes the world: {"plug", "pps", "apdo_mv", "apdo_ma",
+# "temp", "cap", "limit", "fault", "tdie"}, and "at": {tick: {...}} for
+# changes at a given step ("term": 1 stops the daemon). DIR/../sim.json
+# keeps the state, the highest values seen and every broken rule.
+import json, os, signal, sys
+
+ACCEL = 40  # battery charge runs this much faster than the clock
+
+
+def path(d, *p):
+    return os.path.join(d, *p)
+
+
+def put(d, rel, v):
+    p = path(d, rel)
+    if os.path.isdir(p):
+        return
+    with open(p, "w") as f:
+        f.write(f"{v}\n")
+
+
+def get(d, rel, default=""):
+    try:
+        with open(path(d, rel)) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def init(d):
+    for sub in ("bq2597x-standalone/device", "pm8150b-charger", "qcom-battery", "tcpm-source-psy-x"):
+        os.makedirs(path(d, sub), exist_ok=True)
+    put(d, "bq2597x-standalone/online", 0)
+    put(d, "pm8150b-charger/charge_pump", 0)
+    put(d, "pm8150b-charger/charge_control_end_threshold", 100)
+    put(d, "tcpm-source-psy-x/online", 1)
+    put(d, "tcpm-source-psy-x/voltage_now", 5000000)
+    put(d, "tcpm-source-psy-x/current_now", 3000000)
+    top = os.path.dirname(d.rstrip("/"))
+    ctl = path(top, "ctl.json")
+    if not os.path.exists(ctl):
+        json.dump({}, open(ctl, "w"))
+    st = {"tick": 0, "cap": 30.0, "vbus": 5000, "ibus": 0, "vbat": 3800, "tdie": 300,
+          "max_ibus": 0, "max_vbat": 0, "max_req_mv": 0, "pump_ticks": 0, "broken": []}
+    json.dump(st, open(path(top, "sim.json"), "w"))
+    step(d, 0)
+
+
+def step(d, ms):
+    top = os.path.dirname(d.rstrip("/"))
+    st = json.load(open(path(top, "sim.json")))
+    ctl = json.load(open(path(top, "ctl.json")))
+    st["tick"] += 1
+    for k, v in ctl.get("at", {}).get(str(st["tick"]), {}).items():
+        ctl[k] = v
+    json.dump(ctl, open(path(top, "ctl.json"), "w"))
+    if ctl.get("cap") is not None:
+        st["cap"] = float(ctl.pop("cap"))
+        json.dump(ctl, open(path(top, "ctl.json"), "w"))
+    plug = ctl.get("plug", 1)
+    pps = ctl.get("pps", True)
+    apdo_mv, apdo_ma = ctl.get("apdo_mv", 11000), ctl.get("apdo_ma", 3000)
+    temp = ctl.get("temp", 250)
+    limit = ctl.get("limit", 100)
+    put(d, "pm8150b-charger/charge_control_end_threshold", limit)
+
+    pdd = "tcpm-source-psy-x"
+    if not pps and not os.path.isdir(path(d, pdd, "online")):
+        os.remove(path(d, pdd, "online"))
+        os.mkdir(path(d, pdd, "online"))  # writes fail, as TCPM's EOPNOTSUPP
+    pd_online = get(d, pdd + "/online", "1")
+    cp_on = get(d, "bq2597x-standalone/online") == "1"
+    pump_flag = get(d, "pm8150b-charger/charge_pump") == "1"
+    req_mv = int(get(d, pdd + "/voltage_now", "5000000") or 0) // 1000
+    req_ma = int(get(d, pdd + "/current_now", "3000000") or 0) // 1000
+
+    broken = st["broken"]
+
+    def rule(ok, what):
+        if not ok and what not in broken:
+            broken.append(f"tick {st['tick']}: {what}")
+
+    if not plug:
+        pump_flag = False
+        put(d, "pm8150b-charger/charge_pump", 0)  # the kernel hands back on unplug
+        pd_online = "0"
+    if pd_online == "2":
+        rule(req_mv <= apdo_mv and req_mv <= 11000, f"asked {req_mv} mV")
+        st["max_req_mv"] = max(st["max_req_mv"], req_mv)
+        vset, ilim = min(req_mv, apdo_mv), min(req_ma, apdo_ma)
+    elif plug:
+        vset, ilim = 5000, 3000
+    else:
+        vset, ilim = 0, 0
+
+    ocv = 3400 + 11 * st["cap"]
+    limited = st["cap"] >= limit
+    dead = ctl.get("dead", False)  # a pump that never switches on
+    switching = cp_on and plug and vset > 2 * ocv and not dead
+    if switching:
+        ibus = (vset - 2 * ocv) / 0.3
+        ibus = min(ibus, ilim)
+        vbat = ocv + 2 * ibus * 0.95 * 0.03
+        reg = vbat > 4475
+        if reg:  # the pump's own regulation holds the battery at 4475
+            ibus = (4475 - ocv) / (2 * 0.95 * 0.03)
+            vbat = 4475
+        ibat = 2 * ibus * 0.95 - 300
+        vbus = 2 * ocv + ibus * 0.3
+    else:
+        ibus, reg = 0, False
+        # the PMIC: 2 A, then constant voltage at 4.48 V
+        ibat = min(2000, (4480 - ocv) / 0.03) if (plug and not pump_flag and not limited) else -300
+        vbat = ocv + ibat * 0.03
+        vbus = vset
+    st["cap"] = min(100.0, max(0.0, st["cap"] + ibat * ms / 3600000 / 5000 * 100 * ACCEL))
+    tdie = ctl.get("tdie", 300 + int(ibus * 0.1))
+
+    # plugged in (unplugged, the kernel hands back and the pump has no bus)
+    rule(not (cp_on and plug) or pump_flag, "pump on with the PMIC charging too")
+    rule(not (cp_on and plug) or pd_online == "2", "pump on without PPS")
+    rule(not pump_flag or plug, "PMIC held off unplugged")
+    rule(ibus <= 3500, f"bus {ibus:.0f} mA")
+    rule(vbat <= 4480, f"battery {vbat:.0f} mV")
+    if switching:
+        st["pump_ticks"] += 1
+    st["max_ibus"] = max(st["max_ibus"], int(ibus))
+    st["max_vbat"] = max(st["max_vbat"], int(vbat))
+
+    fault = ctl.get("fault", 0)
+    state = {
+        "vbus_mv": int(vbus), "ibus_ma": int(ibus), "vbat_mv": int(vbat),
+        "vout_mv": int(vbat), "vac_mv": int(vset), "tdie_dc": tdie,
+        "enabled": int(cp_on and not fault and not dead), "switching": int(switching and not fault),
+        "vbus_low": 0, "vbus_high": 0,
+        "bus_ovp_alarm": 0, "bus_ocp_alarm": int(ibus > 3500), "vbat_reg": int(reg),
+        "faults": f"0x{fault:02x}",
+    }
+    with open(path(d, "bq2597x-standalone/device/state"), "w") as f:
+        f.write("".join(f"{k}={v}\n" for k, v in state.items()))
+    put(d, "pm8150b-charger/online", int(bool(plug)))
+    if not plug:
+        status = "Discharging"
+    elif limited:
+        status = "Not charging"
+    elif pump_flag:
+        status = "Charging"
+    else:
+        status = "Charging" if ocv < 4480 else "Full"
+    put(d, "pm8150b-charger/status", status)
+    put(d, "qcom-battery/capacity", int(st["cap"]))
+    put(d, "qcom-battery/temp", temp)
+    if os.path.isfile(path(d, pdd, "online")):
+        put(d, pdd + "/online", pd_online if plug else 0)
+    if pd_online == "2":
+        put(d, pdd + "/voltage_max", apdo_mv * 1000)
+        put(d, pdd + "/current_max", apdo_ma * 1000)
+    else:
+        put(d, pdd + "/voltage_max", 5000000)
+        put(d, pdd + "/current_max", 3000000)
+    st["vbus"], st["ibus"], st["vbat"] = int(vbus), int(ibus), int(vbat)
+    json.dump(st, open(path(top, "sim.json"), "w"))
+    if ctl.get("term") or st["tick"] >= ctl.get("ticks", 400):
+        os.kill(os.getppid(), signal.SIGTERM)
+
+
+if sys.argv[1] == "init":
+    init(sys.argv[2])
+else:
+    step(os.environ["APOLLO_FASTCHG_SYS"], int(sys.argv[1]))

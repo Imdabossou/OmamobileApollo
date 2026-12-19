@@ -1,0 +1,318 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# apollo-fastchargd  run | restore
+# 33 W charging for the Mi 10T Pro: a USB-PD PPS adapter steps its voltage
+# so the BQ25970 2:1 charge pump (driver bq25970_charger) charges the battery
+# at up to 6 A, while the PM8150B's own charger stands aside (charge_pump).
+# After Xiaomi's own policy (pd_policy_manager.c in their sm8250 tree), with
+# the limits of the stock apollo overlay:
+#   - starts at 3.5 to 4.35 V and below 95 %, the battery at 10 to 48 degC,
+#     the adapter offering PPS up to at least 10 V and 2 A;
+#   - asks for twice the battery plus 0.4 V, switches the pump on, then
+#     steps 20 mV at a time: up while the bus current is under its target,
+#     down at 4.45 V, at the pump's regulation or alarms, or a hot pump;
+#   - hands back to the PMIC (which finishes the charge) once the current
+#     tapers at the top, and at once on a fault, unplugging, the charge
+#     limit or the battery temperature (after which it tries again).
+# Only this script runs the pump: every way out switches the pump off before
+# the adapter goes back to 5 V and the PMIC charges again; restore does the
+# same for systemd (ExecStopPost). Should it hang instead, the adapter stops
+# by itself: PPS sources drop the contract without a request every 15 s.
+# Logs one line per change of state, and a summary every 30 s while charging.
+set -u
+
+SYS=${APOLLO_FASTCHG_SYS:-/sys/class/power_supply}
+CP=$SYS/bq2597x-standalone	# the charge pump
+CHG=$SYS/pm8150b-charger	# the PMIC charger
+BAT=$SYS/qcom-battery		# the fuel gauge
+
+VBAT_MAX=4450		# mV: stock's limit without verified fast-charge mode
+VBAT_START_MAX=4350	# VBAT_MAX less 100: higher, the PMIC alone
+VBAT_MIN=3500
+CAP_MAX=95
+FCC_MAX=6000		# mA into the battery, stock's mi,pd-bat-curr-max
+IBUS_COMP=50		# mA, mi,pd-bus-curr-compensate
+IBUS_MAX=3000		# mA, mi,pd-bus-curr-max
+VBUS_MAX=11000		# mV, the highest PPS voltage stock asks for
+PPS_MIN_MV=10000	# an adapter must offer at least this much
+PPS_MIN_MA=2000
+INIT_UP=400		# mV over twice the battery to start at
+STEP=20			# mV
+TAPER_MA=2200		# battery current that ends the pump's part
+TAPER_HYS=80		# mV under VBAT_MAX where tapering counts
+TAPER_MS=10000
+WARM=480		# 0.1 degC: no pump from here (mi,pd-battery-warm-th)
+COOL=100		# 0.1 degC: nor from here down
+HYS=20
+TDIE_HOT=900		# 0.1 degC: pump this hot steps down
+TDIE_STOP=1200		# and this hot stops
+RETRY_MS=30000		# after a temperature or pump stop, try again in
+
+now=0			# ms, this script's own clock (advanced by nap)
+state=idle
+jeita=0
+latched=0		# done with this cable (no PPS, tapered, a fault): wait for a new plug
+req_mv=0 req_ma=0 apdo_mv=0 apdo_ma=0 ibus_target=0 last_req=0 tune=0
+taper_ms=0 retry_at=0 last_log=0 inhibit='' period=2000 cp_vbat_mv=0
+
+log() { echo "fastcharge: $*"; }
+rd() { local v; read -r v 2>/dev/null <"$1" || return 1; printf '%s' "$v"; }
+# a whole number from a file, or fail
+num() { local v; v=$(rd "$1") || return 1; [[ $v =~ ^-?[0-9]+$ ]] || return 1; printf '%s' "$v"; }
+wr() { printf '%s\n' "$2" 2>/dev/null >"$1"; }
+# APOLLO_FASTCHG_NAP replaces the sleep (the tests advance a simulated phone)
+nap() {
+	if [[ -n ${APOLLO_FASTCHG_NAP:-} ]]; then "$APOLLO_FASTCHG_NAP" "$1"; else sleep "$(($1 / 1000)).$(printf '%03d' $(($1 % 1000)))"; fi
+	now=$((now + $1))
+}
+pd() { local p; for p in "$SYS"/tcpm-source-psy-*; do [[ -e $p/online ]] && { printf '%s' "$p"; return 0; }; done; return 1; }
+
+# The pump's state file into cp_* variables
+cp_read() {
+	local k v
+	cp_vbus_mv=0 cp_ibus_ma=0 cp_vbat_mv=0 cp_tdie_dc=0 cp_enabled=0 cp_switching=0
+	cp_bus_ovp_alarm=0 cp_bus_ocp_alarm=0 cp_vbat_reg=0 cp_faults=0x00
+	[[ -r $CP/device/state ]] || return 1
+	while IFS='=' read -r k v; do
+		case $k in
+		vbus_mv | ibus_ma | vbat_mv | tdie_dc | enabled | switching | bus_ovp_alarm | bus_ocp_alarm | vbat_reg | faults)
+			[[ $v =~ ^-?[0-9]+$|^0x[0-9a-f]+$ ]] && printf -v "cp_$k" '%s' "$v" ;;
+		esac
+	done <"$CP/device/state" || return 1
+}
+
+plugged() { [[ $(rd "$CHG/online") == 1 ]]; }
+# Charging allowed by the PMIC: not stopped by the limit or full
+allowed() {
+	local s end cap
+	s=$(rd "$CHG/status") || return 1
+	[[ $s == Charging ]] || return 1
+	end=$(num "$CHG/charge_control_end_threshold") || end=100
+	cap=$(num "$BAT/capacity") || return 1
+	((end >= 100 || cap < end))
+}
+# Battery temperature window, with stock's hysteresis
+temp_ok() {
+	local t
+	t=$(num "$BAT/temp") || return 1
+	if ((jeita)); then
+		((t <= WARM - HYS && t >= COOL + HYS)) && jeita=0
+	elif ((t >= WARM || t <= COOL)); then
+		jeita=1
+	fi
+	((!jeita))
+}
+# What the battery may take at this temperature (stock's JEITA table)
+fcc() {
+	local t
+	t=$(num "$BAT/temp") || { echo 0; return; }
+	if ((t > 150)); then echo "$FCC_MAX"; elif ((t > 100)); then echo 3840; else echo 0; fi
+}
+
+hold_awake() {
+	[[ -n $inhibit ]] && return
+	if [[ -z ${APOLLO_FASTCHG_NAP:-} ]] && command -v systemd-inhibit >/dev/null; then
+		systemd-inhibit --what=sleep --who=apollo-fastcharge --why="33 W charging" --mode=block sleep infinity &
+		inhibit=$!
+	fi
+}
+# ending its sleep ends systemd-inhibit too, and with it the lock
+let_sleep() {
+	if [[ -n $inhibit ]]; then
+		pkill -P "$inhibit" 2>/dev/null
+		kill "$inhibit" 2>/dev/null
+	fi
+	inhibit=''
+}
+
+request() {
+	local pdp
+	pdp=$(pd) || return 1
+	# PPS takes 20 mV steps; current first, as stock does
+	req_mv=$((req_mv / STEP * STEP))
+	((req_mv > apdo_mv)) && req_mv=$apdo_mv
+	((req_mv > VBUS_MAX)) && req_mv=$VBUS_MAX
+	wr "$pdp/current_now" $((req_ma * 1000)) || return 1
+	wr "$pdp/voltage_now" $((req_mv * 1000)) || return 1
+	last_req=$now
+}
+
+# Pump off, then the PMIC back on, then the adapter back to its fixed 5 V
+stop() {
+	local pdp
+	wr "$CP/online" 0
+	wr "$CHG/charge_pump" 0
+	pdp=$(pd) && wr "$pdp/online" 1
+	let_sleep
+}
+
+leave() {	# REASON RETRY: 1 tries again in RETRY_MS, 0 waits for a new plug
+	log "pump off: $1"
+	stop
+	(($2)) || latched=1
+	retry_at=$((now + RETRY_MS))
+	state=idle
+}
+
+step_idle() {
+	local f pdp cap
+	if ! plugged; then
+		latched=0 retry_at=0 jeita=0
+		return
+	fi
+	((latched)) && return
+	((now < retry_at)) && return
+	[[ -e $CP/online ]] || return
+	pdp=$(pd) || return
+	allowed || return
+	temp_ok || return
+	f=$(fcc)
+	((f >= 2000)) || return
+	cp_read || return
+	((cp_vbat_mv >= VBAT_MIN && cp_vbat_mv <= VBAT_START_MAX)) || return
+	cap=$(num "$BAT/capacity") || return
+	((cap < CAP_MAX)) || return
+	# PPS on: the contract starts at the present 5 V
+	if ! wr "$pdp/online" 2; then
+		log "adapter offers no PPS: the PMIC charges alone until unplugged"
+		latched=1
+		return
+	fi
+	state=pps
+}
+
+# The PPS contract is in: is it enough?
+step_pps() {
+	local pdp f
+	plugged || { leave "unplugged" 0; return; }
+	pdp=$(pd) || { leave "PD port gone" 0; return; }
+	if [[ $(rd "$pdp/online") != 2 ]]; then
+		leave "adapter offers no PPS: the PMIC charges alone until unplugged" 0
+		return
+	fi
+	cp_read || { leave "pump unreadable" 0; return; }
+	f=$(fcc)
+	apdo_mv=$(num "$pdp/voltage_max") || apdo_mv=0
+	apdo_ma=$(num "$pdp/current_max") || apdo_ma=0
+	apdo_mv=$((apdo_mv / 1000)) apdo_ma=$((apdo_ma / 1000))
+	if ((apdo_mv < PPS_MIN_MV || apdo_ma < PPS_MIN_MA)); then
+		leave "PPS up to ${apdo_mv} mV ${apdo_ma} mA is too little: the PMIC charges alone until unplugged" 0
+		return
+	fi
+	ibus_target=$((f / 2 + IBUS_COMP))
+	((ibus_target > apdo_ma)) && ibus_target=$apdo_ma
+	((ibus_target > IBUS_MAX + IBUS_COMP)) && ibus_target=$((IBUS_MAX + IBUS_COMP))
+	if ! wr "$CHG/charge_pump" 1; then
+		leave "the PMIC would not stand aside" 1
+		return
+	fi
+	hold_awake
+	req_ma=$ibus_target
+	req_mv=$((cp_vbat_mv * 2 + INIT_UP))
+	tune=0
+	log "PPS up to ${apdo_mv} mV ${apdo_ma} mA; battery ${cp_vbat_mv} mV: asking ${req_mv} mV"
+	request || { leave "the adapter refused ${req_mv} mV" 0; return; }
+	state=tune_vbus
+}
+
+step_tune_vbus() {
+	local want
+	plugged || { leave "unplugged" 0; return; }
+	cp_read || { leave "pump unreadable" 0; return; }
+	want=$((cp_vbat_mv * 2 + INIT_UP))
+	if ((cp_vbus_mv < want - 50)); then
+		req_mv=$((req_mv + STEP))
+	elif ((cp_vbus_mv > want + 200)); then
+		req_mv=$((req_mv - STEP))
+	else
+		log "bus at ${cp_vbus_mv} mV after $tune steps: pump on"
+		wr "$CP/online" 1
+		tune=0
+		state=pump_on
+		return
+	fi
+	if ((++tune > 80)); then leave "bus would not reach ${want} mV" 0; return; fi
+	request || leave "the adapter refused ${req_mv} mV" 0
+}
+
+step_pump_on() {
+	plugged || { leave "unplugged" 0; return; }
+	cp_read || { leave "pump unreadable" 0; return; }
+	if ((cp_enabled)); then
+		taper_ms=0 last_log=$now
+		state=charging
+	elif ((cp_vbus_mv < 7200 || ++tune > 10)); then
+		leave "pump would not switch on at ${cp_vbus_mv} mV" 1
+	else
+		wr "$CP/online" 1
+	fi
+}
+
+step_charging() {
+	local s=1 sv=0 si=0 sr hw sd ibat f v
+	plugged || { leave "unplugged" 0; return; }
+	cp_read || { leave "pump unreadable" 0; return; }
+	if ((cp_faults != 0)); then leave "pump fault $cp_faults" 0; return; fi
+	if ((!cp_enabled)); then leave "pump switched itself off" 1; return; fi
+	allowed || { leave "charge limit or full" 0; return; }
+	temp_ok || { leave "battery temperature $(rd "$BAT/temp")" 1; return; }
+	if ((cp_tdie_dc >= TDIE_STOP)); then leave "pump at ${cp_tdie_dc} (0.1 degC)" 1; return; fi
+	f=$(fcc)
+	((f >= 2000)) || { leave "battery too cool for the pump" 1; return; }
+	ibus_target=$((f / 2 + IBUS_COMP))
+	((ibus_target > apdo_ma)) && ibus_target=$apdo_ma
+	((ibus_target > IBUS_MAX + IBUS_COMP)) && ibus_target=$((IBUS_MAX + IBUS_COMP))
+	req_ma=$ibus_target
+
+	# tapered: the pump's part is done, the PMIC finishes
+	ibat=$((cp_ibus_ma * 2))
+	if ((cp_vbat_mv > VBAT_MAX - TAPER_HYS && ibat < TAPER_MA)); then
+		taper_ms=$((taper_ms + period))
+		if ((taper_ms >= TAPER_MS)); then leave "tapered at ${cp_vbat_mv} mV, $(rd "$BAT/capacity") %" 0; return; fi
+	else
+		taper_ms=0
+	fi
+
+	# each loop's vote, the lowest wins (stock's sw/hw control steps)
+	if ((cp_vbat_mv > VBAT_MAX)); then sv=-1; elif ((cp_vbat_mv < VBAT_MAX - 10)); then sv=1; fi
+	if ((cp_ibus_ma > ibus_target)); then si=-1; elif ((cp_ibus_ma < ibus_target - 50)); then si=1; fi
+	if ((cp_vbat_reg)); then sr=-3; else sr=1; fi
+	if ((cp_bus_ocp_alarm || cp_bus_ovp_alarm)); then hw=-1; else hw=1; fi
+	if ((cp_tdie_dc >= TDIE_HOT)); then sd=-1; else sd=1; fi
+	for v in $sv $si $sr $hw $sd; do ((v < s)) && s=$v; done
+	if ((s != 0 || now - last_req >= 5000)); then
+		req_mv=$((req_mv + s * STEP))
+		request || { leave "the adapter refused ${req_mv} mV" 0; return; }
+	fi
+	if ((now - last_log >= 30000)); then
+		log "battery ${cp_vbat_mv} mV $(rd "$BAT/capacity") %, bus ${cp_vbus_mv} mV ${cp_ibus_ma} mA, pump $((cp_tdie_dc / 10)) degC"
+		last_log=$now
+	fi
+}
+
+run() {
+	trap 'stop; exit 0' TERM INT
+	log "watching (pump: $CP)"
+	stop	# whatever an earlier run left
+	while :; do
+		# quicker near the top, as stock
+		if [[ $state == idle ]]; then
+			period=2000
+		elif ((cp_vbat_mv >= 4380)); then
+			period=200
+		else
+			period=500
+		fi
+		"step_$state"
+		nap "$period"
+	done
+}
+
+case ${1:-} in
+run) run ;;
+restore) stop ;;
+*)
+	echo "usage: apollo-fastchargd run | restore" >&2
+	exit 2
+	;;
+esac

@@ -1,0 +1,480 @@
+From 8193ff01af4ad6e2d4decc3978b806e6a17429cc Mon Sep 17 00:00:00 2001
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 22:25:49 +0000
+Subject: [PATCH] power: supply: bq25970: let a charging policy drive the
+ charge pump
+
+The driver switched the converter on blindly 30 seconds after a Type-C
+partner came online, from inside a power-supply notifier, without asking
+the adapter for the voltage a 2:1 pump needs, and offered no readings to
+anything that could. Make it a plain, safe part a policy can drive:
+
+- off at probe, on only when ONLINE is written 1, off again on 0, on
+  removal and at shutdown; the system can't suspend while it is on;
+- VOLTAGE_NOW/CURRENT_NOW (VBUS, IBUS), TEMP (die) and a "state" file
+  with everything a PPS policy reads each step: the ADC (also VOUT and
+  the die temperature now), converter, VBUS error, alarm, regulation and
+  the fault flags seen since switching on;
+- the SC8551 second source's ADC steps, as in Xiaomi's tree; the NU2105
+  (needs an undocumented register setup) is refused;
+- "registers" is read-only; the devm-registered supply is no longer
+  unregistered twice.
+---
+ drivers/power/supply/bq25970_charger.c | 285 +++++++++++++++----------
+ 1 file changed, 175 insertions(+), 110 deletions(-)
+
+diff --git a/drivers/power/supply/bq25970_charger.c b/drivers/power/supply/bq25970_charger.c
+index 6315672..a107e92 100644
+--- a/drivers/power/supply/bq25970_charger.c
++++ b/drivers/power/supply/bq25970_charger.c
+@@ -315,10 +315,9 @@ struct bq2597x {
+ 	struct power_supply_desc psy_desc;
+ 	struct power_supply_config psy_cfg;
+ 	struct power_supply *fc2_psy;
+-	struct power_supply *typec_psy;
+ 
+-    struct notifier_block nb;
+-    //struct delayed_work status_changed_work;
++	/* fault flags seen since the converter was last switched on */
++	u8 fault_latch;
+ };
+ 
+ static int bq2597x_set_acovp_th(struct bq2597x *bq, int threshold);
+@@ -364,6 +363,9 @@ static int bq2597x_read_byte(struct bq2597x *bq, u8 reg, u8 *data)
+ 
+ 	mutex_lock(&bq->i2c_rw_lock);
+ 	ret = __bq2597x_read_byte(bq, reg, data);
++	/* the fault flags clear on reading: keep them for the state file */
++	if (!ret && reg == BQ2597X_REG_11)
++		bq->fault_latch |= *data;
+ 	mutex_unlock(&bq->i2c_rw_lock);
+ 
+ 	return ret;
+@@ -411,6 +413,43 @@ out:
+ 	return ret;
+ }
+ 
++/* SC8551 ADC steps, in 1e-7 mA, mV or degC (Xiaomi's sm8250 tree) */
++static const u32 sc8551_adc_lsb[ADC_MAX_NUM] = {
++	[ADC_IBUS] = 15625000, [ADC_VBUS] = 37500000, [ADC_VAC] = 50000000,
++	[ADC_VOUT] = 12500000, [ADC_VBAT] = 12575000, [ADC_IBAT] = 31250000,
++	[ADC_TBUS] = 9766, [ADC_TBAT] = 9766, [ADC_TDIE] = 5000000,
++};
++
++/*
++ * One ADC channel: mA or mV, the die temperature in tenths of a degree.
++ * Each result is two bytes from 0x16 on, high byte first, read in one
++ * transfer so they belong together.
++ */
++static int bq2597x_get_adc(struct bq2597x *bq, int channel, int *result)
++{
++	s32 ret;
++	s16 raw;
++
++	if (channel < 0 || channel >= ADC_MAX_NUM)
++		return -EINVAL;
++
++	mutex_lock(&bq->i2c_rw_lock);
++	ret = i2c_smbus_read_word_swapped(bq->client,
++					  BQ2597X_REG_16 + (channel << 1));
++	mutex_unlock(&bq->i2c_rw_lock);
++	if (ret < 0)
++		return ret;
++	raw = (s16)ret;
++
++	if (channel == ADC_TDIE)
++		*result = raw * 5;	/* 0.5 degC on both chips */
++	else if (bq->chip_vendor == SC8551)
++		*result = div_s64((s64)raw * sc8551_adc_lsb[channel], 10000000);
++	else
++		*result = raw;
++	return 0;
++}
++
+ static int bq2597x_enable_charge(struct bq2597x *bq, bool enable)
+ {
+ 	int ret;
+@@ -1246,7 +1285,12 @@ static int bq2597x_detect_device(struct bq2597x *bq)
+ 		bq->part_no = (data & BQ2597X_DEV_ID_MASK);
+ 		bq->part_no >>= BQ2597X_DEV_ID_SHIFT;
+ 
+-		pr_err("detect device:%d\n", data);
++		pr_info("detect device: 0x%02x\n", data);
++		/* Xiaomi's second source NU2105 needs an undocumented setup */
++		if (data == 0xc0) {
++			dev_err(bq->dev, "NU2105 (0xc0) not supported\n");
++			return -ENODEV;
++		}
+ 		if (data == SC8551_DEVICE_ID || data == SC8551A_DEVICE_ID)
+ 			bq->chip_vendor = SC8551;
+ 		else if (data == BQ25968_DEV_ID)
+@@ -1511,12 +1555,12 @@ static int bq2597x_init_adc(struct bq2597x *bq)
+ 	bq2597x_set_adc_average(bq, true);
+ 	bq2597x_set_adc_scan(bq, ADC_IBUS, true);
+ 	bq2597x_set_adc_scan(bq, ADC_VBUS, true);
+-	bq2597x_set_adc_scan(bq, ADC_VOUT, false);
++	bq2597x_set_adc_scan(bq, ADC_VOUT, true);
+ 	bq2597x_set_adc_scan(bq, ADC_VBAT, true);
+ 	bq2597x_set_adc_scan(bq, ADC_IBAT, false);
+ 	bq2597x_set_adc_scan(bq, ADC_TBUS, false);
+ 	bq2597x_set_adc_scan(bq, ADC_TBAT, false);
+-	bq2597x_set_adc_scan(bq, ADC_TDIE, false);
++	bq2597x_set_adc_scan(bq, ADC_TDIE, true);
+ 	bq2597x_set_adc_scan(bq, ADC_VAC, true);
+ 
+ 	if (bq->chip_vendor == SC8551)
+@@ -1592,17 +1636,38 @@ static int bq2597x_init_device(struct bq2597x *bq)
+ 	return 0;
+ }
+ 
+-static int bq2597x_set_present(struct bq2597x *bq, bool present)
++/*
++ * Switching on: the chip set up afresh, old fault flags cleared, and the
++ * system kept from sleeping while it runs (it is driven from user space,
++ * which can't run asleep). The chip refuses to switch by itself while VBUS
++ * isn't about twice the battery; that shows in the state file.
++ */
++static int bq2597x_switch(struct bq2597x *bq, bool on)
+ {
+-    if (present != bq->usb_present) {
+-        bq_info("changed usb_present [%d] -> [%d]\n", bq->usb_present, present);
+-        if (present) {
+-            bq2597x_init_device(bq);
+-        }
+-        bq->usb_present = present;
+-    }
++	u8 flag;
++	int ret;
+ 
+-	return 0;
++	if (on) {
++		if (bq->mode != BQ25970_ROLE_STDALONE)
++			return -EOPNOTSUPP;
++		ret = bq2597x_init_device(bq);
++		if (ret)
++			return ret;
++		bq2597x_read_byte(bq, BQ2597X_REG_11, &flag);
++		bq2597x_read_byte(bq, BQ2597X_REG_0E, &flag);
++		mutex_lock(&bq->i2c_rw_lock);
++		bq->fault_latch = 0;
++		mutex_unlock(&bq->i2c_rw_lock);
++		pm_stay_awake(bq->dev);
++	}
++	ret = bq2597x_enable_charge(bq, on);
++	if (!on || ret) {
++		bq2597x_enable_charge(bq, false);
++		pm_relax(bq->dev);
++	}
++	bq2597x_check_charge_enabled(bq, &bq->charge_enabled);
++	bq_info("converter %s%s\n", on ? "on" : "off", ret ? " failed" : "");
++	return ret;
+ }
+ 
+ static ssize_t bq2597x_show_registers(struct device *dev,
+@@ -1630,22 +1695,59 @@ static ssize_t bq2597x_show_registers(struct device *dev,
+ 	return idx;
+ }
+ 
+-static ssize_t bq2597x_store_register(struct device *dev,
+-		struct device_attribute *attr, const char *buf, size_t count)
++static DEVICE_ATTR(registers, 0440, bq2597x_show_registers, NULL);
++
++/*
++ * state: what a charging policy needs, one "key=value" a line, read fresh.
++ * enabled is the switch, switching whether the converter really runs;
++ * faults the fault flags seen since it was switched on (bit 7 battery OVP,
++ * 6 battery OCP, 5 bus OVP, 4 bus OCP, 2 battery temperature, 1 bus
++ * temperature, 0 die temperature alarm).
++ */
++static ssize_t bq2597x_show_state(struct device *dev,
++				  struct device_attribute *attr, char *buf)
+ {
++	static const struct { const char *name; int ch; } adc[] = {
++		{ "vbus_mv", ADC_VBUS }, { "ibus_ma", ADC_IBUS },
++		{ "vbat_mv", ADC_VBAT }, { "vout_mv", ADC_VOUT },
++		{ "vac_mv", ADC_VAC }, { "tdie_dc", ADC_TDIE },
++	};
+ 	struct bq2597x *bq = dev_get_drvdata(dev);
+-	int ret;
+-	unsigned int reg;
+-	unsigned int val;
++	u8 conv = 0, alarm = 0, reg = 0, fault = 0;
++	bool enabled = false;
++	int i, v, len = 0;
++
++	for (i = 0; i < ARRAY_SIZE(adc); i++) {
++		if (bq2597x_get_adc(bq, adc[i].ch, &v))
++			return -EIO;
++		len += sysfs_emit_at(buf, len, "%s=%d\n", adc[i].name, v);
++	}
++	if (bq2597x_check_charge_enabled(bq, &enabled) ||
++	    bq2597x_read_byte(bq, BQ2597X_REG_0A, &conv) ||
++	    bq2597x_read_byte(bq, BQ2597X_REG_0D, &alarm) ||
++	    bq2597x_read_byte(bq, BQ2597X_REG_2C, &reg) ||
++	    bq2597x_read_byte(bq, BQ2597X_REG_11, &fault))
++		return -EIO;
+ 
+-	ret = sscanf(buf, "%x %x", &reg, &val);
+-	if (ret == 2 && reg <= 0x36)
+-		bq2597x_write_byte(bq, (unsigned char)reg, (unsigned char)val);
++	/* reading REG_11 above added its flags to the latch */
++	mutex_lock(&bq->i2c_rw_lock);
++	fault = bq->fault_latch;
++	mutex_unlock(&bq->i2c_rw_lock);
+ 
+-	return count;
++	len += sysfs_emit_at(buf, len, "enabled=%d\n", enabled);
++	len += sysfs_emit_at(buf, len, "switching=%d\n",
++			     !!(conv & BQ2597X_CONV_SWITCHING_STAT_MASK));
++	len += sysfs_emit_at(buf, len, "vbus_low=%d\nvbus_high=%d\n",
++			     !!(conv & BQ2597X_VBUS_ERRORLO_STAT_MASK),
++			     !!(conv & BQ2597X_VBUS_ERRORHI_STAT_MASK));
++	len += sysfs_emit_at(buf, len, "bus_ovp_alarm=%d\nbus_ocp_alarm=%d\n",
++			     !!(alarm & BUS_OVP_ALARM), !!(alarm & BUS_OCP_ALARM));
++	len += sysfs_emit_at(buf, len, "vbat_reg=%d\n",
++			     !!(reg & BQ2597X_VBAT_REG_ACTIVE_STAT_MASK));
++	len += sysfs_emit_at(buf, len, "faults=0x%02x\n", fault);
++	return len;
+ }
+-
+-static DEVICE_ATTR(registers, 0660, bq2597x_show_registers, bq2597x_store_register);
++static DEVICE_ATTR(state, 0444, bq2597x_show_state, NULL);
+ 
+ #ifdef CONFIG_DUAL_BQ2597X
+ static ssize_t bq2597x_show_diff_ti_bus_current(struct device *dev,struct device_attribute *attr,char *buf)
+@@ -1698,6 +1800,7 @@ static DEVICE_ATTR(diff_ti_bus_current,0660,bq2597x_show_diff_ti_bus_current,NUL
+ #endif
+ static struct attribute *bq2597x_attributes[] = {
+ 	&dev_attr_registers.attr,
++	&dev_attr_state.attr,
+ #ifdef CONFIG_DUAL_BQ2597X
+ 	&dev_attr_diff_ti_bus_current.attr,
+ #endif
+@@ -1709,8 +1812,11 @@ static const struct attribute_group bq2597x_attr_group = {
+ };
+ 
+ static enum power_supply_property bq2597x_charger_props[] = {
+-	POWER_SUPPLY_PROP_PRESENT,
++	POWER_SUPPLY_PROP_ONLINE,
+ 	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_VOLTAGE_NOW,
++	POWER_SUPPLY_PROP_CURRENT_NOW,
++	POWER_SUPPLY_PROP_TEMP,
+ 	POWER_SUPPLY_PROP_MODEL_NAME,
+ };
+ static void bq2597x_check_alarm_status(struct bq2597x *bq);
+@@ -1724,14 +1830,34 @@ static int bq2597x_charger_get_property(struct power_supply *psy,
+ 	bool result;
+ 	int ret;
+ 
++	u8 conv;
++
+ 	switch (psp) {
+-	case POWER_SUPPLY_PROP_STATUS:
+-		bq2597x_check_charge_enabled(bq, &result);
++	case POWER_SUPPLY_PROP_ONLINE:
++		/* switched on (the converter may still be waiting for VBUS) */
++		ret = bq2597x_check_charge_enabled(bq, &result);
++		if (ret)
++			return ret;
+ 		val->intval = result;
+ 		break;
+-	case POWER_SUPPLY_PROP_PRESENT:
+-		val->intval = bq->usb_present;
++	case POWER_SUPPLY_PROP_STATUS:
++		ret = bq2597x_read_byte(bq, BQ2597X_REG_0A, &conv);
++		if (ret)
++			return ret;
++		val->intval = conv & BQ2597X_CONV_SWITCHING_STAT_MASK ?
++			POWER_SUPPLY_STATUS_CHARGING :
++			POWER_SUPPLY_STATUS_NOT_CHARGING;
+ 		break;
++	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
++		ret = bq2597x_get_adc(bq, ADC_VBUS, &val->intval);
++		val->intval *= 1000;
++		return ret;
++	case POWER_SUPPLY_PROP_CURRENT_NOW:
++		ret = bq2597x_get_adc(bq, ADC_IBUS, &val->intval);
++		val->intval *= 1000;
++		return ret;
++	case POWER_SUPPLY_PROP_TEMP:
++		return bq2597x_get_adc(bq, ADC_TDIE, &val->intval);
+ 	case POWER_SUPPLY_PROP_MODEL_NAME:
+ 		ret = bq2597x_get_work_mode(bq, &bq->mode);
+ 		if (ret) {
+@@ -1760,31 +1886,17 @@ static int bq2597x_charger_set_property(struct power_supply *psy,
+ 	struct bq2597x *bq = power_supply_get_drvdata(psy);
+ 
+ 	switch (prop) {
+-	case POWER_SUPPLY_PROP_PRESENT:
+-		bq2597x_set_present(bq, !!val->intval);
+-		break;
++	case POWER_SUPPLY_PROP_ONLINE:
++		return bq2597x_switch(bq, !!val->intval);
+ 	default:
+ 		return -EINVAL;
+ 	}
+-
+-	return 0;
+ }
+ 
+ static int bq2597x_charger_is_writeable(struct power_supply *psy,
+ 				       enum power_supply_property prop)
+ {
+-	int ret;
+-
+-	switch (prop) {
+-	//case POWER_SUPPLY_PROP_CHARGING_ENABLED:
+-	//case POWER_SUPPLY_PROP_TI_SET_BUS_PROTECTION_FOR_QC3:
+-	//	ret = 1;
+-	//	break;
+-	default:
+-		ret = 0;
+-		break;
+-	}
+-	return ret;
++	return prop == POWER_SUPPLY_PROP_ONLINE;
+ }
+ 
+ static int bq2597x_psy_register(struct bq2597x *bq)
+@@ -1799,17 +1911,8 @@ static int bq2597x_psy_register(struct bq2597x *bq)
+ 	else
+ 		bq->psy_desc.name = "bq2597x-standalone";
+ 
+-	bq->psy_desc.type = POWER_SUPPLY_TYPE_USB;
+-	bq->psy_desc.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) |
+-		     BIT(POWER_SUPPLY_USB_TYPE_SDP)     |
+-		     BIT(POWER_SUPPLY_USB_TYPE_DCP)     |
+-		     BIT(POWER_SUPPLY_USB_TYPE_CDP)     |
+-		     BIT(POWER_SUPPLY_USB_TYPE_ACA)     |
+-		     BIT(POWER_SUPPLY_USB_TYPE_C)       |
+-		     BIT(POWER_SUPPLY_USB_TYPE_PD)      |
+-		     BIT(POWER_SUPPLY_USB_TYPE_PD_DRP)  |
+-		     BIT(POWER_SUPPLY_USB_TYPE_PD_PPS)  |
+-		     BIT(POWER_SUPPLY_USB_TYPE_APPLE_BRICK_ID),
++	/* not a source of its own: the USB charger stays the one online */
++	bq->psy_desc.type = POWER_SUPPLY_TYPE_UNKNOWN;
+ 	bq->psy_desc.properties = bq2597x_charger_props;
+ 	bq->psy_desc.num_properties = ARRAY_SIZE(bq2597x_charger_props);
+ 	bq->psy_desc.get_property = bq2597x_charger_get_property;
+@@ -1976,7 +2079,8 @@ static irqreturn_t bq2597x_charger_interrupt(int irq, void *dev_id)
+ 	bq2597x_check_fault_status(bq);
+ 	mutex_unlock(&bq->irq_complete);
+ 
+-	/* power_supply_changed(bq->fc2_psy); */
++	if (bq->fc2_psy)
++		power_supply_changed(bq->fc2_psy);
+ 
+ 	return IRQ_HANDLED;
+ }
+@@ -2066,35 +2170,6 @@ static struct of_device_id bq2597x_charger_match_table[] = {
+ };
+ MODULE_DEVICE_TABLE(of, bq2597x_charger_match_table);
+ 
+-static int bq2597x_notifier_call(struct notifier_block *nb,
+-		unsigned long val, void *v)
+-{
+-	struct bq2597x *chip = container_of(nb, struct bq2597x, nb);
+-	struct power_supply *psy = v;
+-	union power_supply_propval propval;
+-
+-	if (psy == chip->typec_psy) {
+-		power_supply_get_property(psy, POWER_SUPPLY_PROP_ONLINE, &propval);
+-
+-		chip->charge_state = propval.intval;
+-        chip->usb_present = !!propval.intval;
+-
+-		power_supply_changed(chip->fc2_psy);
+-
+-        if (chip->usb_present) {
+-            msleep(30000);
+-			bq2597x_enable_charge(chip, true);
+-			bq2597x_check_charge_enabled(chip, &chip->charge_enabled);
+-        }
+-        else {
+-			bq2597x_enable_charge(chip, false);
+-			bq2597x_check_charge_enabled(chip, &chip->charge_enabled);
+-        }
+-	}
+-
+-	return NOTIFY_OK;
+-}
+-
+ static int bq2597x_charger_probe(struct i2c_client *client)
+ {
+ 	struct bq2597x *bq;
+@@ -2148,6 +2223,8 @@ static int bq2597x_charger_probe(struct i2c_client *client)
+ 		return ret;
+ 	}
+ 
++	/* off until a charging policy switches it on */
++	bq2597x_enable_charge(bq, false);
+ 	determine_initial_status(bq);
+ 
+ 	ret = bq2597x_psy_register(bq);
+@@ -2182,28 +2259,9 @@ static int bq2597x_charger_probe(struct i2c_client *client)
+ 	bq_info("bq2597x probe successfully, Part Num:%d\n!",
+ 				bq->part_no);
+ 
+-	bq->typec_psy = power_supply_get_by_name(
+-			"tcpm-source-psy-c440000.spmi:pmic@2:typec@1500");
+-	if (IS_ERR(bq->typec_psy)) {
+-		ret = PTR_ERR(bq->typec_psy);
+-		dev_warn(bq->dev, "Failed to get USB Type-C: %d\n", ret);
+-		bq->typec_psy = NULL;
+-	}
+-
+-	if (bq->typec_psy) {
+-		bq->nb.notifier_call = bq2597x_notifier_call;
+-		ret = power_supply_reg_notifier(&bq->nb);
+-		if (ret) {
+-			dev_err(bq->dev,
+-				"Failed to register notifier: %d\n", ret);
+-			return ret;
+-		}
+-	}
+-
+ 	return 0;
+ 
+ err_1:
+-	power_supply_unregister(bq->fc2_psy);
+ 	return ret;
+ }
+ 
+@@ -2218,6 +2276,13 @@ static int bq2597x_suspend(struct device *dev)
+ 	struct i2c_client *client = to_i2c_client(dev);
+ 	struct bq2597x *bq = i2c_get_clientdata(client);
+ 
++	/* its policy can't run asleep: no sleeping while it switches */
++	bq2597x_check_charge_enabled(bq, &bq->charge_enabled);
++	if (bq->charge_enabled) {
++		bq_err("converter on: not suspending\n");
++		return -EBUSY;
++	}
++
+ 	mutex_lock(&bq->irq_complete);
+ 	bq->resume_completed = false;
+ 	mutex_unlock(&bq->irq_complete);
+@@ -2264,10 +2329,9 @@ static void bq2597x_charger_remove(struct i2c_client *client)
+ {
+ 	struct bq2597x *bq = i2c_get_clientdata(client);
+ 
++	bq2597x_switch(bq, false);
+ 	bq2597x_enable_adc(bq, false);
+ 
+-	power_supply_unregister(bq->fc2_psy);
+-
+ 	mutex_destroy(&bq->charging_disable_lock);
+ 	mutex_destroy(&bq->data_lock);
+ 	mutex_destroy(&bq->i2c_rw_lock);
+@@ -2283,6 +2347,7 @@ static void bq2597x_charger_shutdown(struct i2c_client *client)
+ {
+ 	struct bq2597x *bq = i2c_get_clientdata(client);
+ 
++	bq2597x_enable_charge(bq, false);
+ 	bq2597x_enable_adc(bq, false);
+ }
+ 
+-- 
+2.56.1
+

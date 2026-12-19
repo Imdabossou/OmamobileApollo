@@ -450,6 +450,65 @@ grep -q '^blacklist q6afe_mius$' modprobe.d/omamobile-apollo-proximity.conf
 ! grep -n 'apollo-proximity' <(sed -n '/for w in/,/done/p' PKGBUILD) || exit 1
 rm -r "$t"
 echo ok proximity
+# 33 W charging: shipped off, the PD driver a module so it can be; and the
+# policy (apollo-fastchargd) against a simulated phone on a PPS adapter
+# (test/fastcharge-sim): it ramps to the pump's 3 A, holds 4.45 V, hands back
+# to the PMIC, and every way out leaves pump off, PMIC on and 5 V
+k=../../device/apollo/kernel
+diff <(printf '%s\n' bq25970_charger qcom_pmic_tcpm) <(sed -n 's/^blacklist //p' modprobe.d/omamobile-apollo-fastcharge.conf)
+[[ $(sed -n 's/^MODS="\(.*\)"$/\1/p' bin/apollo-fastcharge) == "bq25970_charger qcom_pmic_tcpm" ]]
+grep -qx 'CONFIG_TYPEC_QCOM_PMIC=m' $k/apollo.config
+grep -qx 'CONFIG_CHARGER_BQ25970=m' $k/apollo.config
+grep -q '"$s/bin/apollo-fastcharge"' PKGBUILD
+grep -qx 'ConditionPathExists=/etc/modprobe.d/omamobile-apollo-fastcharge.conf' systemd/apollo-fastcharge.service
+grep -qx 'ExecStopPost=/usr/lib/omamobile-apollo/apollo-fastchargd restore' systemd/apollo-fastcharge.service
+! grep -n 'apollo-fastcharge' <(sed -n '/for w in/,/done/p' PKGBUILD) || exit 1
+grep -q 'compatible = "ti,bq2597x-standalone"' $k/sm8250-xiaomi-apollo.dts
+grep -q 'PDO_PPS_APDO(3300, 11000, 3000)' $k/sm8250-xiaomi-apollo.dts
+grep -q 'power-role = "sink"' $k/sm8250-xiaomi-apollo.dts
+grep -q '^+static DEVICE_ATTR(state, 0444' $k/0020-*.patch
+grep -q '^+static DEVICE_ATTR_RW(charge_pump);' $k/0021-*.patch
+sh -n bin/apollo-fastcharge; bash -n bin/apollo-fastchargd
+t=$(mktemp -d)
+fc() {	# SCENARIO-JSON: a fresh phone at 30 %, run until the sim stops the policy
+  rm -rf "$t/sys" "$t/sim.json"; printf '%s\n' "$1" >"$t/ctl.json"
+  python3 -I test/fastcharge-sim init "$t/sys"
+  APOLLO_FASTCHG_SYS=$t/sys APOLLO_FASTCHG_NAP=$PWD/test/fastcharge-sim timeout 300 bin/apollo-fastchargd run >"$t/log" 2>&1
+  [[ $(cat "$t/sys/bq2597x-standalone/online") == 0 ]]
+  [[ $(cat "$t/sys/pm8150b-charger/charge_pump") == 0 ]]
+  [[ ! -f $t/sys/tcpm-source-psy-x/online || $(cat "$t/sys/tcpm-source-psy-x/online") == 1 ]]
+  python3 -I -c 'import json,sys; b=json.load(open(sys.argv[1]))["broken"]; print(*b, sep="\n"); sys.exit(bool(b))' "$t/sim.json"
+}
+sim() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$t/sim.json" "$1"; }
+n() { grep -c "$1" "$t/log" || true; }
+fc '{"ticks": 700}'                                  # a whole charge
+grep -q 'PPS up to 11000 mV 3000 mA; battery 3[0-9]* mV: asking' "$t/log"
+grep -q 'pump off: tapered at 44[0-9][0-9] mV' "$t/log"
+(( $(sim max_ibus) >= 2900 && $(sim max_ibus) <= 3050 && $(sim max_vbat) <= 4480 && $(sim max_req_mv) <= 11000 ))
+[[ $(n 'pump on') == 1 ]]
+fc '{"ticks": 160, "at": {"60": {"plug": 0}, "70": {"plug": 1}}}'   # unplugged and back
+grep -q 'pump off: unplugged' "$t/log"; [[ $(n 'pump on') == 2 ]]
+fc '{"ticks": 60, "pps": false}'                     # no PPS: the PMIC alone
+grep -q 'adapter offers no PPS' "$t/log"; [[ $(n 'pump on') == 0 && $(sim pump_ticks) == 0 ]]
+fc '{"ticks": 60, "apdo_mv": 5900}'                  # too weak a PPS
+grep -q 'PPS up to 5900 mV 3000 mA is too little' "$t/log"; [[ $(n 'pump on') == 0 ]]
+fc '{"ticks": 160, "at": {"40": {"fault": 16}}}'      # a pump fault: not again on this plug
+grep -q 'pump off: pump fault 0x10' "$t/log"; [[ $(n 'pump on') == 1 ]]
+fc '{"ticks": 200, "at": {"40": {"temp": 490}, "60": {"temp": 400}}}'   # warm battery: back once cool
+grep -q 'pump off: battery temperature 490' "$t/log"; [[ $(n 'pump on') == 2 ]]
+fc '{"ticks": 300, "limit": 60}'                     # the charge limit stops it
+grep -q 'pump off: charge limit or full' "$t/log"; (( $(sim cap | cut -d. -f1) < 63 ))
+fc '{"ticks": 160, "dead": true}'                    # a pump that never comes on: given up, tried again later
+grep -q 'pump off: pump would not switch on at' "$t/log"; [[ $(sim pump_ticks) == 0 ]]
+fc '{"ticks": 200, "at": {"40": {"tdie": 950}, "60": {"tdie": 1250}}}' # a hot pump steps down, then stops
+grep -q 'pump off: pump at 1250' "$t/log"
+fc '{"ticks": 400, "at": {"50": {"term": 1}}}'        # systemd stops it mid-charge: all back
+(( $(sim pump_ticks) > 10 ))
+echo 1 >"$t/sys/bq2597x-standalone/online"; echo 1 >"$t/sys/pm8150b-charger/charge_pump"; echo 2 >"$t/sys/tcpm-source-psy-x/online"
+APOLLO_FASTCHG_SYS=$t/sys bin/apollo-fastchargd restore
+[[ $(cat "$t/sys/bq2597x-standalone/online")$(cat "$t/sys/pm8150b-charger/charge_pump")$(cat "$t/sys/tcpm-source-psy-x/online") == 001 ]]
+rm -r "$t"
+echo ok fastcharge
 
 # Daily use: a short power press doesn't power off; sleep is s2idle (the
 # modem only stays reachable across that); the user may blank the backlight;

@@ -65,7 +65,7 @@ package() {
     fi
   done
   install -Dm755 -t "$pkgdir/usr/bin" "$s/bin/apollo-sensors" "$s/bin/apollo-driver" "$s/bin/apollo-proximity" \
-    "$s/bin/apollo-fingerprint" "$s/bin/apollo-camera"
+    "$s/bin/apollo-fingerprint" "$s/bin/apollo-camera" "$s/bin/apollo-fastcharge"
   # libcamera's software ISP on the CPU (the GPU debayer locks up on r8q's Adreno 650)
   install -Dm644 -t "$pkgdir/usr/lib/environment.d" "$s/environment.d/70-apollo-libcamera.conf"
   ln -s apollo-driver "$pkgdir/usr/bin/apollo-vibration"

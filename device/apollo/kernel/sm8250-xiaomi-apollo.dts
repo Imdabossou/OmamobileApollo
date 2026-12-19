@@ -59,6 +59,32 @@
 		};
 	};
 
+	/*
+	 * The FPC sensor in the power key. Its SPI bus is the secure world's;
+	 * this is power, reset and the finger interrupt for FPC's HAL, which
+	 * finds the device by "fingerprint_fpc" in its modalias: hence the
+	 * node's name.
+	 */
+	fingerprint_fpc {
+		compatible = "fpc,fpc1020";
+		vdd-supply = <&vreg_l8c_1p8>;
+		reset-gpios = <&tlmm 24 GPIO_ACTIVE_LOW>;
+		irq-gpios = <&tlmm 23 GPIO_ACTIVE_HIGH>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&fp_default>;
+	};
+
+	/*
+	 * /dev/qseecom for the vendor HALs (qseecom-user). The bootloader
+	 * set up the secure app region (inside removed_mem) and loaded
+	 * cmnlib and cmnlib64.
+	 */
+	qseecom {
+		compatible = "qcom,qseecom";
+		qcom,appsbl-qseecom-support;
+	};
+
 	gpio-keys {
 		compatible = "gpio-keys";
 
@@ -338,6 +364,14 @@
 		vdd-l9-l10-supply = <&vreg_bob>;
 		vdd-bob-supply = <&vph_pwr>;
 
+		/* The fingerprint sensor */
+		vreg_l8c_1p8: ldo8 {
+			regulator-name = "vreg_l8c_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
 		vreg_bob: bob {
 			regulator-name = "vreg_bob";
 			regulator-min-microvolt = <3350000>;
@@ -509,6 +543,22 @@
 };
 
 &tlmm {
+	fp_default: fp-default-state {
+		irq-pins {
+			pins = "gpio23";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+
+		reset-pins {
+			pins = "gpio24";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+
 	ts_default: ts-default-state {
 		int-pins {
 			pins = "gpio39";

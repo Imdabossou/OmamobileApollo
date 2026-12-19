@@ -14,7 +14,9 @@ tar=$WORK/linux-$tag.tar.gz src=$WORK/linux-$tag out=$WORK/out
 mkdir -p "$out"
 [[ -f $tar ]] || curl -fL -o "$tar" "https://gitlab.postmarketos.org/soc/qualcomm-sm8250/linux/-/archive/$tag/linux-$tag.tar.gz"
 echo "$sha  $tar" | sha512sum -c --quiet
-if [[ ! -f $src/.apollo-patched ]]; then
+# The tree is rebuilt from the tarball whenever the patch set changes
+patches=$(cat "$here"/0*.patch | sha256sum | cut -d' ' -f1)
+if [[ $(cat "$src/.apollo-patched" 2>/dev/null) != "$patches" ]]; then
   rm -rf -- "$src"
   tar -C "$WORK" -xzf "$tar"
   for p in "$here"/0*.patch; do patch -d "$src" -p1 --fuzz=0 < "$p"; done
@@ -22,7 +24,9 @@ if [[ ! -f $src/.apollo-patched ]]; then
   echo 'obj-m += sdx55m-pon.o' >> "$src/drivers/soc/qcom/Makefile"
   echo 'obj-m += mhi_sahara.o' >> "$src/drivers/bus/mhi/host/Makefile"
   echo 'obj-m += q6afe-mius.o' >> "$src/sound/soc/qcom/qdsp6/Makefile"
-  touch "$src/.apollo-patched"
+  echo 'obj-m += qseecom-user.o' >> "$src/drivers/firmware/qcom/Makefile"
+  echo 'obj-m += fpc1020-tee.o' >> "$src/drivers/misc/Makefile"
+  echo "$patches" > "$src/.apollo-patched"
 fi
 # Copied every time (only when changed), so an edit here reaches the build
 cp -u "$here"/sm8250-xiaomi-apollo*.dts* "$src/arch/arm64/boot/dts/qcom/"
@@ -30,6 +34,8 @@ cp -u "$here/panel-novatek-nt36675.c" "$src/drivers/gpu/drm/panel/"
 cp -u "$here/sdx55m-pon.c" "$src/drivers/soc/qcom/"
 cp -u "$here/mhi_sahara.c" "$src/drivers/bus/mhi/host/"
 cp -u "$here/q6afe-mius.c" "$src/sound/soc/qcom/qdsp6/"
+cp -u "$here/qseecom-user.c" "$src/drivers/firmware/qcom/"
+cp -u "$here/fpc1020-tee.c" "$src/drivers/misc/"
 mk() { make -C "$src" ARCH=arm64 LLVM=1 O="$out" "$@"; }
 cp "$here/config.base" "$out/.config"
 (cd "$src" && scripts/kconfig/merge_config.sh -m -O "$out" "$out/.config" "$here/apollo.config")

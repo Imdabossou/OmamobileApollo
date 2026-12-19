@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: 0BSD
+# 81voltd (gitlab.postmarketos.org/modem/81voltd, GPL-2.0-or-later): the
+# host side of the IMS Data service on QMI/QRTR. A Qualcomm modem doing VoLTE
+# asks the host for the "ims" PDN; 81voltd brings that bearer up through
+# ModemManager, and IMS registers. With Clap404's patch
+# (github.com/Clap404/pmos-xiaomi-apollo): accept ModemManager's QRTR modem
+# on any node (an external SDX55M is qrtr3, not qrtr0).
+
+pkgname=81voltd
+pkgver=1.2.0
+pkgrel=1
+pkgdesc="Server-side implementation of the IMS Data service on QMI/QRTR (VoLTE)"
+arch=(aarch64)
+url="https://gitlab.postmarketos.org/modem/81voltd"
+license=(GPL-2.0-or-later)
+depends=(glib2 glibc libmm-glib libqmi qrtr)
+makedepends=(meson)
+source=("81voltd-v$pkgver.tar.gz::https://gitlab.postmarketos.org/modem/81voltd/-/archive/v$pkgver/81voltd-v$pkgver.tar.gz"
+        0001-accept-any-qrtr-node.patch)
+sha256sums=('bb0e9774463fb4964067bf70f10cc316afc1c8ed163ff7969b3fd3ae3dc2e937'
+            '6f5264908d49da3fb190f89130aeeab8676f10dcbda5e869bff0131ef567a748')
+
+prepare() {
+  cd 81voltd-v$pkgver
+  patch -p1 --fuzz=0 < "$srcdir/0001-accept-any-qrtr-node.patch"
+}
+
+build() {
+  arch-meson 81voltd-v$pkgver build
+  meson compile -C build
+}
+
+package() {
+  meson install -C build --destdir "$pkgdir"
+  rm -r "$pkgdir/etc/init.d"
+  rmdir --ignore-fail-on-non-empty "$pkgdir/etc"
+}

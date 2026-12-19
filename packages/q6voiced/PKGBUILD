@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: 0BSD
+# q6voiced (gitlab.postmarketos.org/postmarketOS/q6voiced, MIT): opens the
+# QDSP6 voice PCM while a call is up (ModemManager or oFono call signals), so
+# the DSP routes call audio between the modem and the earpiece, speaker and
+# microphone. Its unit runs only where a device package ships
+# /usr/share/q6voiced/q6voiced.conf (the voice PCM's card and device).
+
+pkgname=q6voiced
+pkgver=0.3.1
+pkgrel=1
+pkgdesc="Open the QDSP6 voice call PCM while a call is active"
+arch=(aarch64)
+url="https://gitlab.postmarketos.org/postmarketOS/q6voiced"
+license=(MIT)
+depends=(alsa-lib dbus glibc)
+makedepends=(meson)
+source=("q6voiced-$pkgver.tar.gz::https://gitlab.postmarketos.org/postmarketOS/q6voiced/-/archive/$pkgver/q6voiced-$pkgver.tar.gz")
+sha256sums=('b9728837c137113737f1492ab08fcdcea58de157cc5ec204452587c7a9b111ba')
+
+build() {
+  arch-meson q6voiced-$pkgver build -Dopenrc=disabled -Dsystemd=enabled
+  meson compile -C build
+}
+
+package() {
+  meson install -C build --destdir "$pkgdir"
+  install -Dm644 q6voiced-$pkgver/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

@@ -1,0 +1,26 @@
+From: Clap404
+Subject: [PATCH] Accept the ModemManager QRTR modem on any node
+
+The SDX55M on the Mi 10T is a PCIe modem on QRTR node 3; ModemManager names its
+QMI port qrtr3, not qrtr0.
+
+--- a/qvd-modem.c
++++ b/qvd-modem.c
+@@ -206,7 +206,7 @@
+ 
+ 	for (i = 0; i < n_ports; i++) {
+ 		if (ports[i].type == MM_MODEM_PORT_TYPE_QMI
+-		 && !strcmp(ports[i].name, "qrtr0")) {
++		 && !strncmp(ports[i].name, "qrtr", 4)) {
+ 			is_qrtr = TRUE;
+ 			break;
+ 		}
+@@ -278,7 +278,7 @@
+ 
+ 	for (i = 0; i < n_ports; i++) {
+ 		if (ports[i].type == MM_MODEM_PORT_TYPE_QMI
+-		 && !strcmp(ports[i].name, "qrtr0")) {
++		 && !strncmp(ports[i].name, "qrtr", 4)) {
+ 			is_qrtr = TRUE;
+ 			break;
+ 		}

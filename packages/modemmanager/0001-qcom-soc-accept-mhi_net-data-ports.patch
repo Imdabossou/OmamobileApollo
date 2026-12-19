@@ -1,0 +1,21 @@
+From: Clap404
+Subject: [PATCH] qcom-soc: accept mhi_net data ports
+
+SoC-attached PCIe modems (SDX55M fusion) expose their data path through
+mhi_net; drive it from the QRTR QMI port, as for IPA.
+From github.com/Clap404/pmos-xiaomi-apollo.
+
+--- a/src/plugins/qcom-soc/mm-broadband-modem-qmi-qcom-soc.c
++++ b/src/plugins/qcom-soc/mm-broadband-modem-qmi-qcom-soc.c
+@@ -131,6 +131,11 @@
+     if (g_strcmp0 (net_port_driver, "bam-dmux") == 0)
+         return peek_port_qmi_for_data_bam_dmux (self, data, out_endpoint, error);
+ 
++    /* SoC-attached PCIe modems (e.g. SDX55M fusion) expose their data path through
++     * mhi_net; any QMI port (QRTR) can drive it, like the IPA case. */
++    if (g_strcmp0 (net_port_driver, "mhi_net") == 0)
++        return peek_port_qmi_for_data_ipa (self, data, out_endpoint, error);
++
+     g_set_error (error,
+                  MM_CORE_ERROR,
+                  MM_CORE_ERROR_FAILED,

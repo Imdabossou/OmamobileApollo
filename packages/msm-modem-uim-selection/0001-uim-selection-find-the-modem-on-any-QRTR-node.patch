@@ -1,0 +1,175 @@
+From: Clap404 <clap404@gmail.com>
+Subject: [PATCH] uim-selection: find the modem on any QRTR node
+
+Only qrtr://0 was tried, which is where SoC-integrated modems live. External
+modems attached over PCIe/MHI (e.g. the SDX55M in SM8250 "fusion" phones such
+as the Xiaomi Mi 10T) publish their QMI services on another QRTR node (3 on
+that device), and their /dev/wwan0qmi0 port may exist without answering.
+
+- Look up the node publishing the UIM service (QMI service 11) with
+  qrtr-lookup; keep qrtr://0 as the fallback when qrtr-lookup is missing.
+- Only use /dev/wwan0qmi0 if it answers a UIM request, and try QRTR first.
+- Retry the UIM provisioning requests (3 tries, 3 s apart) and do not abort
+  when clearing an already selected application fails: right after boot the
+  modem may still be restoring that session and time out.
+- Allow overriding the device with qmi_device= in the conf.d file.
+- Depend on rmtfs softly (want / Wants=): external modems have no rmtfs, and
+  integrated ones still get it started first.
+
+diff --git a/msm-modem-uim-selection b/msm-modem-uim-selection
+--- a/msm-modem-uim-selection
++++ b/msm-modem-uim-selection
+@@ -3,6 +3,11 @@
+ 
+ SIM_WAIT_TIME="${SIM_WAIT_TIME:-4}"
+ QMICLI_MODEM=
++QMI_DEVICE="${QMI_DEVICE:-}"
++case "$QMI_DEVICE" in
++qrtr://*) QMI_DEVICE_CMD="qmicli --silent -pd $QMI_DEVICE" ;;
++*) QMI_DEVICE_CMD="qmicli --silent -d $QMI_DEVICE" ;;
++esac
+ 
+ if command -v systemd-notify > /dev/null; then
+ 	trap '[ $? -eq 0 ] && systemd-notify --ready' EXIT
+@@ -21,30 +26,67 @@
+ 	exit 1
+ fi
+ 
++# Run a command up to 3 times, 3 seconds apart: UIM requests can time out while
++# the modem is still initializing the card.
++retry() {
++	n=0
++	until "$@"
++	do
++		n=$((n+1))
++		[ "$n" -lt 3 ] || return 1
++		echo "Retrying in 3 seconds ($n)"
++		sleep 3
++	done
++}
++
++# Print the QRTR URI of the node publishing the UIM service (QMI service 11).
++# SoC-integrated modems use node 0; external modems (e.g. SDX55M over PCIe/MHI)
++# show up on another node.
++qrtr_uim_node() {
++	command -v qrtr-lookup > /dev/null || return 1
++	qrtr-lookup 2> /dev/null | awk '$1 == 11 { print "qrtr://" $4; exit }'
++}
++
+ # Prepare a qmicli command with desired modem path.
+ # The modem may appear after some delay, wait for it.
+ count=0
+ while [ -z "$QMICLI_MODEM" ] && [ "$count" -lt "45" ]
+ do
++	QRTR_URI=
++	# An explicit device from the configuration wins.
++	if [ -n "${QMI_DEVICE:-}" ]
++	then
++		if $QMI_DEVICE_CMD --uim-noop > /dev/null 2>&1
++		then
++			QMICLI_MODEM="$QMI_DEVICE_CMD"
++			echo "Using $QMI_DEVICE"
++		fi
+ 	# Check if legacy rpmsg exported device exists.
+-	if [ -e "/dev/modem" ]
++	elif [ -e "/dev/modem" ]
+ 	then
+ 		QMICLI_MODEM="qmicli --silent -d /dev/modem"
+ 		echo "Using /dev/modem"
+-	# Check if the qmi device from wwan driver exists.
+-	elif [ -e "/dev/wwan0qmi0" ]
++	# Check if QRTR is available, on whichever node hosts the UIM service.
++	elif QRTR_URI=$(qrtr_uim_node) && [ -n "$QRTR_URI" ] &&
++		qmicli --silent -pd "$QRTR_URI" --uim-noop > /dev/null
+ 	then
+-		# Using --device-open-qmi flag as we may have libqmi
+-		# version that can't automatically detect the type yet.
+-		QMICLI_MODEM="qmicli --silent -d /dev/wwan0qmi0 --device-open-qmi"
+-		echo "Using /dev/wwan0qmi0"
+-	# Check if QRTR is available for new devices.
+-	elif qmicli --silent -pd qrtr://0 --uim-noop > /dev/null
++		QMICLI_MODEM="qmicli --silent -pd $QRTR_URI"
++		echo "Using $QRTR_URI"
++	elif ! command -v qrtr-lookup > /dev/null &&
++		qmicli --silent -pd qrtr://0 --uim-noop > /dev/null
+ 	then
+ 		QMICLI_MODEM="qmicli --silent -pd qrtr://0"
+ 		echo "Using qrtr://0"
++	# Check if the qmi device from wwan driver exists and answers.
++	# Using --device-open-qmi flag as we may have libqmi
++	# version that can't automatically detect the type yet.
++	elif [ -e "/dev/wwan0qmi0" ] &&
++		qmicli --silent -d /dev/wwan0qmi0 --device-open-qmi --uim-noop > /dev/null 2>&1
++	then
++		QMICLI_MODEM="qmicli --silent -d /dev/wwan0qmi0 --device-open-qmi"
++		echo "Using /dev/wwan0qmi0"
+ 	fi
+-	sleep 1
++	[ -n "$QMICLI_MODEM" ] || sleep 1
+ 	count=$((count+1))
+ done
+ echo "Waited $count seconds for modem device to appear"
+@@ -77,7 +119,10 @@
+ if ! printf "%s" "$QMI_CARDS" | grep -Fq "Primary GW:   session doesn't exist"
+ then
+ 	echo 'Application was already selected.'
+-	$QMICLI_MODEM --uim-change-provisioning-session='activate=no,session-type=primary-gw-provisioning' > /dev/null
++	# The modem may still be restoring that session right after boot and time out
++	# shellcheck disable=SC2086 # QMICLI_MODEM is a command line, split on purpose
++	retry $QMICLI_MODEM --uim-change-provisioning-session='activate=no,session-type=primary-gw-provisioning' > /dev/null ||
++		echo 'Could not clear the selected application, continuing.'
+ fi
+ 
+ # Extract first available slot number and AID for usim application
+@@ -94,6 +139,7 @@
+ echo "Selecting $FIRST_PRESENT_AID on slot $FIRST_PRESENT_SLOT"
+ 
+ # Finally send the new configuration to the modem.
+-$QMICLI_MODEM --uim-change-provisioning-session="slot=$FIRST_PRESENT_SLOT,activate=yes,session-type=primary-gw-provisioning,aid=$FIRST_PRESENT_AID" > /dev/null
++# shellcheck disable=SC2086 # QMICLI_MODEM is a command line, split on purpose
++retry $QMICLI_MODEM --uim-change-provisioning-session="slot=$FIRST_PRESENT_SLOT,activate=yes,session-type=primary-gw-provisioning,aid=$FIRST_PRESENT_AID" > /dev/null
+ 
+ exit $?
+diff --git a/msm-modem-uim-selection.confd b/msm-modem-uim-selection.confd
+--- a/msm-modem-uim-selection.confd
++++ b/msm-modem-uim-selection.confd
+@@ -4,3 +4,7 @@
+ # by default (4 seconds), but you can increase it to e.g. 30 seconds if necessary.
+ # Set to 0 to disable waiting entirely.
+ sim_wait_time=4
++
++# QMI device of the modem (e.g. qrtr://3, /dev/wwan0qmi0). Empty: detect it, preferring
++# the QRTR node that publishes the UIM service.
++qmi_device=
+diff --git a/msm-modem-uim-selection.initd.in b/msm-modem-uim-selection.initd.in
+--- a/msm-modem-uim-selection.initd.in
++++ b/msm-modem-uim-selection.initd.in
+@@ -7,7 +7,7 @@
+ description="Select UIM slot and application on the embedded QMI nodem."
+ 
+ depend() {
+-	need rmtfs
++	want rmtfs
+ 	before ofono
+ 	before modemmanager
+ }
+@@ -15,6 +15,6 @@
+ # Use the service start method instead of command= because we want to block
+ # other services while the modem isn't ready yet.
+ start() {
+-	SIM_WAIT_TIME="$sim_wait_time" @libexecdir@/msm-modem-uim-selection
++	QMI_DEVICE="$qmi_device" SIM_WAIT_TIME="$sim_wait_time" @libexecdir@/msm-modem-uim-selection
+ 	eend $?
+ }
+diff --git a/msm-modem-uim-selection.service.in b/msm-modem-uim-selection.service.in
+--- a/msm-modem-uim-selection.service.in
++++ b/msm-modem-uim-selection.service.in
+@@ -2,7 +2,7 @@
+ Description=MSM Modem UIM Slot Selection
+ Before=ModemManager.service
+ After=rmtfs.service
+-Requires=rmtfs.service
++Wants=rmtfs.service
+ 
+ [Service]
+ Type=notify

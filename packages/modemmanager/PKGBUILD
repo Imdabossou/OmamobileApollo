@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: 0BSD
+#
+# Omamobile build of ModemManager, for SoC-attached PCIe modems such as the
+# Xiaomi Mi 10T's SDX55M: QMI over QRTR for control (the qcom-soc plugin),
+# mhi_net for data. Arch Linux's modemmanager 1.24.2-2
+# (https://gitlab.archlinux.org/archlinux/packaging/packages/modemmanager,
+# 0BSD), which Arch Linux ARM also builds, plus three patches from
+# github.com/Clap404/pmos-xiaomi-apollo (GPL-2.0-or-later, like ModemManager):
+#  - 0001: the qcom-soc plugin accepts an mhi_net data port, as for IPA;
+#  - 0002: bind the mux data port for a QRTR PCIe modem even without
+#    multiplexing (the modem refuses Start Network otherwise);
+#  - 0003: multiplex QRTR mhi_net bearers, so the internet and IMS (VoLTE)
+#    PDNs run at once.
+# Each only changes what happens for an mhi_net port driven over QRTR, so
+# every other modem behaves as with Arch's build. Arch's two cherry-picks:
+# the Fibocom fix is in the 1.24.2 tag already, the gtk-doc fix isn't
+# needed with the docs off. pkgrel 2.1 sorts above Arch Linux ARM's 1.24.2-2;
+# libmm-glib is built too, since modemmanager wants its exact version.
+
+pkgbase=modemmanager
+pkgname=(modemmanager libmm-glib)
+pkgver=1.24.2
+pkgrel=2.1
+pkgdesc="Mobile broadband modem management service (Omamobile: QRTR PCIe modems)"
+url="https://www.freedesktop.org/wiki/Software/ModemManager/"
+arch=(aarch64)
+license=(GPL-2.0-or-later LGPL-2.1-or-later)
+depends=(bash glib2 glibc hicolor-icon-theme libgcc libgudev libmbim libqmi libqrtr-glib
+         mobile-broadband-provider-info polkit ppp systemd-libs)
+makedepends=(bash-completion glib2-devel gobject-introspection meson systemd vala)
+source=("ModemManager-$pkgver.tar.gz::https://gitlab.freedesktop.org/mobile-broadband/ModemManager/-/archive/$pkgver/ModemManager-$pkgver.tar.gz"
+        0001-qcom-soc-accept-mhi_net-data-ports.patch
+        0002-bearer-qmi-bind-qrtr-pcie-data-port.patch
+        0003-bearer-qmi-multiplex-qrtr-mhi_net.patch)
+sha256sums=('fbc75adcc0d7b0565f256e7ff4e8872b0a37c4413ff576665f7470932d9c1b68'
+            'cb6350656a44e76564ee276d230abd522bc898bbb5ce9935f4257b440c21a767'
+            '836b6fbea4350fa7e4862a7125ad951eda57da20d7a27def1a1df410e338d52a'
+            'cc95f52cfb8e138237e89886e8d7c997965bb04a49af437657c681f478da86e6')
+
+prepare() {
+  cd ModemManager-$pkgver
+  local p
+  for p in "$srcdir"/0*.patch; do
+    patch -p1 --fuzz=0 < "$p"
+  done
+}
+
+build() {
+  local meson_options=(
+    -D dbus_policy_dir=/usr/share/dbus-1/system.d
+    -D dist_version="\"$pkgver-$pkgrel\""
+    -D gtk_doc=false
+    -D polkit=permissive
+    -D vapi=true
+  )
+  arch-meson ModemManager-$pkgver build "${meson_options[@]}"
+  meson compile -C build
+}
+
+_pick() {
+  local p="$1" f d; shift
+  for f; do
+    d="$srcdir/$p/${f#$pkgdir/}"
+    mkdir -p "$(dirname "$d")"
+    mv "$f" "$d"
+    rmdir -p --ignore-fail-on-non-empty "$(dirname "$f")"
+  done
+}
+
+package_modemmanager() {
+  license=(GPL-2.0-or-later)
+  depends+=("libmm-glib=$pkgver-$pkgrel" libmm-glib.so libgudev-1.0.so
+            libg{lib,object,io,module}-2.0.so libmbim-glib.so libqmi-glib.so libsystemd.so)
+  optdepends=('usb_modeswitch: install if your modem shows up as a storage drive')
+
+  meson install -C build --destdir "$pkgdir"
+
+  cd "$pkgdir"
+  _pick libmm usr/include
+  _pick libmm usr/lib/girepository-1.0
+  _pick libmm usr/lib/libmm-glib.so*
+  _pick libmm usr/lib/pkgconfig
+  _pick libmm usr/share/gir-1.0
+  _pick libmm usr/share/vala
+}
+
+package_libmm-glib() {
+  pkgdesc="ModemManager library"
+  license=(LGPL-2.1-or-later)
+  depends=(glib2 libg{lib,object,io}-2.0.so glibc libgcc)
+  provides=(libmm-glib.so)
+
+  mv libmm/* "$pkgdir"
+}

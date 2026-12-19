@@ -1,0 +1,21 @@
+From: Clap404
+Subject: [PATCH] bearer-qmi: multiplex QRTR mhi_net bearers
+
+The internet and IMS (VoLTE) PDNs run at once; each needs its own rmnet
+link.
+From github.com/Clap404/pmos-xiaomi-apollo.
+
+--- a/src/mm-bearer-qmi.c
++++ b/src/mm-bearer-qmi.c
+@@ -2453,6 +2453,11 @@
+             ctx->multiplex = MM_BEARER_MULTIPLEX_SUPPORT_REQUESTED;
+         else if (!g_strcmp0 (data_port_driver, "ipa"))
+             ctx->multiplex = MM_BEARER_MULTIPLEX_SUPPORT_REQUIRED;
++        /* SoC-attached PCIe modems (QRTR control, mhi_net data) run several PDNs at once
++         * (internet + IMS for VoLTE): each needs its own rmnet link */
++        else if (!g_strcmp0 (data_port_driver, "mhi_net") &&
++                 mm_port_get_subsys (MM_PORT (ctx->qmi)) == MM_PORT_SUBSYS_QRTR)
++            ctx->multiplex = MM_BEARER_MULTIPLEX_SUPPORT_REQUESTED;
+         else
+             ctx->multiplex = MM_BEARER_MULTIPLEX_SUPPORT_NONE;
+     }

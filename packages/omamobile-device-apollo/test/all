@@ -129,6 +129,27 @@ drv_rates=$(sed -n 's/^[ +]\t\[S5KHMX_LINK_FREQ_[0-9]*MHZ\] = \([0-9]*\),$/\1/p'
 for r in $drv_rates; do [[ " $dts_rates " == *" $r "* ]]; done
 grep -qF '+static bool extra_modes;' $k/0018-*.patch
 grep -qF '+	if (csiphy->cfg.csi2->cphy)' $k/0019-*.patch
+# each sensor's tuning carries the stock colour starting points: lens
+# shading, a white balance curve and colour matrices whose rows sum to 1,
+# at rising colour temperatures
+python3 -I - ../libcamera/0058-*.patch <<'PY'
+import re, sys
+patch = open(sys.argv[1]).read()
+for m in ("s5khmx", "s5k5e9", "s5k3t2", "ov13b10"):
+    part = patch.split(f"+++ b/src/ipa/simple/data/{m}.yaml\n", 1)[1].split("\ndiff --git", 1)[0]
+    y = "\n".join(l[1:] for l in part.splitlines() if l.startswith("+"))
+    for algo in ("LensShading", "Awb", "Ccm"):
+        assert f"  - {algo}:\n" in y, (m, algo)
+    curve = [float(v) for v in re.search(r"ctCurve: \[([^]]*)\]", y).group(1).split(",")]
+    assert len(curve) % 3 == 0 and curve[::3] == sorted(curve[::3]), m
+    cts = [int(v) for v in re.findall(r"- ct: (\d+)", y)]
+    assert len(cts) >= 4 and cts == sorted(cts), (m, cts)
+    ccms = re.findall(r"ccm: \[([^]]*)\]", y)
+    assert len(ccms) == len(cts), m
+    for c in ccms:
+        v = [float(x) for x in c.split(",")]
+        assert len(v) == 9 and all(abs(sum(v[i:i + 3]) - 1) < 0.002 for i in (0, 3, 6)), (m, v)
+PY
 # the PM8008's LDO bounds sit on its 8 mV grid, or the regulator fails to register
 python3 -I - $k/sm8250-xiaomi-apollo.dts <<'PY'
 import re, sys

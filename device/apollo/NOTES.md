@@ -265,10 +265,10 @@ ultra-wide); this port moves it to the 7.2 tree:
   for every rate). Its D-PHY rule, a quarter of the link rate, refused the
   1.8 Gsym/s modes ("Pixel clock is too high for CSIPHY");
 - the DT section "Cameras", the camera options in `kernel/apollo.config`;
-- libcamera patch 0058: sensor helpers, properties and uncalibrated tuning
-  for the four sensors (simple pipeline, software ISP, contrast autofocus on
-  the wide and macro); `LIBCAMERA_SOFTISP_MODE=cpu`, because the GPU debayer
-  hung the same Adreno 650 on the S20 FE;
+- libcamera patch 0058: sensor helpers, properties and tuning for the four
+  sensors (simple pipeline, software ISP, contrast autofocus on the wide and
+  macro); `LIBCAMERA_SOFTISP_MODE=cpu`, because the GPU debayer hung the
+  same Adreno 650 on the S20 FE;
 - `apollo-camera status | enable | disable`, with every driver blacklisted
   until then (`omamobile-apollo-camera.conf`), the flash LED included.
 
@@ -289,9 +289,40 @@ video crops and a 1600x1216 centre crop (7.5x zoom). The vendor blobs stay out o
 
 Checked off the phone (2026-12-19): the patches apply to the 7.2 tree and
 build, the DT passes the overlay check with Xiaomi's dtbo, every PM8008
-bound sits on its 8 mV grid (test/all). Not measured: black levels, colour,
-lens shading. The S5KHMX driver offers a mode only if the DT's
-`link-frequencies` lists its rate, so the DT lists both.
+bound sits on its 8 mV grid (test/all).
+
+Colour starts from the stock tuning, read from each module's Chromatix file
+in the vendor image (2026-12-19), not measured by us:
+- black level: the stock black level subtraction and linearization add up
+  to 1024 at 14 bits on all four (960 + 64, 1021 + 3 on the front, and so
+  on in every section), 64 at 10 bits, what the helpers already used;
+- colour matrices: the stock normal-light set, one per colour temperature
+  band, rows summing to 1. The macro's and ultra-wide's are the wide's but
+  for one band, a shared starting point rather than their own; the front's
+  were hand-edited (bands of uneven strength). Stock also has a flat
+  matrix for the light level its triggers mark as brightest, and one that
+  looks like the flash's; we use neither. Automatic white balance picks the
+  matrix by libipa's generic temperature estimate, which reads the wide's
+  D65 grey as about 5600 K and its A grey as about 3200 K. The matrices
+  are strong (diagonals 1.5-2.1): on the CPU debayer, which has no
+  denoise, expect more colour noise in low light;
+- white balance: the stock reference points (raw grey R/G, B/G under
+  horizon, A, D50, D65 and D75) as each tuning's `ctCurve`, which allows
+  setting ColourTemperature;
+- lens shading: a radial fit to the stock normal-light meshes (17x13 per
+  channel), averaged over their three illuminants. Stock corrects the
+  corners by 4.5-4.8x on the wide, 4-4.5x on the macro and ultra-wide and
+  about 3x on the front; the fit is within 7% on the wide, 15% on the
+  macro and ultra-wide (their falloff isn't radial) and 5% on the front.
+  Only the GPU debayer applies it: with `LIBCAMERA_SOFTISP_MODE=cpu` the
+  corners stay dark. Stock has a milder set too (about 2x on the wide),
+  by its triggers for low light, against corner noise; ours is one
+  strength for all light.
+- saturation is 1.0 on all four (it was 1.1 with no matrix): the matrices
+  carry it.
+
+The S5KHMX driver offers a mode only if the DT's `link-frequencies` lists
+its rate, so the DT lists all four.
 
 On the phone, one step per boot, each read before the next:
 1. `modprobe -a qcom_pm8008 qcom_pm8008_regulator`: dmesg shows seven
@@ -314,6 +345,17 @@ On the phone, one step per boot, each read before the next:
    torch: `/sys/class/leds/white:flash/brightness`.
 6. The camera app; then try the GPU debayer (`LIBCAMERA_SOFTISP_MODE=gpu`)
    with a GPU hang watch in dmesg.
+7. Colour, against the MIUI reference shots (below): each camera on the
+   same scenes, then on the GPU debayer a white wall filling the frame with
+   lens shading on and off (`LensShadingCorrectionEnable`): with it on, the
+   corners should come within about 10% of the centre, not brighter. Then
+   adjust the tuning files, not the stock values in NOTES.
+
+Before unlock day, on MIUI (it is gone once we flash): with each of the
+four cameras, the stock camera app's Pro mode if it has one, photos of a
+white sheet of paper filling the frame (daylight from a window, then under
+a warm indoor bulb), a white wall filling the frame, and a colourful
+daylight scene from a fixed spot. Copy them off the phone with their EXIF.
 
 ## Carrier: Three UK
 

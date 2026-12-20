@@ -521,8 +521,18 @@ Take what applies; don't build what it already has.
     KERNEL_OUT=DIR/out device/apollo/build-images
     tools/local-key-init apollo
     tools/fetch-published --channel stable PKGS
-    tools/build-packages --local apollo --import PKGS packages/omamobile-device-apollo
+    tools/build-packages --local apollo --import PKGS packages/libcamera packages/qrtr \
+        packages/tqftpserv packages/modemmanager packages/msm-modem-uim-selection \
+        packages/81voltd packages/q6voiced packages/hexagonrpc
+    tools/build-packages --local apollo --force packages/omamobile-device-apollo
     KERNEL_OUT=DIR/out tools/build-rootfs --local apollo --allow-missing "mesa vulkan-panfrost"
+
+Name every package of ours: build-packages skips one already built at its
+version and rebuilds one whose version moved, but a package left off the line
+stays at whatever the repo holds (the 2026-12-20 image first went out with
+libcamera three releases old). The device package is forced while its version
+doesn't move with its contents. Check the image's MANIFEST against the tree's
+versions before calling it done.
 
 Take `mesa`, `vulkan-panfrost` and `vulkan-mesa-implicit-layers` out of PKGS
 first: Omamobile's Mesa has no Adreno driver, and would win over Arch Linux
@@ -539,10 +549,23 @@ firewall is up and no unit fails. The second boot comes up on the lock screen;
 a wrong PIN is refused, the right one opens the home screen. This says nothing
 about the panel, touch, GPU, Wi-Fi, sound or the bootloader.
 
+Last run 2026-12-20, image 2026.12.20 with V14.0.1.0 Global's partitions: the
+first boot copies the firmware (modem, bluetooth, vendor, recovery) and
+restarts once; Omamobile's own first-boot setup then runs on the next boot
+(4.5 min in QEMU) and the phone comes up locked. Only `apollo-speaker-cal`
+fails, as it should with no sound card. `apollo-usbc`, `apollo-watchdog` and
+`apollo-fastcharge` (refused without `apollo-usbc`) switch as written; the
+watchdog file is removed again by disable. In a 3.5 GB VM with software drawing,
+zram filled once after the desktop started (two swap write errors); the phone
+has 8 GB and a GPU, but look at `free -m` on the first boot there.
+
 ## Checked against Xiaomi's own ROMs, off the phone
 
-V14.0.3.0.SJDEUXM (EEA) and V14.0.4.0.SJDMIXM (Global), each for all of it.
-The order of overlays in `dtbo` differs between them; ABL picks by board-id.
+V14.0.3.0.SJDEUXM (EEA) and V14.0.4.0.SJDMIXM (Global), each for all of it,
+and V14.0.1.0.SJDMIXM (Global), the version on the owner's phone (2026-12-20:
+its `apollo` overlay is byte for byte 14.0.4's, same `boot` header, and the
+QEMU run below used its partitions). The order of overlays in `dtbo` differs
+between them; ABL picks by board-id.
 
 - `boot.img`: same header version, page size and addresses as stock's, same OS
   version and patch level, and it fits the 128 MiB partition.
@@ -579,7 +602,10 @@ Never written, in any build:
   firmware from them, and fastbootd is in `recovery`.
 
 Way back: Xiaomi's fastboot ROM, the same version or newer, **without** locking
-the bootloader (not `flash_all_lock`).
+the bootloader (not `flash_all_lock`). Our `boot` says security patch 2023-06,
+so once it has booted, take V14.0.4.0 Global (2023-06) or newer, not the
+V14.0.1.0 (2023-03) the phone came with: Android's key storage can refuse an
+older patch level than the last one it saw.
 
 ## Before offering this to Omamobile
 

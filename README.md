@@ -2,19 +2,67 @@
 
 **An unofficial port of [Omamobile](https://github.com/omamobile/omamobile) to the
 Xiaomi Mi 10T and Mi 10T Pro (`apollo`, Snapdragon 865).** It is not part of
-the Omamobile project, and it has not run on a real phone yet.
+the Omamobile project. It is built and tested in a virtual machine, and it has
+not run on a real phone yet: the first install is the next step.
 
-- The port: [`device/apollo/`](device/apollo/NOTES.md), what is checked and what isn't,
-  and [`packages/omamobile-device-apollo/`](packages/omamobile-device-apollo)
-- Unlike Omamobile, it replaces Android: this phone has one set of boot
-  partitions. It writes only `boot` and `userdata`, and never the radio,
-  calibration or bootloader partitions.
-- Calls, texts and mobile data are planned. The modem is switched off until a
-  checked backup of its identity and calibration partitions is kept off the
-  phone, because it writes to them when it runs.
+## Where it stands
 
-Everything else in this repository is Omamobile's own, as of the commit this
-port is built on. Omamobile's README follows.
+| | |
+| --- | --- |
+| Kernel | a community SM8250 tree (7.2) with the apollo device tree and 21 patches, ours and from earlier apollo ports (`device/apollo/kernel/`, sources in NOTES) |
+| Image | Arch Linux ARM, Hyprland and Omarchy with Omamobile's phone shell, Mesa's Adreno driver from Arch Linux ARM, built with Omamobile's own tools |
+| Tested | in QEMU with the partitions of Xiaomi's own ROMs (MIUI 14.0.1 and 14.0.4 Global, 14.0.3 EEA): first boot, firmware copy, lock screen, and the switches below as far as they go without the hardware |
+| Not tested | everything the phone's own hardware does: the panel, touch, GPU, Wi-Fi, sound, the bootloader |
+
+The screen, touch, Wi-Fi, Bluetooth, sound, charging and USB networking are on
+from the start (they work on an earlier apollo port; not yet seen here).
+Everything else is written, ships **off**, and is switched on one feature per
+boot on the phone, so a fault points at one thing:
+
+| Feature | Switch |
+| --- | --- |
+| Calls, texts, mobile data, VoLTE, call audio | `apollo-modem enable` (after a checked backup of the modem's partitions) |
+| GPS, with assistance data | the Location tile, or `omamobile-gnss on` |
+| Proximity in calls (ultrasound in the audio DSP, there is no chip) | `apollo-proximity enable` |
+| Fingerprint reader in the power key | `apollo-fingerprint` |
+| Cameras (four sensors, colour from the stock tuning) | `apollo-camera` |
+| Sensors, auto-rotate (through the sensor DSP) | `apollo-sensors enable` |
+| Vibration | `apollo-vibration enable` |
+| NFC (a try) | `apollo-nfc enable` |
+| USB host and the Type-C port | `apollo-usbc enable` |
+| 33 W fast charging | `apollo-fastcharge enable` (needs the Type-C port) |
+| IR blaster | `apollo-ir enable` |
+| Restart on a hang | `apollo-watchdog enable` |
+| Clock across restarts | `systemctl enable apollo-rtc` |
+
+The screen runs at 144 Hz. What each piece is, where it came from and what is
+still unknown: [`device/apollo/NOTES.md`](device/apollo/NOTES.md); the
+device package: [`packages/omamobile-device-apollo/`](packages/omamobile-device-apollo).
+
+## Install
+
+Releases carry `boot-probe.img`, `boot.img` and the root image. The steps, the
+order of the first boot and the checks between them are in NOTES ("First time
+on the phone" and "Gates"). In short:
+
+- It replaces Android: this phone has one set of boot partitions. It writes
+  only `boot` and `userdata` (and Xiaomi's own `vbmeta` only if the bootloader
+  refuses our `boot`), never the radio, calibration or bootloader partitions.
+- `fastboot boot boot-probe.img` first: it writes nothing.
+- `device/apollo/personalise ROOT.img.zst OUTDIR` asks for your name, PIN
+  and Wi-Fi at your terminal and writes `userdata.img`.
+- The way back is Xiaomi's fastboot ROM, V14.0.4.0 or newer, without locking
+  the bootloader.
+
+## Upstream
+
+This is a fork for now; the aim is to offer it to Omamobile, which allows
+phones without A/B slots, once it runs on the phone (NOTES, "Before offering
+this to Omamobile"). Omamobile's changes are merged before every image build.
+Everything outside `device/apollo/`, `packages/omamobile-device-apollo/` and
+our packages (`modemmanager`, `msm-modem-uim-selection`, `81voltd`,
+`q6voiced`, `libcamera`'s apollo patches) is Omamobile's own, and
+Omamobile's README follows.
 
 ---
 

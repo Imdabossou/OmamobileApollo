@@ -529,14 +529,17 @@ Take what applies; don't build what it already has.
 
 Name every package of ours: build-packages skips one already built at its
 version and rebuilds one whose version moved, but a package left off the line
-stays at whatever the repo holds (the 2026-12-20 image first went out with
-libcamera three releases old). The device package is forced while its version
-doesn't move with its contents. Check the image's MANIFEST against the tree's
-versions before calling it done.
+stays at whatever the repo holds. The device package is forced while its
+version doesn't move with its contents. Check the image's MANIFEST against the
+tree's versions before calling it done.
 
 Take `mesa`, `vulkan-panfrost` and `vulkan-mesa-implicit-layers` out of PKGS
 first: Omamobile's Mesa has no Adreno driver, and would win over Arch Linux
-ARM's. The device package asks for `mesa>=1:26.3`, so an image with the wrong one
+ARM's. Take out Omamobile's `libcamera`, `libcamera-ipa`, `libcamera-tools`,
+`gst-plugin-libcamera` and `python-libcamera` too: `--import` replaces a
+package of the same name whatever its version, so their build (without our
+patches 0058 and 0059) goes over ours (the first 2026-12-20 image went out
+with it). The device package asks for `mesa>=1:26.3`, so an image with the wrong one
 doesn't build.
 
 `device/apollo/personalise ROOT.img.zst OUTDIR` adds the owner's name, PIN and
@@ -564,7 +567,7 @@ has 8 GB and a GPU, but look at `free -m` on the first boot there.
 V14.0.3.0.SJDEUXM (EEA) and V14.0.4.0.SJDMIXM (Global), each for all of it,
 and V14.0.1.0.SJDMIXM (Global), the version on the owner's phone (2026-12-20:
 its `apollo` overlay is byte for byte 14.0.4's, same `boot` header, and the
-QEMU run below used its partitions). The order of overlays in `dtbo` differs
+QEMU run above used its partitions). The order of overlays in `dtbo` differs
 between them; ABL picks by board-id.
 
 - `boot.img`: same header version, page size and addresses as stock's, same OS

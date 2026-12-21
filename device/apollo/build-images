@@ -9,7 +9,7 @@
 # kernel build directory:
 #   the kernel fork, built (device/apollo/NOTES.md) -> KERNEL_OUT
 #   DEVICE=apollo KERNEL_OUT=... bin/omamobile initramfs
-#   KERNEL_OUT=... device/apollo/build-images    -> KERNEL_OUT/images/boot.img
+#   KERNEL_OUT=... device/apollo/build-images    -> KERNEL_OUT/images/boot.img, boot-probe.img
 # mkbootimg.py is the pinned one (tools/toolchain.lock), fetched on its own
 # if tools/fetch-toolchain hasn't put it in the toolchain directory, and
 # checked against the lock's SHA-256 either way. Touches no phone.
@@ -52,16 +52,19 @@ done < "$ROOT/tools/toolchain.lock"
 [[ -f $mkb/mkbootimg.py ]] || die "no mkbootimg in tools/toolchain.lock"
 
 out=$KERNEL_OUT/images
-# PROBE=1: boot-probe.img, which stays in the initramfs (SSH over USB) and
-# lists the partitions, whatever is on userdata
-name=boot.img cmdline=$(val CMDLINE)
-if [[ ${PROBE:-} == 1 ]]; then name=boot-probe.img; cmdline+=" omamobile.initramfs omamobile.ufs-probe"; fi
+# Two images from the same kernel, DTB and initramfs, always both, so the
+# probe tests what boot.img boots: boot-probe.img stays in the initramfs (SSH
+# over USB) and lists the partitions, whatever is on userdata
 mkdir -p "$out"
-PYTHONPATH=$mkb python3 "$mkb/mkbootimg.py" --header_version 2 \
-  --kernel "$kernel" --ramdisk "$ramdisk" --dtb "$dtb" --cmdline "$cmdline" \
-  --pagesize "$(val PAGESIZE)" --base "$(val BASE)" --kernel_offset "$(val KERNEL_OFFSET)" \
-  --ramdisk_offset "$(val RAMDISK_OFFSET)" --second_offset "$(val SECOND_OFFSET)" \
-  --tags_offset "$(val TAGS_OFFSET)" --dtb_offset 0x01f00000 \
-  --os_version 11.0.0 --os_patch_level 2023-06 -o "$out/$name"
-echo "$rel" > "$out/$name.release"
-echo "$out/$name: $rel, sha256 $(sha256 "$out/$name")"
+for name in boot.img boot-probe.img; do
+  cmdline=$(val CMDLINE)
+  [[ $name == boot.img ]] || cmdline+=" omamobile.initramfs omamobile.ufs-probe"
+  PYTHONPATH=$mkb python3 "$mkb/mkbootimg.py" --header_version 2 \
+    --kernel "$kernel" --ramdisk "$ramdisk" --dtb "$dtb" --cmdline "$cmdline" \
+    --pagesize "$(val PAGESIZE)" --base "$(val BASE)" --kernel_offset "$(val KERNEL_OFFSET)" \
+    --ramdisk_offset "$(val RAMDISK_OFFSET)" --second_offset "$(val SECOND_OFFSET)" \
+    --tags_offset "$(val TAGS_OFFSET)" --dtb_offset 0x01f00000 \
+    --os_version 11.0.0 --os_patch_level 2023-06 -o "$out/$name"
+  echo "$rel" > "$out/$name.release"
+  echo "$out/$name: $rel, sha256 $(sha256 "$out/$name")"
+done

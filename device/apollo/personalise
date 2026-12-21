@@ -5,6 +5,8 @@
 # showing them. Touches no phone. (tools/install-phone does this on the
 # Pixels, and refuses this phone.)
 #   device/apollo/personalise ROOT.img[.zst] OUTDIR [SSH_PUBLIC_KEY_FILE...]
+# Give an SSH public key: password logins are off, so it is the only way in
+# over USB when the screen or touch doesn't work.
 # RAW=1 keeps the raw image too (device/apollo/vm's ROOT_IMG). The output
 # holds the PIN's hash and the Wi-Fi password: delete it after the install.
 set -euo pipefail
@@ -16,8 +18,11 @@ mkdir -p "$out"
 # The key this build's packages are signed with (its public half): firstboot's
 # "pacman-key --populate" trusts every keyring in the image, and without it
 # pacman refuses the image's own [omamobile] repository
-here=$(cd "$(dirname "$0")/../.." && pwd)/keys/apollo
-[[ -f $here/public.asc && -f $here/fingerprint ]] || die "no $here/public.asc (tools/local-key-init apollo)"
+# (KEY_DIR: where public.asc and fingerprint are; a release carries them)
+here=${KEY_DIR:-$(cd "$(dirname "$0")/../.." && pwd)/keys/apollo}
+[[ -f $here/public.asc && -f $here/fingerprint ]] ||
+  die "no public.asc and fingerprint in $here: take the release's (KEY_DIR=DIR), or keys/apollo of the computer that built the image; a new key would not match it"
+(($# > 0)) || echo "warning: no SSH public key given: if the screen or touch fails, there is no way into the installed system over USB" >&2
 read -rp "User name: " user
 [[ $user =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "lower-case letters, digits, - and _ only"
 read -rsp "PIN (digits, at least 4): " pin; echo
@@ -30,7 +35,7 @@ psk=""
 [[ -z $ssid ]] || { read -rsp "Wi-Fi password: " psk; echo; }
 
 raw=$out/root.img conf=$out/firstboot.conf keys=$out/authorized_keys ring=$out/apollo-local
-trap 'rm -f "$conf" "$keys" "$ring.gpg" "$ring-trusted"; [[ ${RAW:-} == 1 ]] || rm -f "$raw"' EXIT
+trap 'rm -f "$conf" "$keys" "$ring.gpg" "$ring-trusted" "$ring.db" "$ring.db.sig"; [[ ${RAW:-} == 1 ]] || rm -f "$raw"' EXIT
 : > "$keys"
 gpg --batch --yes --dearmor -o "$ring.gpg" "$here/public.asc"
 echo "$(tr -d '[:space:]' < "$here/fingerprint"):4:" > "$ring-trusted"
@@ -47,6 +52,11 @@ echo "$(tr -d '[:space:]' < "$here/fingerprint"):4:" > "$ring-trusted"
 } > "$conf"
 case $src in *.zst) zstd -q -d --sparse -f "$src" -o "$raw" ;; *) cp --sparse=always "$src" "$raw" ;; esac
 [[ $(dumpe2fs -h "$raw" 2>/dev/null | sed -n 's/^Filesystem volume name: *//p') == omamobile-root ]] || die "not an Omamobile root image"
+# the key must be the one the image's own repository is signed with
+# (.tar.gz: omamobile.db is a symlink, which debugfs does not follow)
+debugfs -R "dump /var/lib/omamobile/repo/aarch64/omamobile.db.tar.gz $ring.db" "$raw" 2>/dev/null
+debugfs -R "dump /var/lib/omamobile/repo/aarch64/omamobile.db.tar.gz.sig $ring.db.sig" "$raw" 2>/dev/null
+gpgv --keyring "$(realpath "$ring.gpg")" "$ring.db.sig" "$ring.db" 2>/dev/null || die "the key in $here did not sign this image's packages"
 debugfs -w -f - "$raw" >/dev/null 2>&1 <<D
 rm /etc/omamobile/firstboot.conf
 write "$conf" /etc/omamobile/firstboot.conf

@@ -63,6 +63,8 @@ package() {
   for w in omamobile-fp-shim-apollo.so omamobile-fp-bridge-apollo; do
     if [[ -f $s/prebuilt/$w ]]; then
       install -Dm755 "$s/prebuilt/$w" "$pkgdir/usr/lib/omamobile-apollo/fp/$w"
+    else
+      echo "WARNING: no prebuilt/$w: this package has no fingerprint" >&2
     fi
   done
   install -Dm755 -t "$pkgdir/usr/bin" "$s/bin/apollo-sensors" "$s/bin/apollo-driver" "$s/bin/apollo-proximity" \

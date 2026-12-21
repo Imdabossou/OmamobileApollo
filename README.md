@@ -24,8 +24,8 @@ boot on the phone, so a fault points at one thing:
 | Calls, texts, mobile data, VoLTE, call audio | `apollo-modem enable` (after a checked backup of the modem's partitions) |
 | GPS, with assistance data | the Location tile, or `omamobile-gnss on` |
 | Proximity in calls (ultrasound in the audio DSP, there is no chip) | `apollo-proximity enable` |
-| Fingerprint reader in the power key | `apollo-fingerprint` |
-| Cameras (four sensors, colour from the stock tuning) | `apollo-camera` |
+| Fingerprint reader in the power key | `apollo-fingerprint enable` |
+| Cameras (four sensors, colour from the stock tuning) | `apollo-camera enable` |
 | Sensors, auto-rotate (through the sensor DSP) | `apollo-sensors enable` |
 | Vibration | `apollo-vibration enable` |
 | NFC (a try) | `apollo-nfc enable` |
@@ -49,8 +49,10 @@ on the phone" and "Gates"). In short:
   only `boot` and `userdata` (and Xiaomi's own `vbmeta` only if the bootloader
   refuses our `boot`), never the radio, calibration or bootloader partitions.
 - `fastboot boot boot-probe.img` first: it writes nothing.
-- `device/apollo/personalise ROOT.img.zst OUTDIR` asks for your name, PIN
-  and Wi-Fi at your terminal and writes `userdata.img`.
+- Install from the computer that built the images: only its SSH keys open the
+  rescue shell in `boot-probe.img` and `boot.img`.
+- `device/apollo/personalise ROOT.img.zst OUTDIR SSH_KEY.pub` asks for your
+  name, PIN and Wi-Fi at your terminal and writes `userdata.img`.
 - The way back is Xiaomi's fastboot ROM, V14.0.4.0 or newer, without locking
   the bootloader.
 

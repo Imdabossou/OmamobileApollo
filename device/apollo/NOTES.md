@@ -524,8 +524,19 @@ Take what applies; don't build what it already has.
     tools/build-packages --local apollo --import PKGS packages/libcamera packages/qrtr \
         packages/tqftpserv packages/modemmanager packages/msm-modem-uim-selection \
         packages/81voltd packages/q6voiced packages/hexagonrpc
+    make -C fingerprint -f Makefile.apollo BIONIC=DIR_WITH_BIONIC
     tools/build-packages --local apollo --force packages/omamobile-device-apollo
     KERNEL_OUT=DIR/out tools/build-rootfs --local apollo --allow-missing "mesa vulkan-panfrost"
+
+If build-rootfs says a dependency of `aquamarine` or `hyprland` can't be met,
+Arch Linux ARM moved a library under Omamobile's build (2026-12-20:
+`libdisplay-info` 0.4). Omamobile's pin file is not read for a local build:
+take the old package out of PKGS and the local repository, put Arch Linux
+ARM's rebuild (its signature checked) into `out/apollo/repo/aarch64`, and run
+build-packages, which signs and indexes it.
+
+`build-images` writes `boot.img` and `boot-probe.img` together. Without the
+`make` line (Fingerprint, above) the package warns and has no fingerprint.
 
 Name every package of ours: build-packages skips one already built at its
 version and rebuilds one whose version moved, but a package left off the line
@@ -542,8 +553,12 @@ patches 0058 and 0059) goes over ours (the first 2026-12-20 image went out
 with it). The device package asks for `mesa>=1:26.3`, so an image with the wrong one
 doesn't build.
 
-`device/apollo/personalise ROOT.img.zst OUTDIR` adds the owner's name, PIN and
-Wi-Fi and writes `userdata.img`.
+`device/apollo/personalise ROOT.img.zst OUTDIR SSH_KEY.pub` adds the owner's
+name, PIN, Wi-Fi and SSH key and writes `userdata.img`. Always give the key:
+password logins are off, so without it a dead screen or touch leaves no way in.
+It needs the public half of the key the image's packages are signed with
+(`keys/apollo` here, or `KEY_DIR=` with the release's `public.asc` and
+`fingerprint`).
 
 ## Seen in QEMU (`device/apollo/vm`), never on the phone
 
@@ -583,6 +598,11 @@ between them; ABL picks by board-id.
   write to an EFS stand-in is refused, and so is another phone.
 
 ## First time on the phone
+
+Use the computer that built the images: the initramfs of both lets in only the
+SSH keys in that computer's `~/.ssh/*.pub`. Before unlock day, check that
+`modprobe -n cdc_ncm` works there (after a kernel update it doesn't until a
+restart, and then the phone's USB network never appears).
 
 With the bootloader unlocked and the phone in fastboot:
 

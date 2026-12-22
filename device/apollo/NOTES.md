@@ -604,6 +604,10 @@ SSH keys in that computer's `~/.ssh/*.pub`. Before unlock day, check that
 `modprobe -n cdc_ncm` works there (after a kernel update it doesn't until a
 restart, and then the phone's USB network never appears).
 
+A release's `boot.img` and `boot-probe.img` carry no SSH key at all, so they
+let nobody in over USB and step 3's backup can't be made with them. Build your
+own two from the release's tag (Build, above) on the computer you install from.
+
 With the bootloader unlocked and the phone in fastboot:
 
 1. `fastboot getvar product` must say `apollo`. Anything else: stop.

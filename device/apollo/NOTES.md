@@ -434,6 +434,16 @@ loaded profiles and the active one; if Three UK's isn't active,
   the stock 33 W brick offers PPS (a PD 3.0 PPS charger of 33 W or more
   does); the pump's die temperature scale; an SC8551 pump (some phones) would
   fail to probe, and a NU2105 one is refused (no register map).
+- **Flat battery**: at 3 % the phone powers off cleanly
+  (`UPower.conf.d/50-omamobile-critical.conf`).
+- **Wi-Fi and Bluetooth addresses** (`apollo-addr`, never run on the phone):
+  Xiaomi's Bluetooth firmware holds only a placeholder address, so without one
+  from us the kernel leaves Bluetooth unconfigured (`btmgmt config`). Android
+  reads both from the modem's NV. Write down both from Android's Settings >
+  About phone > Status before unlocking, and put them in
+  `/etc/omamobile-apollo/addresses` as `WIFI=...` and `BT=...`. Without the
+  file, Wi-Fi's comes from persist (`wlan/wlan_mac.bin`, read-only) and
+  Bluetooth gets a private one made from the machine ID.
 - **Charge limit**: the Settings app's Battery page (50 to 100 %), through
   kernel patch 0013: `charge_control_end_threshold` and
   `charge_control_start_threshold` on `pm8150b-charger`. The PMIC has no
@@ -541,7 +551,8 @@ build-packages, which signs and indexes it.
 Name every package of ours: build-packages skips one already built at its
 version and rebuilds one whose version moved, but a package left off the line
 stays at whatever the repo holds. The device package is forced while its
-version doesn't move with its contents. Check the image's MANIFEST against the
+version doesn't move with its contents (bump `version` for a release, or phones
+won't take it as an update). Check the image's MANIFEST against the
 tree's versions before calling it done.
 
 Take `mesa`, `vulkan-panfrost` and `vulkan-mesa-implicit-layers` out of PKGS

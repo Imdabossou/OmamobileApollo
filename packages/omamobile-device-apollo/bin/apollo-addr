@@ -1,0 +1,94 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Give Wi-Fi and Bluetooth the phone's own addresses. The Bluetooth firmware
+# holds only a placeholder, and with no address from the device tree the
+# kernel leaves the controller unconfigured: no Bluetooth at all.
+# Xiaomi's nv_mac reads both from the modem's NV and keeps the Wi-Fi one on
+# persist; the Bluetooth one goes to Android's /data, which this system
+# replaces. So, in this order:
+#   1. /etc/omamobile-apollo/addresses: WIFI=xx:xx:xx:xx:xx:xx and BT=...,
+#      as Android's Settings > About phone > Status shows them
+#   2. Wi-Fi: persist's wlan/wlan_mac.bin, read with debugfs, never mounted;
+#      without one the link keeps the address it has
+#      Bluetooth: a private address made from the machine ID, always the same
+#   apollo-addr wifi IFACE   (udev, before NetworkManager takes the link)
+#   apollo-addr bt hciN      (apollo-bt-addr@.service)
+set -euo pipefail
+CONF=${APOLLO_ADDR_CONF:-/etc/omamobile-apollo/addresses}
+FW=${APOLLO_ADDR_FW:-/usr/bin/omamobile-apollo-firmware}
+NET=${APOLLO_ADDR_NET:-/sys/class/net}
+ID=${APOLLO_ADDR_ID:-/etc/machine-id}
+
+# Lower case, unicast, not all zeros; or nothing
+valid() {
+	local a=${1,,}
+	[[ $a =~ ^[0-9a-f]{2}(:[0-9a-f]{2}){5}$ && $a != 00:00:00:00:00:00 ]] || return 0
+	(((16#${a:0:2} & 1) == 0)) && echo "$a" || true
+}
+
+# An address from the owner's file
+conf() {
+	[[ -r $CONF ]] || return 0
+	local a
+	a=$(valid "$(sed -n "s/^$1=//p" "$CONF" | tail -1 | tr -d '"[:space:]')")
+	[[ -n $a ]] || ! grep -q "^$1=." "$CONF" || echo "$CONF: $1 is not an address, ignored" >&2
+	echo "$a"
+}
+
+# The first address in persist's wlan_mac.bin: NAME=001122AABBCC
+persist_wifi() {
+	local dev a
+	dev=$("$FW" --part persist) || return 0
+	a=$(debugfs -R "cat /wlan/wlan_mac.bin" "$dev" 2>/dev/null | tr -d '\0\r' |
+		sed -nE 's/^[A-Za-z0-9]+=([0-9A-Fa-f]{12})$/\1/p' | head -1) || return 0
+	[[ -n $a ]] || return 0
+	valid "$(sed 's/../&:/g; s/:$//' <<<"$a")"
+}
+
+wifi() {
+	local dev=$1 a up=0
+	a=$(conf WIFI)
+	[[ -n $a ]] || a=$(persist_wifi)
+	[[ -n $a ]] || { echo "$dev: no known address, left as it is" >&2; return 0; }
+	[[ $(<"$NET/$dev/address") != "$a" ]] || return 0
+	(($(<"$NET/$dev/flags") & 1)) && up=1
+	local rc=0
+	ip link set dev "$dev" down && ip link set dev "$dev" address "$a" || rc=1
+	((up == 0)) || ip link set dev "$dev" up || rc=1
+	return "$rc"
+}
+
+bt() {
+	local n=${1#hci} a own=1 out=
+	[[ $n =~ ^[0-9]+$ ]] || { echo "not a controller: $1" >&2; return 1; }
+	a=$(conf BT)
+	if [[ -z $a ]]; then
+		own=0
+		a=$(sha256sum <<<"apollo-bt $(<"$ID")")
+		# shellcheck disable=SC2001
+		a=$(printf '%02x' $(((16#${a:0:2} & 0xfc) | 2)))$(sed 's/../:&/g' <<<"${a:2:10}")
+	fi
+	# The controller answers once its firmware is in: either it has an address
+	# (info) or it waits for one (config)
+	for _ in {1..60}; do
+		out=$(btmgmt --index "$n" config 2>/dev/null || true)
+		if [[ $out =~ missing\ options:[^$'\n']*public-address ]]; then
+			btmgmt --index "$n" public-addr "$a" >/dev/null
+			echo "$1: address set$( ((own)) || echo ' (made from the machine ID)')"
+			return 0
+		fi
+		out=$(btmgmt --index "$n" info 2>/dev/null || true)
+		[[ $out != *"current settings:"* ]] || break
+		sleep "${APOLLO_ADDR_WAIT:-0.5}"
+	done
+	[[ $out == *"current settings:"* ]] || { echo "$1 never finished its setup" >&2; return 1; }
+	# It came up with an address: only the owner's own replaces it
+	((own)) && [[ ${out,,} != *"addr $a"* ]] || return 0
+	btmgmt --index "$n" power off >/dev/null
+	btmgmt --index "$n" public-addr "$a" >/dev/null
+	btmgmt --index "$n" power on >/dev/null
+	echo "$1: address set"
+}
+
+[[ $# == 2 && ( $1 == wifi || $1 == bt ) ]] || { echo "usage: apollo-addr wifi IFACE | bt hciN" >&2; exit 2; }
+"$1" "$2"

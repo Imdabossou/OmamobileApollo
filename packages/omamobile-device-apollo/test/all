@@ -556,5 +556,43 @@ grep -qx 'wifi.powersave=3' NetworkManager/zz-omamobile-wifi-powersave.conf
 grep -q 'usr/lib/systemd/logind.conf.d.*10-omamobile-power-key.conf' PKGBUILD
 grep -q 'usr/lib/systemd/sleep.conf.d.*10-omamobile-apollo.conf' PKGBUILD
 grep -q 'etc/NetworkManager/conf.d.*zz-omamobile-wifi-powersave.conf' PKGBUILD
+[[ $(grep -v '^#' upower-critical.conf) == $'[UPower]\nPercentageAction=3\nCriticalPowerAction=PowerOff' ]]
+grep -q 'etc/UPower/UPower.conf.d/50-omamobile-critical.conf' PKGBUILD
 [[ zz-omamobile-wifi-powersave.conf > omarchy-wifi-powersave.conf ]]
 echo ok power
+
+# Addresses: the owner's file first, then persist (Wi-Fi) or one made from
+# the machine ID (Bluetooth); nothing is changed without a valid address
+bash -n bin/apollo-addr
+t=$(mktemp -d); mkdir -p "$t/bin" "$t/net/wlan0"
+printf '#!/bin/sh\necho "ip $*" >>"%s/log"\n' "$t" >"$t/bin/ip"
+printf '#!/bin/sh\ncat "%s/persist" 2>/dev/null\n' "$t" >"$t/bin/debugfs"
+printf '#!/bin/sh\necho /dev/null\n' >"$t/fw"
+cat >"$t/bin/btmgmt" <<STUB
+#!/bin/sh
+case "\$3" in
+config) [ -e "$t/unconf" ] && printf 'hci0:\tUnconfigured controller\n\tmissing options: public-address \n'; exit 0;;
+info) [ -e "$t/up" ] && printf 'hci0:\tPrimary controller\n\taddr 02:00:00:00:00:e1 version 11\n\tcurrent settings: powered\n'; exit 0;;
+esac
+echo "btmgmt \$*" >>"$t/log"
+STUB
+chmod +x "$t/fw" "$t"/bin/*
+echo 02:00:00:00:00:a1 >"$t/net/wlan0/address"; echo 0x1003 >"$t/net/wlan0/flags"
+echo 0123456789abcdef0123456789abcdef >"$t/id"
+ad() { : >"$t/log"; PATH=$t/bin:$PATH APOLLO_ADDR_CONF=$t/conf APOLLO_ADDR_FW=$t/fw APOLLO_ADDR_NET=$t/net APOLLO_ADDR_ID=$t/id APOLLO_ADDR_WAIT=0 bin/apollo-addr "$@" >"$t/out" 2>&1; }
+ad wifi wlan0; [[ ! -s $t/log ]]                       # nothing known: left alone
+printf 'wlan0=0200000000B1\nEND\n' >"$t/persist"
+ad wifi wlan0; [[ $(<"$t/log") == $'ip link set dev wlan0 down\nip link set dev wlan0 address 02:00:00:00:00:b1\nip link set dev wlan0 up' ]]
+echo 02:00:00:00:00:b1 >"$t/net/wlan0/address"; ad wifi wlan0; [[ ! -s $t/log ]]   # already right
+for bad in wlan0=000000000000 wlan0=01CF12345678 wlan0=A4CF; do echo "$bad" >"$t/persist"; ad wifi wlan0; [[ ! -s $t/log ]]; done
+touch "$t/unconf"; ad bt hci0; a=$(sed -n 's/.*public-addr //p' "$t/log"); [[ $a =~ ^.[26ae](:[0-9a-f]{2}){5}$ ]]
+ad bt hci0; [[ $(sed -n 's/.*public-addr //p' "$t/log") == "$a" ]]                   # the same every boot
+printf 'WIFI=02:00:00:00:00:C1\nBT=02:00:00:00:00:D1\n' >"$t/conf"
+ad wifi wlan0; grep -q 'address 02:00:00:00:00:c1' "$t/log"
+ad bt hci0; [[ $(<"$t/log") == 'btmgmt --index 0 public-addr 02:00:00:00:00:d1' ]]
+rm "$t/unconf"; touch "$t/up"; ad bt hci0; [[ $(grep -c . "$t/log") == 3 ]]            # another address: replaced
+echo BT=02:00:00:00:00:e1 >"$t/conf"; ad bt hci0; [[ ! -s $t/log ]]
+echo BT=nonsense >"$t/conf"; ad bt hci0; [[ ! -s $t/log ]]; grep -q 'BT is not an address' "$t/out"
+rm "$t/up"; ! ad bt hci0; grep -q 'never finished' "$t/out"
+rm -r "$t"
+echo ok addresses

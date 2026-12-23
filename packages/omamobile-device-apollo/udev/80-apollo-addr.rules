@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: MIT
+# The phone's own Wi-Fi and Bluetooth addresses (apollo-addr). $name, not %k:
+# 80-net-setup-link has renamed the link by the time RUN runs. DEVTYPE host:
+# a Bluetooth connection is in the same subsystem.
+ACTION=="add", SUBSYSTEM=="net", ENV{DEVTYPE}=="wlan", DRIVERS=="ath11k_pci", RUN+="/usr/lib/omamobile-apollo/apollo-addr wifi $name"
+ACTION=="add", SUBSYSTEM=="bluetooth", KERNEL=="hci[0-9]*", ENV{DEVTYPE}=="host", DRIVERS=="hci_uart_qca", TAG+="systemd", ENV{SYSTEMD_WANTS}+="apollo-bt-addr@%k.service"

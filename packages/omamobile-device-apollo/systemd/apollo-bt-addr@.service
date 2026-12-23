@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+# Started by 80-apollo-addr.rules. A service, because udev's sandbox has no
+# Bluetooth sockets.
+[Unit]
+Description=Set the Bluetooth address of %i
+Before=bluetooth.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omamobile-apollo/apollo-addr bt %i

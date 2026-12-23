@@ -10,6 +10,28 @@ Sources:
 - `P/`: postmarketOS pmaports `device/testing` (2026-10-21).
 - `G/`: Google's GPL kernel for this phone, `android-gs-shusky-6.1-android16` ([source.android.com: Build Pixel kernels](https://source.android.com/docs/setup/build/building-pixel-kernels)).
 
+## 2026-12-13 and 2026-12-20: the first GNSS fixes
+
+Lef's phone (the Kioxia unit), slot B. Started by hand each time, on local test kernels with the bus and receiver nodes switched on by the overlays from [#1111](https://github.com/omamobile/omamobile/pull/1111) (`gnss-bus-test`, `gnss-test`; `pmic-2` was already on through the sensor rails of [kernel #313](https://github.com/omamobile/linux-omamobile/pull/313)). The driver is the tree's `bcm4775x-gnss`, blacklisted and loaded with `modprobe`. `lhd`, `gpsd` and the chip's patch come from the owner's factory image, through `omamobile-gnss`'s vendor chroot. Positions are not recorded here or in any log I share.
+
+- **The driver and the chip** [V] (2026-12-13): the bus came up as `spi1` (Google's `spi_21`), the driver bound with the rails off, and opening `/dev/ttyBCM` powered the chip. SPI frames went both ways, the patch loaded, and the chip answered its version request and reported `ESW:READY`.
+- **First fix** [V] (2026-12-13 13:34, outdoors, a hand run of the vendor stack without the package's service): about 3.5 min after the start of the watch, 6 satellites at the fix. It held until I stopped it at 13:42, 445 reports, with 15 satellites at the end. SoC 45 to 47 °C. The kernel was that day's local `...huskyall2-g22c90e907b8b`, from my boot log of that day; it doesn't have the SPI patch named below.
+- **A fix through the package** [V] (2026-12-20 15:15, at the window, Wi-Fi on, screen off): `omamobile-gnss` 0.2.16-1, a local build with husky's receiver added. Cold start with the time and the orbit download (LTO) given: first fix in 23.8 s, 14 satellites used, SoC at most 54 °C. One run. The kernel was a local test build, not a published one: release `7.3.0-rc6-omamobile-push1-huskyall4-g54943f75538a`, on upstream as of 2026-12-06 (0a57931eb8), with my open and local work on top: the zuma AoC series ([#313](https://github.com/omamobile/linux-omamobile/pull/313)) and its sound card, the fingerprint node ([#314](https://github.com/omamobile/linux-omamobile/pull/314)), the panel's local high brightness mode ([#352](https://github.com/omamobile/linux-omamobile/pull/352)), the gauge model ([#301](https://github.com/omamobile/linux-omamobile/pull/301), since merged), charger, gauge and USB-C host changes, NFC and Wi-Fi (P2P, firmware reset) fixes, and an SPI patch that polls the RX FIFO when the interrupt is late (32941004b2a2, not in a PR). Test overlays on top: NFC, MFC, MIF devfreq, the ATL gauge model, thermal trips, the AoC sound card, the fingerprint sensor and the GNSS nodes. That boot also had the modem test device tree and `cpif.ko`; the modem had been stopped a few minutes before.
+- **It doesn't start offline** [V] (2026-12-20 14:43): with no internet the start waited on a DNS lookup for the orbit server for over 70 s, until I stopped it, and `lhd` and `gpsd` never ran. The lookup has no time limit in main's package either. A 3 s limit is built, not run on the phone.
+- **What main lacks**: the nodes are disabled in `zuma-husky.dts`, and main's `omamobile-gnss-start` looks only for the Pixel 7 Pro's SPI5, so on husky it stops with nothing to do.
+- **Not tested**: a start at boot, a fix without assistance through the package, SUPL, how accurate the position is, and GNSS across a sleep.
+- **What the matrix takes from this**: it works by hand and isn't on by default, so GNSS moves from no to testing.
+
+## 2026-12-16: the gauge model is merged, and what the gauge reads on Lef's phone
+
+[Kernel #301](https://github.com/omamobile/linux-omamobile/pull/301), Google's ATL battery model in `zuma-husky.dts`, merged on 2026-12-16 (59e340b4909b). It is not in a release kernel yet: the newest tag is `kernel-2026.11.24`, and the merge is after it.
+
+- **The model loading from the board file** [V] (2026-11-27, @gitColinX's 8 Pro, [his boot](https://github.com/omamobile/omamobile/issues/761#issuecomment-7224556155)): his kernel with only the DTB of #301's commit at the time (`bff88678d742`) added, no overlays. The gauge's Status read 0002 before and 0000 after. The log has `battery model loaded (DesignCap 0x9cf, TaskPeriod 0x2d00)`, `charge_full_design` reads 5022000, and the temperature reading went from 22 °C to 32 °C. The percentage went from 99 % the night before to 90 %. He then logged [a charge from 10 %](https://github.com/omamobile/omamobile/issues/761#issuecomment-7252820056): it stopped at about 80 % and stayed there for about 12 hours, which he can't explain, and after a replug and a second top-up it reached 90 % at 4.327 V.
+- **Lef's phone** [V] (the Kioxia unit, slot B). The kernel was a local test build, not a published one: release `7.3.0-rc6-omamobile-push1-huskyall4-g54943f75538a`, on upstream as of 2026-12-06 (0a57931eb8), with my open and local work on top: the zuma AoC series ([#313](https://github.com/omamobile/linux-omamobile/pull/313)) and its sound card, the fingerprint node ([#314](https://github.com/omamobile/linux-omamobile/pull/314)), the panel's local high brightness mode ([#352](https://github.com/omamobile/linux-omamobile/pull/352)), the gauge model ([#301](https://github.com/omamobile/linux-omamobile/pull/301), since merged), charger, gauge and USB-C host changes, NFC and Wi-Fi (P2P, firmware reset) fixes, and an SPI patch that polls the RX FIFO when the interrupt is late (32941004b2a2, not in a PR). Test overlays on top: NFC, MFC, MIF devfreq, the ATL gauge model, thermal trips, the AoC sound card, the fingerprint sensor and the GNSS nodes. So the model is in that device tree twice, from #301 and from the overlay, with the same data. On 2026-12-14: 61 %, 3.997 V, 34.0 °C, `charge_full_design` 5022 mAh, `charge_full` 5016 mAh. On 2026-12-16: 85 %, 4.293 V, 29.8 °C, `charge_full` 4980 mAh, `cycle_count` 3. The gauge driver and its bus come up on their own.
+- **What Lef's phone doesn't show**: the load itself from #301. On 2026-11-26 a DTB with #301 booted here, but the gauge had had no power-on reset, so nothing loaded. The model has been in the gauge since the overlay loaded it in November, or was loaded again since; which one wasn't checked.
+- **How right the percentage is** isn't known. 4.316 V read 92 % on 2026-11-14 and 4.293 V read 85 % on 2026-12-16, on the same phone, and no charge has been measured against it. A logged discharge would settle it.
+- **What the matrix takes from this**: the model is no longer missing from the tree, so the cell says what is still open, a release kernel with #301 in it and a check of the percentage. Battery stays partial.
+
 ## 2026-11-27 and 2026-12-05: GPU DVFS and the session on Lef's phone
 
 Lef's phone (the Kioxia unit), slot B. The kernel was a local test build, not the published `omamobile`: release `7.3.0-rc6-omamobile-push1-g12ca2feedf92` (the GPU parts are the merged [kernel #157](https://github.com/omamobile/linux-omamobile/pull/157) and [#158](https://github.com/omamobile/linux-omamobile/pull/158)), `mesa 1:26.2.4-1.4`, `hyprland 0.57.0-3.3`.
@@ -29,6 +51,77 @@ Lef's phone (the Kioxia unit), slot B. The kernel was a local test build, not th
 - **A replug with the switch open** [V] (2026-11-26 10:37, the phone's journal of that boot, saved after the restart below; same release): when VBUS came back the rescue read USBSW_CTRL 0x00, logged `VBUS valid, USBSW_CTRL 0x00: closing the data switch`, and the switch read 0x09 after. The UDC state read `configured` the whole time, even with the cable out, so it says nothing about the link here, and whether SSH came back over USB was not recorded.
 - **A replug the rescue can't get out of** [V] (2026-11-26, the same saved journal): after an unplug at 20:44:58, VBUS came back at 20:45:09 with the switch closed (0x09) and the UDC in `default`. The desktop logged "unable to enumerate USB device" on each try (that host log wasn't saved). Two more replugs (20:48, 20:59) left it in `default` (the last read was at 20:59:29), until the phone was restarted at 21:12. The rescue on main only looks at the switch and VBUS, so nothing on main handles this. #1107's third commit reconnects the gadget through the UDC's `soft_connect`. That write was tried by hand once, at 21:14, after the restart and on a working link: the UDC went to `not attached` and back to `configured`, and the desktop enumerated the phone again. It has never run on a gadget stuck in `default`, and #1107's reconnect hasn't met a real stuck plug yet.
 - **What the matrix takes from this**: Storage is on by default (the guard in the initramfs, the udev rule in the device package; CONTRIBUTING §3.2). On this phone the guard held in the U2 probe (only the six allowlisted partitions writable, `/dev/sda` removed) and the guard row of `tools/phone-smoke` passed on a signed development-channel install made with `tools/install-phone` (U4), both on [2026-10-31](#2026-10-31-a-second-phone-kioxia-256-gb-ufs-40); on the published kernel the same row passed on Brett's phone ([2026-11-13](#2026-11-13-display-gpu-and-cpu-dvfs-on-merged-omamobile)); and the partition-by-partition check above ran on a local test kernel. So Storage moves to works. USB net stays testing: the replugs above ran the udev-event rescue, not main's, and the stuck plug is what #1107 is for. It moves once #1107 is merged and a replug has run on main's package.
+
+## 2026-11-21: power off with the RTC fix, and upower at a critical battery
+
+Colin's phone, `omamobile` at `d832a9890f63` (`7.3.0-rc6-omamobile-push1-gd832a9890f63`), the
+last commit of [linux-omamobile#262](https://github.com/omamobile/linux-omamobile/pull/262)
+and nothing after it: built in WSL, written to slot B with `bin/omamobile flash`, modules
+from `bin/omamobile modules-push`. The device tree, `dtbo`, `init_boot` and `vendor_boot`
+images are byte for byte the ones of `82f31d3a7`, which the phone ran before. Slot B read 2
+tries before each run and was never marked successful; every start from off spent one.
+
+- **The precondition** [V]: the RTC regmap (`firmware:power-management:pmic-1-rtc`) reads
+  `0x02` `0e` and `0x03` `0f` on `82f31d3a7` (2026-11-20) and again on this kernel after every
+  start. The bootloader arms WTSR at every start and the kernel clears it only at power off,
+  so these bytes do not show the fix.
+- **Power off by hand, cable out** [V]: `systemctl poweroff` over Wi-Fi at 14:59:50 (MST).
+  The journal ends at 14:59:56 and `journalctl --list-boots` has no boot until Power was held
+  at 16:04:20, 1 h 4 min later.
+- **Power off by upower, cable out** [V]: a runtime-only upower config in `/run`: the drop-in's
+  two settings, then a later file with `PercentageLow=99`, `PercentageCritical=98` and
+  `PercentageAction=97`, so only `CriticalPowerAction=PowerOff` is the drop-in's and its `3`
+  did not act (`/etc` untouched). The phone was at 100 % and the cable was pulled. The last
+  read before was 98 % at 17:25:14 and the first after the restart was 97 %; at 17:25:41
+  logind logged `poweroff requested from client PID … ('upowerd')`, then "The system will
+  power off now!", and the journal stopped at 17:25:43. The phone was dark and did not answer;
+  the next boot is at 17:46:38, when Power was held (21 min). `GetCriticalAction` read
+  `PowerOff` while the config was armed and `Sleep` again after that start.
+- **upower reads percentages as whole numbers** [V, source and this unit]: upower 1.91.5's
+  `up_config_get_double()` (`src/up-config.c`) keeps the value in an `int`. A first run with
+  99.8, 99.5 and 99.0 read as 99, 99 and 99, which are not descending, so upower reset all
+  three to 20, 5 and 2 and the warning level stayed `none` at 99 %. With 99, 98 and 97 it read
+  `low` at 99 %, `critical` at 98 % and acted at 97 %. The drop-in's 3 is a whole number.
+- **The package on the phone** [V]: built on the phone from this change with
+  `tools/phone-install-package` and installed with `pacman -U` (0.1.16 to 0.1.22; the only
+  other change in that range that installs files is the `omarchy-trace` Plymouth theme, #945
+  for #266, installed but not the active theme). The drop-in is the committed file byte for
+  byte, `pacman -Qkk` reports 0 altered files, and `GetCriticalAction` read `Sleep` before and
+  `PowerOff` after `systemctl restart upower`. The phone was not restarted.
+- **The kernel check** [V for the read, 2026-11-24; the unit not run on the phone]: Derek
+  asked on #997 for the package to check the running kernel, since 8 Pro owners flash their
+  own. linux-omamobile#262 adds no log line, sysfs file or module parameter, and its files are
+  built in. Its first commit widens the RTC regmap's write table from `CTRL..UPDATE` to
+  `CTRL..WTSR`, and `regmap_access_show()` prints that from the driver's tables, reading no
+  PMIC register. On this kernel, `head -8` of
+  `/sys/kernel/debug/regmap/firmware:power-management:pmic-1-rtc/access` read `y y y n` for
+  00 to 03, `y n y n` for 04 and 05, `y y y n` for 06 and 07 (28 lines). Without the commit 02
+  and 03 read `y n y n` (from the source, not seen on a phone). 0.1.39's
+  `omamobile-upower-critical` places the drop-in only when 02 and 03 are writable, and
+  removes it on any other answer.
+- **upower acts on the battery's own reading** [V for the reading, not tested at 3 %]: the
+  charger driver is blacklisted, so upower sees only the battery. With the cable in at full
+  charge the battery read `Discharging` at times, with the current within 7 mA of zero (the
+  watcher log, 17:04 to 17:09). So on a weak port at 3 % this file could power the phone off
+  while it is plugged in, as the 7 Pro's would (device/cheetah/SUSPEND-PLAN.md 6.6).
+- **A real 3 %** [V, the phone's journal; added 2026-12-04]: with this kernel and 0.1.22's
+  drop-in, upower powered the phone off at 3 % three times: 2026-11-26 09:14, before the
+  battery model (it stayed off until it was plugged in, 2 h 29 min later), and 2026-11-27
+  23:15 and 2026-11-29 20:50, with the ATL model from
+  [linux-omamobile#301](https://github.com/omamobile/linux-omamobile/pull/301). Each time
+  logind logged `poweroff requested from client … ('upowerd')` and systemd powered off
+  cleanly.
+- **An upgrade to a version without the gate** [V, the phone; added 2026-12-21]: this phone
+  had 0.1.25 of this change from `tools/phone-install-package` (2026-12-05), then
+  `omarchy update` on 2026-12-18 installed the repository's 0.1.32, which has no gate. pacman
+  kept the `/etc` copy (no package owns it, and the hook ran only on Remove), and the gate,
+  its unit and the hook were gone. upower powered the phone off at 3 % on 2026-12-19 05:47 and
+  2026-12-20 11:12, which is right on this kernel, but on one without linux-omamobile#262 that
+  copy is the restart loop the gate is for. So the hook runs on Upgrade too.
+- **Not tested:** this file on a kernel without linux-omamobile#262 (the restart at 3 % is
+  expected from #578, not run); power off with the cable in on this unit (Somnius ran it for
+  linux-omamobile#262); what plugging in the off phone does (the 7 Pro starts a dark
+  charging boot for that, `omamobile-charger.target`; husky has none); akita and tegu.
 
 ## 2026-11-18: the torch tile and a held volume key, the third phone
 

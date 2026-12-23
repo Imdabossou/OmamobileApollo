@@ -9,5 +9,8 @@ logs/
 __pycache__/
 *.pyc
 
+# Review rounds and worktrees (tools/review-round)
+.worktrees/
+
 # Local working files (stock ROMs, flash images, kernel trees, test VMs)
 /apollo-build-files/

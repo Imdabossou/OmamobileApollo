@@ -179,7 +179,7 @@ A note for UI authors: the charger power supply says `Charging` (fast charge) wh
 
 ### 7.1 What stock does, decoded, and a first safe step (a proposal, nothing implemented)
 
-Read-only research on Google's stock husky device tree (the MP overlay, capacity 0x1356 = 4950 mAh) and Google's GPL charger sources (shusky `bms` repository). The decoded tables were recomputed independently and match.
+Read-only research on Google's stock husky device tree (the MP overlay, capacity 0x1356 = 4950 mAh) and Google's GPL charger sources (shusky `bms` repository). The table is `google,chg-cc-limits` from `zuma-husky-battery.dtsi`; its 46 to 48 and 48 to 55 C rows were wrong here until 2026-12-23 (#761).
 
 Stock's profile (`google,chg-temp-limits`, `google,chg-cv-limits`, `google,chg-cc-limits`; the current limits are percent of the 4950 mAh capacity). Bands 0 to 10, 10 to 20, 20 to 42, 42 to 46, 46 to 48 and 48 to 55 C; voltage tiers 4.20, 4.30, 4.35 and 4.48 V (`fv-max-uv` is 4.48 V):
 
@@ -189,8 +189,8 @@ Stock's profile (`google,chg-temp-limits`, `google,chg-cv-limits`, `google,chg-c
 | 10 to 20 | 3465 mA (0.7 C) | 1485 mA | 1485 mA | 1485 mA |
 | 20 to 42 | 5940 mA (1.2 C) | 5940 mA | 5940 mA | 2475 mA (0.5 C) |
 | 42 to 46 | 4950 mA (1.0 C) | 4950 mA | 4950 mA | 2475 mA |
-| 46 to 48 | 2475 mA | 2475 mA | 2475 mA | no charge |
-| 48 to 55 | no charge | 1485 mA | no charge | no charge |
+| 46 to 48 | 2475 mA | 2475 mA | no charge | no charge |
+| 48 to 55 | 1485 mA | no charge | no charge | no charge |
 
 Adaptive charging by cycle count lowers the 20 to 42 C row from 120 % to 110 % at 300 cycles and 100 % at 1000. The battery defender starts after 21,600 s at 35 C or more and above 4.270 V, drains to 80 %, recharges at 4.250 V and 79 %, and resumes at 29 C or below.
 
@@ -200,7 +200,7 @@ The PCA9468 (0x57) is a 2:1 direct charger fed by USB-PD PPS (10.5 V maximum, 3 
 
 Input limit: the charger's `CHGIN_ILIM` code is 0x04 plus (uA minus 125,000) divided by 25,000. Stock votes 500 mA (USB 2) or 900 mA (USB 3) for a standard port and 1.5 A for a charging port after BC1.2 detection, and whatever the contract says for PD. Our 500 and 900 mA are the no-advertisement defaults; without BC1.2 or PD a higher limit on a plain 5 V source would be a guess.
 
-A proposal for review, not implemented: keep the 4.20 V float, and band the current by temperature, for example 0.3 C at 0 to 10 C, 0.5 C at 10 to 20 C, 0.5 C or at most 0.7 C at 20 to 42 C, 0.5 C at 42 to 46 C, 0.3 C at 46 to 48 C, and no charge outside 0 to 48 C. Not to be raised without a review: the float above 4.2 V (it needs the tier switching, full detection, recharge logic, adaptive charging and the defender), the current above 0.7 C, the input limit beyond what the port advertises, and stock's odd 48 to 55 C row. Putting such a table in the driver is a kernel change (its table is hard-coded) for a later PR.
+A proposal for review, not implemented: keep the 4.20 V float, and band the current by temperature, for example 0.3 C at 0 to 10 C, 0.5 C at 10 to 20 C, 0.5 C or at most 0.7 C at 20 to 42 C, 0.5 C at 42 to 46 C, 0.3 C at 46 to 48 C, and no charge outside 0 to 48 C. Not to be raised without a review: the float above 4.2 V (it needs the tier switching, full detection, recharge logic, adaptive charging and the defender), the current above 0.7 C, the input limit beyond what the port advertises, and charging at 48 to 55 C, which stock does at 0.3 C up to 4.20 V. Putting such a table in the driver is a kernel change (its table is hard-coded) for a later PR.
 
 ## 8. USB link lost after an unplug
 

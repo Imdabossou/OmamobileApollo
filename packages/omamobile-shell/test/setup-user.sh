@@ -351,6 +351,18 @@ grep -cx 'local omarchy_gdk_scale = 2' "$h9/.config/hypr/monitors.lua" >/dev/nul
 grep -cx -- --force-device-scale-factor=0.70 "$h9/.config/grok-bot-flags.conf" >/dev/null || fail "Grok Bot's factor on the 9a (405 px) is 0.70"
 pass "the Pixel 9a's scale: 8 / 3, GDK_SCALE left at 2, Grok Bot at 0.70"
 
+# The Mi 10T Pro: 2.4 (450x1000 logical), known by its model
+ha0=$t/apollo; mkdir -p "$ha0/.config/hypr" "$ha0/.config/omarchy/extensions" "$t/dt-apollo"
+printf 'qcom,kona-mtp\0qcom,kona\0qcom,mtp\0' >"$t/dt-apollo/compatible"
+printf 'Qualcomm Technologies, Inc. xiaomi apollo\0' >"$t/dt-apollo/model"
+cp "$H"/.config/hypr/{looknfeel,autostart}.lua "$ha0/.config/hypr/"
+printf 'local omarchy_gdk_scale = 2\nlocal omarchy_monitor_scale = "auto"\n' >"$ha0/.config/hypr/monitors.lua"
+RUN_HOME=$ha0 RUN_DT=$t/dt-apollo RUN_DRM=$t/drm-1080x2400 run
+grep -cx 'local omarchy_monitor_scale = 2.4' "$ha0/.config/hypr/monitors.lua" >/dev/null || fail "the Mi 10T Pro's monitor scale is 2.4"
+grep -cx 'local omarchy_gdk_scale = 2' "$ha0/.config/hypr/monitors.lua" >/dev/null || fail "the Mi 10T Pro's GDK_SCALE stays 2"
+grep -cx -- --force-device-scale-factor=0.77 "$ha0/.config/electron-flags.conf" >/dev/null || fail "Electron's factor on the Mi 10T Pro (450 px) is 0.77"
+pass "the Mi 10T Pro's scale: 2.4, GDK_SCALE left at 2, Electron apps at 0.77"
+
 # Grok Bot's factor follows the panel: 0.62 for a 1080 px panel at scale 3
 # (360 px); no geometry defers only scale, keeping Chromium's other defaults
 for c in 1080x2400:0.62; do

@@ -696,3 +696,22 @@ Also:
     /proc/sysrq-trigger` (a crash on purpose) restarts the phone in about 10 s,
     and the crash log is in `/var/lib/systemd/pstore`
 13. Battery (Battery check list under Daily use)
+
+## Screen scale
+
+- 2.4, so 450x1000 logical. At the shell's usual 3 the 1080 px panel is only
+  360 wide and desktop apps run off the right edge. The camera-hole inset in
+  `bar-cutout.json` is in logical px: 60 at 2.4 (144 px on the panel).
+- Electron apps get `--force-device-scale-factor=0.77` from
+  `~/.config/electron-flags.conf` (584 px wide). Vesktop also has a minimum
+  window size of its own; `"disableMinSize": true` in its `settings.json`
+  turns that off.
+- Thunderbird has a system policy, `layout.css.devPixelsPerPx` 1.8 (600 px).
+
+## Vibration
+
+- Kernel patch 0023. When the motor was slow to stop, the driver reset the
+  AW8697 and left it with no registers set and no waveform, so every later
+  vibration was a loud scratchy noise until a restart (seen 2026-12-24 after
+  an hour of typing). It now forces standby, and reloads after any reset. Why
+  the motor was slow that once isn't known.

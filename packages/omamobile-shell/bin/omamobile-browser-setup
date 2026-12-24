@@ -219,7 +219,7 @@ def configure(path, factor, done, program):
     if marker.exists():
         return
     if not chromium and factor is None:
-        return  # Grok has only a geometry-dependent scale default.
+        return  # Grok and Electron have only a geometry-dependent scale default.
     defaults_marker = done / "omamobile-browser-defaults-chromium"
     before = path.read_text() if path.exists() else ""
     flags = parse_flags(before)
@@ -261,7 +261,9 @@ def configure(path, factor, done, program):
 def main():
     config = Path.home() / ".config"
     done = Path.home() / ".local/state/omarchy/done"
-    programs = (("chromium", "chromium-flags.conf"), ("grok-bot", "grok-bot-flags.conf"))
+    # electron-flags.conf is what Arch's Electron launchers read, so every
+    # packaged Electron app gets the same fit.
+    programs = (("chromium", "chromium-flags.conf"), ("grok-bot", "grok-bot-flags.conf"), ("electron", "electron-flags.conf"))
     sysapps = Path(os.environ.get("OMAMOBILE_SYSTEM_APPLICATIONS") or "/usr/share/applications")
     onepassword_src = sysapps / "1password.desktop"
     need_onepassword = onepassword_src.is_file() and not (done / "omamobile-browser-fit-1password").exists()

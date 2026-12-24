@@ -8,6 +8,20 @@ for f in bin/apollo-amp-tune bin/apollo-speaker-cal bin/apollo-rtc bin/apollo-dr
 for f in bin/apollo-modem bin/apollo-sensors bin/apollo-fingerprint; do bash -n "$f"; done
 python3 -I -m py_compile bin/apollo-efs-sync bin/apollo-qrtr-seq bin/apollo-voicecal 2>&1 && rm -rf bin/__pycache__
 echo ok scripts
+# the phone's name: the sku tells the Pro, an owner's own lines stay
+t=$(mktemp -d)
+echo 'a=b androidboot.product.hardware.sku=pro c' >"$t/pro"; echo 'a=b' >"$t/plain"
+printf 'HARDWARE_MODEL="Mine"\n' >"$t/own"
+APOLLO_CMDLINE=$t/pro APOLLO_MACHINE_INFO=$t/a sh bin/apollo-identity
+APOLLO_CMDLINE=$t/pro APOLLO_MACHINE_INFO=$t/a sh bin/apollo-identity
+APOLLO_CMDLINE=$t/plain APOLLO_MACHINE_INFO=$t/b sh bin/apollo-identity
+APOLLO_CMDLINE=$t/pro APOLLO_MACHINE_INFO=$t/own sh bin/apollo-identity
+[[ $(<"$t/a") == $'HARDWARE_VENDOR="Xiaomi"\nHARDWARE_MODEL="Mi 10T Pro"' ]]
+[[ $(<"$t/b") == $'HARDWARE_VENDOR="Xiaomi"\nHARDWARE_MODEL="Mi 10T"' ]]
+[[ $(<"$t/own") == $'HARDWARE_MODEL="Mine"\nHARDWARE_VENDOR="Xiaomi"' ]]
+grep -q 'for w in .*apollo-identity' PKGBUILD
+rm -rf "$t"
+echo ok identity
 python3 -I - bin/omamobile-apollo-firmware <<'PY'
 import gzip, hashlib, importlib.machinery, importlib.util, io, struct, sys
 sys.dont_write_bytecode = True
@@ -80,7 +94,10 @@ grep -q 'cp -R "$tmp/registry/registry/." "$ROOT.new/sensors/registry/"' bin/apo
 grep -q 'audio.format = "S16LE"' wireplumber/51-apollo-pcm-format.conf
 grep -qF '~alsa_(input|output).platform-sound.*' wireplumber/51-apollo-pcm-format.conf
 # the clock clear of the front camera's hole
-python3 -c 'import json; assert json.load(open("bar-cutout.json")) == {"left": 48}'
+python3 -c 'import json; assert json.load(open("bar-cutout.json")) == {"left": 60}'
+# Thunderbird drawn smaller, as a default the owner can change
+python3 -c 'import json; p = json.load(open("thunderbird/policies.json"))["policies"]["Preferences"]["layout.css.devPixelsPerPx"]; assert p == {"Value": "1.8", "Status": "default"}'
+grep -q 'thunderbird/policies.json" "$pkgdir/etc/thunderbird/policies/policies.json"' PKGBUILD
 grep -q 'bar-cutout.json" "$pkgdir/usr/share/omamobile/shell/bar-cutout.json"' PKGBUILD
 grep -q 'wireplumber.conf.d.*wireplumber/\*.conf' PKGBUILD
 # the cameras: one main, one ultra-wide, one front, and room for their buffers

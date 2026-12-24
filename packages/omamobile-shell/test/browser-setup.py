@@ -194,7 +194,7 @@ class BrowserSetupTest(unittest.TestCase):
         self.assertFalse(self.done.exists())
 
     def test_later_logins_start_no_process(self):
-        self.mark('browser-fit-chromium', 'browser-fit-grok-bot')
+        self.mark('browser-fit-chromium', 'browser-fit-grok-bot', 'browser-fit-electron')
         with patch.dict(os.environ, {'HOME': str(self.root), 'XDG_STATE_HOME': str(self.root / 'other-state'), 'XDG_CONFIG_HOME': str(self.root / 'other-config')}), patch.object(M.subprocess, 'run') as run:
             M.main()
             run.assert_not_called()

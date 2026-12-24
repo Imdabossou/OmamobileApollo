@@ -189,20 +189,25 @@ Item {
     }
   }
 
-  // A keyboard this plugin showed (KeyboardModel.js has why it matters) is
-  // put away when the home screen comes up, as a text field's keyboard is.
+  // A keyboard is put away when the home screen comes up, whoever showed it;
+  // one this plugin showed also whenever home is up (KeyboardModel.js).
   property bool shownByHand: false
   readonly property bool homeOnScreen: KeyboardModel.homeOnScreen(Hyprland.focusedWorkspace)
+  property real homeSince: 0
   function checkHome() {
-    if (!KeyboardModel.shouldHide(shownByHand, oskOpen, homeOnScreen)) return
-    console.log("omamobile.keyboard: home screen up, hiding the keyboard shown by hand")
+    if (!KeyboardModel.shouldHide(shownByHand, oskOpen, homeOnScreen)
+        && !KeyboardModel.hideOnArrival(homeOnScreen, oskOpen, Date.now() - homeSince)) return
+    console.log("omamobile.keyboard: home screen up, hiding the keyboard")
     setVisible(false)
   }
   onOskOpenChanged: {
     shownByHand = KeyboardModel.shownByHandAfter(shownByHand, oskOpen)
     checkHome()
   }
-  onHomeOnScreenChanged: checkHome()
+  onHomeOnScreenChanged: {
+    if (homeOnScreen) homeSince = Date.now()
+    checkHome()
+  }
 
   Process {
     id: oskWatch

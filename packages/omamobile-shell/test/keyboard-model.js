@@ -11,10 +11,11 @@ const test = (name, fn) => tests.push([name, fn])
 // What Keyboard.qml does, step by step, with squeekboard's answers.
 function plugin() {
   const p = { shownByHand: false, oskOpen: false, home: false, calls: [] }
-  p.check = () => { if (M.shouldHide(p.shownByHand, p.oskOpen, p.home)) p.setVisible(false) }
+  p.now = 10000; p.homeSince = 0
+  p.check = () => { if (M.shouldHide(p.shownByHand, p.oskOpen, p.home) || M.hideOnArrival(p.home, p.oskOpen, p.now - p.homeSince)) p.setVisible(false) }
   p.setVisible = (v) => { p.shownByHand = v; p.calls.push(v) }
   p.report = (v) => { p.oskOpen = v; p.shownByHand = M.shownByHandAfter(p.shownByHand, v); p.check() }
-  p.goHome = (h) => { p.home = h; p.check() }
+  p.goHome = (h) => { p.home = h; if (h) p.homeSince = p.now; p.check() }
   return p
 }
 
@@ -41,10 +42,26 @@ test("the order doesn't matter: shown by hand just after home came up", () => {
   assert.deepStrictEqual(p.calls, [true, false])
 })
 
-test("a keyboard squeekboard showed for a text field is left to squeekboard", () => {
+test("a text field's keyboard is put away too: the app may not give the field up", () => {
   const p = plugin()
   p.report(true)              // a field took focus
   p.goHome(true)
+  assert.deepStrictEqual(p.calls, [false])
+})
+
+test("one that comes up in the moment after arriving home is put away", () => {
+  const p = plugin()
+  p.goHome(true)
+  p.now += 300
+  p.report(true)
+  assert.deepStrictEqual(p.calls, [false])
+})
+
+test("a field on the home screen, later, keeps its keyboard", () => {
+  const p = plugin()
+  p.goHome(true)
+  p.now += M.ARRIVAL_MS
+  p.report(true)              // the drawer's search field
   assert.deepStrictEqual(p.calls, [])
 })
 
@@ -53,6 +70,7 @@ test("hiding ends 'shown by hand': a later automatic keyboard on home stays", ()
   p.setVisible(true); p.report(true)
   p.setVisible(false); p.report(false)   // the hide key
   p.goHome(true)
+  p.now += 2000
   p.report(true)              // the drawer's search field
   assert.deepStrictEqual(p.calls, [true, false])
 })
@@ -62,6 +80,7 @@ test("the keyboard going away on its own also ends it", () => {
   p.setVisible(true); p.report(true)
   p.report(false)             // squeekboard hid it (an input method change)
   p.goHome(true)
+  p.now += 2000
   p.report(true)
   assert.deepStrictEqual(p.calls, [true])
 })

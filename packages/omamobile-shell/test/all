@@ -561,13 +561,13 @@ done
 grep -c '"sm.puri.OSK0", "SetVisible", "b", visible ? "true" : "false"' plugins/omamobile.keyboard/Keyboard.qml >/dev/null || fail "the keyboard plugin calls squeekboard's SetVisible"
 pass "on-screen keyboard watcher and calls"
 
-# A keyboard shown by hand (the pill's double tap) is put away when the home
-# screen comes up; one squeekboard showed for a text field is left alone.
+# Any keyboard is put away when the home screen comes up; one that a field on
+# the home screen brings up later stays.
 k=plugins/omamobile.keyboard/Keyboard.qml
 grep -c 'import "KeyboardModel.js" as KeyboardModel' "$k" >/dev/null || fail "the keyboard plugin imports its model"
 grep -c 'readonly property bool homeOnScreen: KeyboardModel.homeOnScreen(Hyprland.focusedWorkspace)' "$k" >/dev/null || fail "the keyboard plugin follows the home screen"
-grep -c 'if (!KeyboardModel.shouldHide(shownByHand, oskOpen, homeOnScreen)) return' "$k" >/dev/null || fail "the keyboard plugin hides by the model's rule"
-grep -c 'onHomeOnScreenChanged: checkHome()' "$k" >/dev/null && grep -c 'shownByHand = KeyboardModel.shownByHandAfter(shownByHand, oskOpen)' "$k" >/dev/null \
+grep -c 'if (!KeyboardModel.shouldHide(shownByHand, oskOpen, homeOnScreen)$' "$k" >/dev/null || fail "the keyboard plugin hides by the model's rule"
+grep -c '&& !KeyboardModel.hideOnArrival(homeOnScreen, oskOpen, Date.now() - homeSince)) return' "$k" >/dev/null && grep -c 'if (homeOnScreen) homeSince = Date.now()' "$k" >/dev/null && grep -c 'shownByHand = KeyboardModel.shownByHandAfter(shownByHand, oskOpen)' "$k" >/dev/null \
   || fail "the rule is checked when the home screen or the keyboard changes"
 grep -A3 'function setVisible(visible) {' "$k" | grep -c 'shownByHand = visible' >/dev/null || fail "showing by hand is remembered"
 grep -c 'var show = KeyboardModel.toggleTarget(oskOpen, lastRequest, Date.now() - lastRequestAt)' "$k" >/dev/null || fail "a second double tap hides the keyboard, even before the first show is reported"

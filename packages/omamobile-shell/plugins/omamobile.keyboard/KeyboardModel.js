@@ -11,7 +11,10 @@
 // (and a second double tap could re-show it on the way: "random"). So the
 // plugin remembers that it showed the keyboard, and puts such a keyboard
 // away when the home screen comes up. A keyboard squeekboard showed on its
-// own is left to squeekboard, which hides it when the field goes away.
+// own it hides when the field goes away, but an app left for the home screen
+// doesn't always give its field up: so arriving home puts any keyboard away
+// (hideOnArrival), also one that comes up in the moment after. Later ones are
+// the drawer's search or a widget's field, and stay.
 
 // Whether the keyboard is still one shown by hand after a visibility report
 // from omamobile-osk-watch: hiding ends it, showing keeps what we knew.
@@ -32,6 +35,16 @@ function homeOnScreen(workspace) {
 // arriving after it) doesn't matter.
 function shouldHide(shownByHand, visible, home) {
   return !!(shownByHand && visible && home)
+}
+
+// The home screen came up at most ARRIVAL_MS ago with a keyboard over it,
+// whoever showed it. The keyboard's visibility arrives late (as in
+// toggleTarget), so this is asked both on arrival and on a show.
+var ARRIVAL_MS = 700
+
+function hideOnArrival(home, visible, msSinceArrival) {
+  var ms = Number(msSinceArrival)
+  return !!(home && visible && ms >= 0 && ms < ARRIVAL_MS)
 }
 
 // The pill's double tap: show the keyboard when it is down, hide it when
@@ -97,6 +110,7 @@ function addRows(listing) {
 
 if (typeof module !== "undefined") {
   module.exports = { shownByHandAfter: shownByHandAfter, homeOnScreen: homeOnScreen, shouldHide: shouldHide,
+                     ARRIVAL_MS: ARRIVAL_MS, hideOnArrival: hideOnArrival,
                      TOGGLE_SETTLE_MS: TOGGLE_SETTLE_MS, toggleTarget: toggleTarget,
                      parseListing: parseListing, languageRows: languageRows, addRows: addRows }
 }

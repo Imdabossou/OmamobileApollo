@@ -17,6 +17,7 @@ depends=('mesa>=1:26.3' vulkan-freedreno bash systemd omamobile-keyring alsa-ucm
          bluez-utils)
 optdepends=('qrtr: the modem (apollo-modem)' 'tqftpserv: the modem (apollo-modem)'
             'modemmanager: calls, texts and mobile data'
+            'mobile-broadband-provider-info: the SIM network settings for mobile data'
             'hexagonrpc: the sensors (apollo-sensors)'
             'libcamera-tools: cam, to check the cameras (apollo-camera)'
             'v4l-utils: ir-ctl, to send with the IR blaster (apollo-ir)')
@@ -49,6 +50,7 @@ package() {
   install -Dm644 "$s/sshd-omamobile.conf" "$pkgdir/etc/ssh/sshd_config.d/omamobile.conf"
   install -Dm644 "$s/sshd.sysusers" "$pkgdir/usr/lib/sysusers.d/omamobile-sshd.conf"
   install -Dm644 "$s/omamobile-mirrorlist" "$pkgdir/etc/pacman.d/omamobile-mirrorlist"
+  install -Dm644 -t "$pkgdir/usr/lib/sysctl.d" "$s"/sysctl/*.conf
   install -Dm644 -t "$pkgdir/usr/lib/udev/rules.d" "$s"/udev/*.rules
   install -Dm644 -t "$pkgdir/usr/lib/modprobe.d" "$s"/modprobe.d/*.conf
   install -Dm644 -t "$u" "$s"/systemd/*.service "$s"/systemd/*.path "$s"/systemd/*.timer

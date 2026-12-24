@@ -1,0 +1,191 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""apollo-mobile-data: mobile data for whichever SIM is in the Mi 10T, with
+nothing to type.
+
+  apollo-mobile-data setup       wait for the SIM, then make or update the
+                                 NetworkManager connection "Mobile data"
+                                 (apollo-mobile-data.service, with the modem)
+  apollo-mobile-data show CODE [NAME]
+                                 what would be used for a SIM of the network
+                                 CODE (MCC and MNC, 23420), of brand NAME
+
+The access point (APN) is looked up by the SIM's network code in
+mobile-broadband-provider-info, the list NetworkManager and ModemManager
+use. NetworkManager's own look-up (gsm.auto-config) takes the first provider
+with the code, which is often a small reseller; this one takes, in order,
+the brand the SIM itself names, the operator the list marks as the network's
+own, and the one with the most codes and data settings; and of its settings
+the one named for handsets, if any.
+
+The connection stays below Wi-Fi and USB and doesn't roam abroad (change it
+with: nmcli connection modify "Mobile data" gsm.home-only no). It is only
+rewritten when a SIM of another network goes in, so changes made to it are
+kept; and it is never made next to a mobile connection someone set up
+themselves. Prints the network's name and the APN, never the SIM's numbers.
+"""
+import os
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ElementTree
+
+DATABASE = os.environ.get("APOLLO_PROVIDERS",
+                          "/usr/share/mobile-broadband-provider-info/serviceproviders.xml")
+WAIT = int(os.environ.get("APOLLO_SIM_WAIT", "180"))
+NAME = "Mobile data"
+UUID = "6f1b0a52-6d0e-5c1c-9f0b-3d1f5a7c2e41"
+METRIC = "1000"		# Wi-Fi 600, a USB network 900
+INTERNET = ("internet", "mms-internet-hipri", "mms-internet-hipri-fota")
+APN = re.compile(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*")
+HANDSET = re.compile(r"hand ?set|phone|mobile internet", re.I)
+NOT_HANDSET = re.compile(r"broadband|dongle|tablet|iphone", re.I)
+
+
+def say(text):
+	print("apollo-mobile-data: " + text, flush=True)
+
+
+def internet_apns(provider):
+	"""[(name, apn, user, password)] of a provider's internet settings."""
+	found = []
+	for apn in provider.iter("apn"):
+		usages = [u.get("type") for u in apn.iter("usage")]
+		value = (apn.get("value") or "").strip()
+		if usages and not any(u in INTERNET for u in usages):
+			continue
+		if not APN.fullmatch(value) or len(value) > 99 or value.lower().endswith("ims"):
+			continue
+		found.append(((apn.findtext("name") or "").strip(), value,
+			      (apn.findtext("username") or "").strip(),
+			      (apn.findtext("password") or "").strip()))
+	return found
+
+
+def handset_first(entry):
+	name = entry[0]
+	return 0 if HANDSET.search(name) and not NOT_HANDSET.search(name) else 2 if NOT_HANDSET.search(name) else 1
+
+
+def choose(code, brand="", path=None):
+	"""{carrier, apn, user, password} for a network code, or None."""
+	if not re.fullmatch(r"[0-9]{5,6}", code):
+		return None
+	try:
+		root = ElementTree.parse(path or DATABASE).getroot()
+	except (OSError, ElementTree.ParseError):
+		return None
+	plmn = (code[:3], code[3:])
+	best = None
+	for index, provider in enumerate(root.iter("provider")):
+		nets = {(n.get("mcc"), n.get("mnc")) for n in provider.iter("network-id")}
+		apns = internet_apns(provider)
+		if plmn not in nets or not apns:
+			continue
+		name = (provider.findtext("name") or "").strip()
+		rank = (not (brand and name.casefold() == brand.strip().casefold()),
+			{"true": 0, "false": 2}.get(provider.get("primary"), 1),
+			-len(nets), -len({a[1] for a in apns}), index)
+		if best is None or rank < best[0]:
+			best = (rank, name, min(apns, key=handset_first))
+	if best is None:
+		return None
+	_, name, (_, apn, user, password) = best
+	return dict(carrier=name, apn=apn, user=user, password=password)
+
+
+def run(*command):
+	try:
+		return subprocess.run(command, capture_output=True, text=True, timeout=30,
+				      env=dict(os.environ, LC_ALL="C"))
+	except (OSError, subprocess.SubprocessError) as error:
+		return subprocess.CompletedProcess(command, 1, "", str(error))
+
+
+def values(*command):
+	"""mmcli -K output as {key: value}; '--' is empty."""
+	found = {}
+	for line in run("mmcli", *command, "-K").stdout.splitlines():
+		key, sep, value = line.partition(":")
+		if sep:
+			found[key.strip()] = "" if value.strip() == "--" else value.strip()
+	return found
+
+
+def sim():
+	"""(network code, brand) of the active SIM, or None while there is none."""
+	path = values("-m", "any").get("modem.generic.sim", "")
+	if not re.fullmatch(r"/org/freedesktop/ModemManager1/SIM/[0-9]+", path):
+		return None
+	card = values("-i", path)
+	code = card.get("sim.properties.operator-code", "")
+	return (code, card.get("sim.properties.operator-name", "")) if code else None
+
+
+def profile():
+	"""(our connection's network code or None, is there another mobile one)."""
+	ours, other = None, False
+	for line in run("nmcli", "-t", "-f", "UUID,TYPE", "connection", "show").stdout.splitlines():
+		uuid, _, kind = line.partition(":")
+		if kind != "gsm":
+			continue
+		if uuid == UUID:
+			ours = run("nmcli", "-g", "gsm.sim-operator-id", "connection", "show", UUID).stdout.strip()
+		else:
+			other = True
+	return ours, other
+
+
+def setup():
+	end = time.monotonic() + WAIT
+	card = sim()
+	while card is None and time.monotonic() < end:
+		time.sleep(3)
+		card = sim()
+	if card is None:
+		say("no SIM (or it wants its PIN): nothing set up")
+		return 0
+	code, brand = card
+	ours, other = profile()
+	if ours is None and other:
+		say("there is a mobile connection already: left as it is")
+		return 0
+	if ours == code:
+		say("already set up for this SIM's network")
+		return 0
+	found = choose(code, brand)
+	if found is None:
+		say("this SIM's network isn't in the list: add its APN with "
+		    "nmcli connection add type gsm con-name 'Mobile data' ifname '*' apn THE.APN")
+		return 0
+	settings = ["connection.id", NAME, "connection.autoconnect", "yes",
+		    "gsm.apn", found["apn"], "gsm.username", found["user"],
+		    "gsm.password", found["password"], "gsm.sim-operator-id", code,
+		    "gsm.home-only", "yes",
+		    "ipv4.route-metric", METRIC, "ipv6.route-metric", METRIC]
+	if ours is None:
+		done = run("nmcli", "connection", "add", "type", "gsm", "ifname", "*",
+			   "connection.uuid", UUID, *settings)
+	else:
+		done = run("nmcli", "connection", "modify", UUID, *settings)
+	if done.returncode:
+		say("NetworkManager refused the connection: " + done.stderr.strip())
+		return 1
+	say(f"set up for {found['carrier']}: {found['apn']}")
+	return 0
+
+
+def main(argv):
+	if argv == ["setup"]:
+		return setup()
+	if len(argv) in (2, 3) and argv[0] == "show":
+		found = choose(*argv[1:])
+		print(f"{found['carrier']}: {found['apn']}" if found else "not in the list")
+		return 0 if found else 1
+	print(__doc__, file=sys.stderr)
+	return 2
+
+
+if __name__ == "__main__":
+	sys.exit(main(sys.argv[1:]))

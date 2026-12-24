@@ -772,3 +772,28 @@ Also:
 - One module by itself: name the modules it depends on in the same `make`
   (`drivers/media/v4l2-core/v4l2-cci.ko drivers/media/i2c/s5khmx.ko`), or
   modpost fails and leaves the old `.ko` in place.
+
+## Modem on the phone (2026-12-24)
+
+Switched on with a Three UK SIM. The NV partitions matched the backup and
+stay read-only; the modem booted from its copies the first time and again by
+itself after a restart. Three's own carrier profile was active, with LTE,
+then LTE with 5G NR. The first call out (voicemail) connected in a second
+over VoLTE, on the earpiece, and the sound went back to normal after it.
+Not tried yet: whether the other side hears us, the loudspeaker in a call, a
+call in, texts, and the modem across a sleep. No emergency call has been
+tried: don't rely on this phone for one.
+
+- **Mobile data by itself.** NetworkManager's own APN look-up takes the first
+  provider with the SIM's code, for 234/20 a reseller's. `apollo-mobile-data`
+  (with the modem) makes the connection "Mobile data" from the same list,
+  taking the network's own operator and its handset setting (here
+  `three.co.uk`). It only rewrites it for another network's SIM, and it
+  doesn't roam unless told to. 10 MB came at about 0.7 MB/s.
+- **Leaving Wi-Fi.** The USB network keeps its default route with no cable
+  in, ahead of mobile data; `sysctl/60-apollo-linkdown.conf` skips it.
+- **Call volume.** The DSP refused the volume step ("command 0x112c2 failed
+  with error 1"). The calibration has steps 0 to 10 for each network (GSM to
+  LTE) and none for "no network", which is what a session starts with; the
+  modem names the network later. Kernel patch 0025 asks again until it is
+  taken ("rx volume set at try N"). To confirm in a call.

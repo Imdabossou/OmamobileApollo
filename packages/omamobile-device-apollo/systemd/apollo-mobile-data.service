@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+# Mobile data for the SIM that is in the phone; started with the modem
+[Unit]
+Description=Mi 10T mobile data settings for this SIM
+ConditionPathExists=/var/lib/omamobile-apollo/modem/enabled
+After=apollo-modem.service ModemManager.service NetworkManager.service
+Requires=apollo-modem.service
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/omamobile-apollo/apollo-mobile-data setup
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

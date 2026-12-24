@@ -260,6 +260,62 @@ assert open(p, "rb").read() == b"B" * 16 + b"A" * 48
 assert sorted(os.listdir(d)) == ["m9kefs1", "m9kefs1.prev"]
 PY
 echo ok modem
+# Mobile data sets itself up: the right settings where networks share a code,
+# below Wi-Fi and USB, off abroad, and someone's own changes are kept
+(
+  t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+  cat >"$t/db.xml" <<'XML'
+<serviceproviders format="2.0"><country code="xx">
+<provider><name>Shop</name><gsm><network-id mcc="999" mnc="20"/>
+ <apn value="shop.example"><usage type="internet"/></apn></gsm></provider>
+<provider><name>Big</name><gsm><network-id mcc="999" mnc="20"/>
+ <apn value="dongle.example"><usage type="internet"/><name>Internet</name></apn>
+ <apn value="mms.example"><usage type="mms"/><name>Handsets</name></apn>
+ <apn value="phone.example"><usage type="internet"/><name>Handsets</name><username>u</username><password>p</password></apn>
+</gsm></provider>
+<provider primary="true"><name>Own</name><gsm><network-id mcc="999" mnc="30"/>
+ <apn value="xxims"><usage type="internet"/></apn><apn value="own.example"/></gsm></provider>
+<provider><name>Other</name><gsm><network-id mcc="999" mnc="30"/><network-id mcc="999" mnc="31"/>
+ <apn value="a.example"/><apn value="b.example"/></gsm></provider>
+</country></serviceproviders>
+XML
+  cat >"$t/mmcli" <<'SH'
+#!/bin/bash
+case "$*" in
+  *"-m any"*) echo "modem.generic.sim : ${SIMPATH-/org/freedesktop/ModemManager1/SIM/0}" ;;
+  *) echo "sim.properties.imsi : 999200000000000"; echo "sim.properties.operator-code : ${CODE:-99920}"
+     echo "sim.properties.operator-name : ${BRAND:---}" ;;
+esac
+SH
+  cat >"$t/nmcli" <<'SH'
+#!/bin/bash
+case "$*" in
+  "-t -f UUID,TYPE connection show") printf '%b' "$CONS" ;;
+  "-g gsm.sim-operator-id"*) echo "${HAVE:-}" ;;
+  *) echo "$*" >>"$LOG" ;;
+esac
+SH
+  chmod +x "$t/mmcli" "$t/nmcli"
+  export PATH="$t:$PATH" APOLLO_PROVIDERS=$t/db.xml APOLLO_SIM_WAIT=0 LOG=$t/log CONS="1:802-11-wireless\n"
+  sed 's|^#!/usr/bin/python3 -I|#!/usr/bin/env -S python3 -I|' bin/apollo-mobile-data >"$t/d"; chmod +x "$t/d"
+  d() { : >"$t/log"; "$t/d" "$@"; }
+  [[ $(d show 99920) == "Big: phone.example" ]]
+  [[ $(d show 99920 shop) == "Shop: shop.example" ]]
+  [[ $(d show 99930) == "Own: own.example" ]]		# primary; never an IMS access point
+  ! d show 99999 >/dev/null || exit 1
+  ! d show '999/20' >/dev/null || exit 1
+  out=$(d setup); [[ $out == *"set up for Big: phone.example" && $out != *99920* ]]
+  grep -q 'connection add type gsm .*gsm.apn phone.example gsm.username u gsm.password p gsm.sim-operator-id 99920 gsm.home-only yes ipv4.route-metric 1000' "$t/log"
+  id=$(sed -n 's/^UUID = "\(.*\)"/\1/p' bin/apollo-mobile-data)
+  CONS="$id:gsm\n" HAVE=99920 d setup >/dev/null; [[ ! -s $t/log ]]	# same network: kept
+  CONS="$id:gsm\n" HAVE=99930 d setup >/dev/null; grep -q "^connection modify $id " "$t/log"
+  CONS="2:gsm\n" d setup >/dev/null; [[ ! -s $t/log ]]			# someone's own
+  SIMPATH=-- d setup | grep -q 'no SIM'; [[ ! -s $t/log ]]
+  CODE=99999 d setup | grep -q "isn't in the list"; [[ ! -s $t/log ]]
+)
+grep -q 'Wants=.*apollo-mobile-data.service' systemd/apollo-modem.service
+grep -qx 'net.ipv4.conf.all.ignore_routes_with_linkdown = 1' sysctl/60-apollo-linkdown.conf
+echo ok mobile-data
 # The Location switch (omamobile-gnss), with stand-ins for systemctl, mmcli,
 # qrtr-lookup and the QRTR sender, as root in a user namespace
 t=$(mktemp -d)

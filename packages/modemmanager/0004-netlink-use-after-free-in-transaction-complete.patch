@@ -1,0 +1,38 @@
+From: ModemManager's main branch (after 1.24.2)
+Subject: [PATCH] netlink: don't use a transaction after freeing it
+
+transaction_complete() took the transaction out of the table, which frees
+it, and then called its completion_fn. When something else had the memory by
+then, ModemManager crashed, and the modem was gone for some seconds: seen
+twice in ten minutes on an apollo, when mobile data reconnected with other
+settings (a new mux link is made then, over this socket). In ModemManager's
+main branch already; drop this with the release that has it.
+
+--- a/src/mm-netlink.c
++++ b/src/mm-netlink.c
+@@ -227,11 +227,14 @@
+                       struct nlmsghdr *hdr,
+                       gint             saved_errno)
+ {
+-    GTask *task;
+-    guint32 sequence_id;
++    GTask   *task;
++    guint32  sequence_id;
++    MsgFunc  completion_fn;
+ 
++    /* tr is freed by hashtable remove; cache values we need after */
+     task = g_steal_pointer (&tr->completion_task);
+     sequence_id = tr->sequence_id;
++    completion_fn = tr->completion_fn;
+ 
+     g_hash_table_remove (tr->self->transactions,
+                          GUINT_TO_POINTER (tr->sequence_id));
+@@ -239,7 +242,7 @@
+     if (!saved_errno) {
+         GError *error = NULL;
+ 
+-        if (!tr->completion_fn (task, hdr, &error))
++        if (!completion_fn (task, hdr, &error))
+             g_task_return_error (task, error);
+     } else {
+         g_task_return_new_error (task, G_IO_ERROR, g_io_error_from_errno (saved_errno),

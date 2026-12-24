@@ -14,11 +14,11 @@ QString readText(const QString &path,int limit=16384) {
     auto data=file.read(limit+1);if(data.size()>limit)return {};
     data.replace('\0',QByteArray());return QString::fromUtf8(data).trimmed();
 }
-QString osName() {
-    const auto text=readText("/etc/os-release");
-    const auto match=QRegularExpression("(?:^|\\n)PRETTY_NAME=(?:\"([^\"\\n]*)\"|([^\\n]*))(?:\\n|$)").match(text);
-    return match.hasMatch()?(match.captured(1).isEmpty()?match.captured(2):match.captured(1)):QString();
 }
+// KEY=value or KEY="value", as in os-release and machine-info.
+QString DeviceInfoController::field(const QString &text,const QString &key) {
+    const auto match=QRegularExpression("(?:^|\\n)"+QRegularExpression::escape(key)+"=(?:\"([^\"\\n]*)\"|([^\\n]*))(?:\\n|$)").match(text);
+    return match.hasMatch()?(match.captured(1).isEmpty()?match.captured(2):match.captured(1)).trimmed():QString();
 }
 QString DeviceInfoController::formatBytes(quint64 bytes) {
     if(!bytes)return {};
@@ -62,14 +62,18 @@ void DeviceInfoController::refresh() {
             {"storageFraction",.1875},{"storageKnown",true},{"settingsVersion",QCoreApplication::applicationVersion()},{"shellVersion","Preview"}};
         emit changed();return;
     }
-    QString model=readText("/sys/firmware/devicetree/base/model",512);
+    // machine-info first: where a device package or the owner names the device.
+    const auto machine=readText("/etc/machine-info");
+    QString model=field(machine,"HARDWARE_MODEL");
+    if(model.isEmpty())model=readText("/sys/firmware/devicetree/base/model",512);
     if(model.isEmpty())model=readText("/proc/device-tree/model",512);
     if(model.isEmpty())model=readText("/sys/devices/virtual/dmi/id/product_name",512);
-    QString manufacturer=readText("/sys/devices/virtual/dmi/id/sys_vendor",256);
+    QString manufacturer=field(machine,"HARDWARE_VENDOR");
+    if(manufacturer.isEmpty())manufacturer=readText("/sys/devices/virtual/dmi/id/sys_vendor",256);
     if(manufacturer.isEmpty() && (model.startsWith("Google ") || model.startsWith("Pixel ")))manufacturer="Google";
     const auto memory=QRegularExpression("(?:^|\\n)MemTotal:\\s+([0-9]+) kB").match(readText("/proc/meminfo"));
     bool ok=false;const quint64 ram=memory.hasMatch()?memory.captured(1).toULongLong(&ok)*1024:0;
-    m_info={{"model",model},{"manufacturer",manufacturer},{"system",osName()},
+    m_info={{"model",model},{"manufacturer",manufacturer},{"system",field(readText("/etc/os-release"),"PRETTY_NAME")},
         {"kernel",QSysInfo::kernelVersion()},{"architecture",QSysInfo::currentCpuArchitecture()},
         {"memory",ok?formatBytes(ram):QString()},{"settingsVersion",QCoreApplication::applicationVersion()},{"storageKnown",false}};
     const QStorageInfo disk(QStringLiteral("/"));

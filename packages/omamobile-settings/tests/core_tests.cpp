@@ -391,6 +391,11 @@ private slots:
         QVERIFY(info.info()["storageKnown"].toBool());
         QVERIFY(DeviceInfoController::formatBytes(0).isEmpty());
         QCOMPARE(DeviceInfoController::formatBytes(1000000000), QString("1.0 GB"));
+        const QString machine = "PRETTY_HOSTNAME=x\nHARDWARE_VENDOR=\"Xiaomi\"\nHARDWARE_MODEL=Mi 10T Pro\n";
+        QCOMPARE(DeviceInfoController::field(machine, "HARDWARE_VENDOR"), QString("Xiaomi"));
+        QCOMPARE(DeviceInfoController::field(machine, "HARDWARE_MODEL"), QString("Mi 10T Pro"));
+        QVERIFY(DeviceInfoController::field(machine, "HOSTNAME").isEmpty());
+        QVERIFY(DeviceInfoController::field(QString(), "HARDWARE_VENDOR").isEmpty());
         for (const auto &key : {"serial", "imei", "hostname", "username", "address"})
             QVERIFY(!info.info().contains(key));
     }

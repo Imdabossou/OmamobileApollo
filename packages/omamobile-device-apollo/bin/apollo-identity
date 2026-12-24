@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# The phone's name for people (Settings > About, hostnamectl), in the file
+# systemd keeps for it. The bootloader's own model is "Qualcomm Technologies,
+# Inc. xiaomi apollo"; its sku tells the Mi 10T Pro from the Mi 10T. Lines
+# already there stay, so an owner's own names win.
+set -eu
+info=${APOLLO_MACHINE_INFO:-/etc/machine-info}
+model="Mi 10T"
+if grep -qw 'androidboot.product.hardware.sku=pro' "${APOLLO_CMDLINE:-/proc/cmdline}"; then
+  model="Mi 10T Pro"
+fi
+add() {
+  if grep -q "^$1=" "$info" 2>/dev/null; then return; fi
+  printf '%s="%s"\n' "$1" "$2" >>"$info"
+}
+add HARDWARE_VENDOR Xiaomi
+add HARDWARE_MODEL "$model"

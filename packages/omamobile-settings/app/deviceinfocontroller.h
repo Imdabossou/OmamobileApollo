@@ -17,6 +17,7 @@ public:
     bool busy() const { return m_query.state()!=QProcess::NotRunning; }
     Q_INVOKABLE void refresh();
     static QString formatBytes(quint64 bytes);
+    static QString field(const QString &text,const QString &key);
 signals:
     void changed();
 private:

@@ -252,7 +252,8 @@ Seen on the phone (2026-12-24), steps 1 to 4 below:
   again after a restart of the service, without a reboot;
 - a print took 42 touches (`fprintd-enroll`, two to three minutes; the driver
   counts to 20 and then waits for the HAL). The same finger matched 3 of 3
-  times, another was refused 2 of 2.
+  times, another was refused 2 of 2. The owner unlocks the lock screen with it.
+  Not tried yet: after a sleep, and waking the phone with a finger.
 
 On the phone, one step per boot, each read before the next:
 1. `modprobe fpc1020_tee`: `/sys/bus/platform/devices/fingerprint_fpc/`,
@@ -767,7 +768,7 @@ Also:
   the other way round. `79-apollo-sensors.rules` sets `ACCEL_MOUNT_MATRIX`.
   iio-sensor-proxy still logs "Mount matrix provided by firmware is all 0":
   that is libssc about the firmware's own matrix, not ours. An app that was
-  open before the change has to be reopened.
+  open before the change has to be reopened. Confirmed upright by the owner.
 - One module by itself: name the modules it depends on in the same `make`
   (`drivers/media/v4l2-core/v4l2-cci.ko drivers/media/i2c/s5khmx.ko`), or
   modpost fails and leaves the old `.ko` in place.

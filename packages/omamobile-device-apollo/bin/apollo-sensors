@@ -23,7 +23,7 @@ die() { printf 'apollo-sensors: %s\n' "$*" >&2; exit 1; }
 slpi() {
   local r
   for r in /sys/class/remoteproc/remoteproc*; do
-    [[ $(cat "$r/name" 2>/dev/null) == *5c00000* ]] && { echo "$r"; return; }
+    case $(cat "$r/name" 2>/dev/null) in slpi | *5c00000*) echo "$r"; return ;; esac
   done
   return 1
 }
@@ -46,7 +46,16 @@ enable() {
   rm -rf "$ROOT.new"
   install -d -m 755 "$ROOT.new/sensors/registry"
   cp -R "$STAGED/sensors/config" "$STAGED/sensors/sns_reg.conf" "$ROOT.new/sensors/"
-  ln -s /sys/devices/soc0 "$ROOT.new/socinfo"
+  # What the DSP picks its configuration by. The kernel's /sys/devices/soc0
+  # has no hw_platform or platform_*, and without them the DSP crashes
+  # (SNS_REG_INIT); APOLLO is what the vendor's configuration lists.
+  install -d "$ROOT.new/socinfo"
+  cp /sys/devices/soc0/{soc_id,revision,machine,family} "$ROOT.new/socinfo/"
+  echo APOLLO >"$ROOT.new/socinfo/hw_platform"
+  echo Unknown >"$ROOT.new/socinfo/platform_subtype"
+  echo 0 >"$ROOT.new/socinfo/platform_subtype_id"
+  local v=/sys/kernel/debug/qcom_socinfo/platform_version
+  if [[ -r $v ]]; then cat "$v"; else echo 0; fi >"$ROOT.new/socinfo/platform_version"
   # the factory registry (calibration) from persist, read with debugfs
   # (persist is never mounted)
   local tmp d
@@ -57,15 +66,20 @@ enable() {
     echo "no debugfs (e2fsprogs): going on without the sensor registry"
   else
     debugfs -R "rdump /sensors/registry $tmp" "$d" >/dev/null 2>&1 || true
-    if [[ -d $tmp/registry ]]; then
-      cp -R "$tmp/registry/." "$ROOT.new/sensors/registry/"
+    # persist holds registry/{config,registry,sns_reg_version}; hexagonrpcd
+    # serves the inner registry from sensors/registry, the version beside it
+    if [[ -d $tmp/registry/registry ]]; then
+      cp -R "$tmp/registry/registry/." "$ROOT.new/sensors/registry/"
+      if [[ -f $tmp/registry/sns_reg_version ]]; then
+        cp "$tmp/registry/sns_reg_version" "$ROOT.new/sensors/"
+      fi
       echo "copied the sensor registry from persist"
     else
       echo "persist has no sensor registry: the DSP builds one from the configuration"
     fi
   fi
   rm -rf -- "$tmp"
-  chmod -R a+rX "$ROOT.new"
+  chmod -R u+w,a+rX "$ROOT.new"
   date -Is >"$ROOT.new/enabled"
   rm -rf "$ROOT"
   mv "$ROOT.new" "$ROOT"

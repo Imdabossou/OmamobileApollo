@@ -71,6 +71,15 @@ grep -q 'dmsetup create --readonly' bin/apollo-fingerprint
 # the sensors read persist with debugfs too: never mounted
 ! grep -nE '^[^#]*mount ' bin/apollo-sensors || exit 1
 grep -q 'debugfs -R "rdump /sensors/registry' bin/apollo-sensors
+# the DSP crashes without the vendor's platform name, and needs persist's
+# inner registry, not the folder around it
+grep -q 'echo APOLLO >"$ROOT.new/socinfo/hw_platform"' bin/apollo-sensors
+grep -q 'cp -R "$tmp/registry/registry/." "$ROOT.new/sensors/registry/"' bin/apollo-sensors
+# the time: kept across restarts, and asked for with the USB cable out
+grep -qx 'RequiredForOnline=no' 20-usb-gadget.network
+for x in sysinit.target.wants/apollo-rtc.service multi-user.target.wants/apollo-rtc-save.path timers.target.wants/apollo-rtc-save.timer; do
+  grep -q "$x" PKGBUILD
+done
 grep -q 'opts=ro,nodev,nosuid' bin/apollo-fingerprint
 grep -q '\[\[ -e \$QSEECOMD_GATE \]\] && start_qseecomd' bin/apollo-fingerprint
 # the APEX payload's byte range inside its zip

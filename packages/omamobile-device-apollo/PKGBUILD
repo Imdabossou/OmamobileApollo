@@ -100,4 +100,10 @@ package() {
   # into /var/lib/systemd/pstore (Arch doesn't enable this unit by default)
   install -d "$u/sysinit.target.wants"
   ln -s ../systemd-pstore.service "$u/sysinit.target.wants/systemd-pstore.service"
+  # the time kept across restarts: without it every start is in 1976, where
+  # no certificate is valid yet, until the network time arrives
+  ln -s ../apollo-rtc.service "$u/sysinit.target.wants/apollo-rtc.service"
+  ln -s ../apollo-rtc-save.path "$u/multi-user.target.wants/apollo-rtc-save.path"
+  install -d "$u/timers.target.wants"
+  ln -s ../apollo-rtc-save.timer "$u/timers.target.wants/apollo-rtc-save.timer"
 }

@@ -8,6 +8,11 @@
 [Match]
 Name=usb0
 
+# Not needed to be online: with the cable out networkd would say "offline"
+# (Wi-Fi is NetworkManager's), and timesyncd then never asks for the time.
+[Link]
+RequiredForOnline=no
+
 [Network]
 Address=172.16.42.1/24
 DNS=1.1.1.1

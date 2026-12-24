@@ -88,7 +88,7 @@ Each is off in the image and gets switched on one per boot, on the phone.
 | IR blaster | an IR LED on SPI 2 (Xiaomi's `ir-spi`), mainline `ir_spi` (blacklisted), `/dev/lirc0` for the user at the screen; sending with `ir-ctl` (v4l-utils). A remote app comes later | `apollo-ir enable` |
 | Restart on a hang | systemd pets the SoC watchdog (`qcom_wdt`): 30 s without it restarts the phone. The kernel reports lockups and restarts on a hard one (`panic=10`); the log survives in ramoops and `systemd-pstore` (on) keeps it in `/var/lib/systemd/pstore` | `apollo-watchdog enable`, restart |
 | Fast charging (33 W) | kernel patches 0020 (BQ25970 driver safe to drive) and 0021 (PM8150B hands charging to the pump), the pump and a sink-only PD port in the DT, `bq25970_charger` and `qcom_pmic_tcpm` blacklisted, `apollo-fastchargd` (the policy, `apollo-fastcharge.service`); Daily use, below | `apollo-fastcharge enable` |
-| Clock across restarts | the PM8150 RTC can't be set from Linux; `apollo-rtc` keeps the offset on userdata (saved at network sync, hourly, at shutdown) | `systemctl enable apollo-rtc.service` |
+| Clock across restarts | the PM8150 RTC can't be set from Linux; `apollo-rtc` keeps the offset on userdata (saved at network sync, hourly, at shutdown) | on by default |
 
 Fingerprint and cameras: written, off, never run on the phone (their own
 sections below).

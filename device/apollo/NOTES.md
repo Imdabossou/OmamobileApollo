@@ -797,3 +797,14 @@ tried: don't rely on this phone for one.
   LTE) and none for "no network", which is what a session starts with; the
   modem names the network later. Kernel patch 0025 asks again until it is
   taken ("rx volume set at try N"). To confirm in a call.
+- **The Mobile data tile and its page** said "No modem": they read only
+  `omamobile-modem-sit`. On a phone without it they now use ModemManager's
+  modem and NetworkManager's connection (on/off that lasts over a restart,
+  roaming, the APN; `omamobile-sim-apn` gives the page the SIM's own APN).
+- **ModemManager crashed** twice when mobile data reconnected with other
+  settings, and the modem was gone for some seconds: a use after free in its
+  netlink code, fixed in its main branch after 1.24.2 and in our package
+  (patch 0004, 1.24.2-2.2). It also aborts when the phone shuts down
+  (`mm_iface_modem_count_bearers`), which harms nothing.
+- **Torch.** The tile says "No flash LED": the flash isn't in the device tree
+  yet.

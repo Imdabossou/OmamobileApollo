@@ -10,6 +10,9 @@ nothing to type.
                                  what would be used for a SIM of the network
                                  CODE (MCC and MNC, 23420), of brand NAME
 
+  omamobile-sim-apn CODE [NAME]  the same for the shell's Mobile network page:
+                                 APN, user name and password, tab-separated
+
 The access point (APN) is looked up by the SIM's network code in
 mobile-broadband-provider-info, the list NetworkManager and ModemManager
 use. NetworkManager's own look-up (gsm.auto-config) takes the first provider
@@ -177,6 +180,11 @@ def setup():
 
 
 def main(argv):
+	if os.path.basename(sys.argv[0]) == "omamobile-sim-apn" and len(argv) in (1, 2):
+		found = choose(*argv)
+		if found:
+			print("\t".join((found["apn"], found["user"], found["password"])))
+		return 0 if found else 1
 	if argv == ["setup"]:
 		return setup()
 	if len(argv) in (2, 3) and argv[0] == "show":

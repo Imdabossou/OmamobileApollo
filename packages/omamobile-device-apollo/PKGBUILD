@@ -39,6 +39,9 @@ package() {
   install -Dm755 "$s/reboot" "$pkgdir/usr/local/bin/reboot"
   install -Dm755 -t "$pkgdir/usr/bin" "$s"/bin/omamobile-apollo-*
   install -Dm755 -t "$pkgdir/usr/lib/omamobile-apollo" "$s"/bin/apollo-*
+  # "Automatic" on the shell's Mobile network page
+  install -d "$pkgdir/usr/lib/omamobile-vendor"
+  ln -s ../omamobile-apollo/apollo-mobile-data "$pkgdir/usr/lib/omamobile-vendor/omamobile-sim-apn"
   install -Dm755 "$s/bin/apollo-modem" "$pkgdir/usr/bin/apollo-modem"
   install -Dm644 "$s/20-usb-gadget.network" "$pkgdir/usr/lib/systemd/network/20-usb-gadget.network"
   install -Dm644 "$s/10-omamobile-usb.conf" "$pkgdir/usr/lib/NetworkManager/conf.d/10-omamobile-usb.conf"

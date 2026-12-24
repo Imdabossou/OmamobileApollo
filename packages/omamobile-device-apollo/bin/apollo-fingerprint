@@ -13,7 +13,8 @@
 #   enable    switch on: load the drivers, start apollo-fingerprint.service
 #   disable   switch off
 #   check     read-only check that everything the HAL needs is in place
-#   probe     open the HAL once, list the enrolled prints, close it
+#   probe     open the HAL once, ask Gatekeeper for a token, list the
+#             enrolled prints, close it
 #   start     run the HAL and the bridge (apollo-fingerprint.service)
 #
 # Everything comes from the phone itself, read-only: system and vendor from
@@ -187,6 +188,8 @@ setup_props() {
 	printf '%s' 0 >"$p/ro.debuggable"
 	printf '%s' "$serial" >"$p/ro.boot.serialno"
 	printf '%s' false >"$p/vendor.sys.listeners.registered"
+	# Gatekeeper in the secure world, not in the SPU (its firmware isn't loaded)
+	printf '%s' true >"$p/vendor.gatekeeper.disable_spu"
 }
 
 # The Android root, on a tmpfs inside this namespace only
@@ -220,7 +223,9 @@ setup_root() {
 	# the HAL finds the sensor's controls in /sys/bus/platform/devices
 	mount --rbind /sys "$ROOT/sys"
 	mount --make-rslave "$ROOT/sys"
-	for n in /dev/null /dev/zero /dev/urandom /dev/qseecom "$HEAP"; do
+	# the HAL won't open without uinput (its input device for gestures)
+	modprobe uinput
+	for n in /dev/null /dev/zero /dev/urandom /dev/uinput /dev/qseecom "$HEAP"; do
 		touch "$ROOT$n"
 		mount --bind "$n" "$ROOT$n"
 	done
@@ -275,7 +280,7 @@ inner() {
 	setup_root
 	[[ -e $QSEECOMD_GATE ]] && start_qseecomd
 	case $1 in
-	probe) in_root -- /usr/lib/omamobile-fp-bridge-apollo --probe ;;
+	probe) in_root -- /usr/lib/omamobile-fp-bridge-apollo --probe --token ;;
 	start)
 		in_root -- /usr/lib/omamobile-fp-bridge-apollo \
 			--socket /dev/socket/omamobile-fp/bridge.sock \

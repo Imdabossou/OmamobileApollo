@@ -1,0 +1,5 @@
+# apollo-fingerprint maps Android's system and vendor partitions and two files
+# in them, read-only, for the fingerprint HAL. They are not drives to mount:
+# without this udiskie asks for the password each time the service starts.
+SUBSYSTEM=="block", ENV{DM_NAME}=="apollo-fp-*", ENV{UDISKS_IGNORE}="1"
+SUBSYSTEM=="block", KERNEL=="loop*", ATTR{loop/backing_file}=="/run/omamobile-fp/*", ENV{UDISKS_IGNORE}="1"

@@ -230,6 +230,21 @@ enrolment needs a Gatekeeper-signed token (the bridge sends an unsigned one:
 Qualcomm's Gatekeeper is HIDL only); the interrupt's polarity and waking; the
 CMA size (32 MB now).
 
+Seen on the phone (2026-12-24), steps 1 to 4 below:
+- the sensor powers up and raises its interrupt after the reset (it stays up
+  until the trusted app reads it, so `irq` is 1 without a finger);
+- the secure world takes the CMA buffers and the whitelist, `fpcapo` loads and
+  the HAL opens and lists no prints. It needs `/dev/uinput`. persist has only
+  an empty `/fpc`, so there is no calibration to copy; the HAL starts without;
+- udiskie asked for the password to mount the mapped partitions:
+  `80-apollo-fingerprint.rules` hides them;
+- enrolling with an unsigned token is refused (`FPC_ERROR_PARAMETER` from
+  `fpc_tee_authorize_enrol`). The bridge now asks Gatekeeper for a signed one
+  (Qualcomm's class, called directly; `apollo-fingerprint probe` tries it).
+  The keymaster app (already loaded, version 4.0) answers, but its enroll
+  returns -30: it keeps Gatekeeper's failure count in RPMB or a secure file
+  and has no listener to reach them. So step 5, qseecomd, is needed.
+
 On the phone, one step per boot, each read before the next:
 1. `modprobe fpc1020_tee`: `/sys/bus/platform/devices/fingerprint_fpc/`,
    `echo enable > device_prepare`, touch the key, `cat irq` goes 1.

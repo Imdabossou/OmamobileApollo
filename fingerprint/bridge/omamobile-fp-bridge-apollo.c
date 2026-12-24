@@ -17,12 +17,13 @@
  *      ENROLLED <id> | MATCH <id> | NOMATCH | LIST [<id>...] | DELETED <id>
  *      LOCKOUT <ms> | ERROR <code> | OK
  *
- * Enrolling needs an auth token for the HAL's challenge. Android gets it
- * from Gatekeeper for the lock screen password; Qualcomm's Gatekeeper on
- * this phone is a HIDL service only, so for now the bridge sends an
- * unsigned token (--hat unsigned, the default) and logs what FPC's app
- * says. Whether that app checks the token's HMAC is the first thing the
- * phone answers (device/apollo/NOTES.md).
+ * Enrolling needs an auth token for the HAL's challenge, signed by the secure
+ * world: FPC's app refuses an unsigned one (FPC_ERROR_PARAMETER, tried on the
+ * phone). As on the Pixels, it comes from Gatekeeper for a random secret of
+ * the bridge's own (gk_path), not for the user's password: fprintd's polkit
+ * check is what guards enrolling. Gatekeeper lives in Qualcomm's keymaster
+ * app, which the bootloader loads; the class in Qualcomm's HIDL library that
+ * speaks to it is called directly, without a HIDL service.
  *
  * Based on omamobile-fp-bridge-r8q.c (Omamobile, MIT); no touch screen, no
  * panel illumination: the sensor is in the power key.
@@ -187,7 +188,11 @@ static const char *hal_path = "/vendor/lib64/hw/fingerprint.fpc.so";
 static const char *socket_path = "/dev/socket/omamobile-fp/bridge.sock";
 /* Where Android's FingerprintService keeps user 0's prints */
 static const char *store_path = "/data/vendor_de/0/fpdata";
+/* Gatekeeper's secret and the handle it gave for it */
+static const char *gk_path = "/data/omamobile-gatekeeper";
+static const char *gk_lib = "/vendor/lib64/hw/android.hardware.gatekeeper@1.0-impl-qti.so";
 static uint32_t enroll_timeout_s = 60;
+static bool probe_token;
 
 static struct fingerprint_device_t *fp;
 static volatile int stop_flag;
@@ -424,16 +429,154 @@ static void handle_hal_event(const struct hal_event *ev)
 	}
 }
 
-/* An auth token for the enrollment challenge. See the header. */
-static void make_hat(uint64_t challenge, hw_auth_token_t *hat)
+/* --- Gatekeeper: a signed token for the enrollment challenge --- */
+
+/* GatekeeperHalDevice's methods (0, a negative error or a wait in ms) */
+typedef int (*gk_enroll_t)(void *dev, uint32_t uid,
+			   const uint8_t *old_handle, uint32_t old_handle_len,
+			   const uint8_t *old_password, uint32_t old_password_len,
+			   const uint8_t *password, uint32_t password_len,
+			   uint8_t **handle, uint32_t *handle_len);
+typedef int (*gk_verify_t)(void *dev, uint32_t uid, uint64_t challenge,
+			   const uint8_t *handle, uint32_t handle_len,
+			   const uint8_t *password, uint32_t password_len,
+			   uint8_t **token, uint32_t *token_len, bool *reenroll);
+
+#define GK_UID		0U
+#define GK_MAGIC	0x4b47464fU	/* "OFGK" */
+
+struct gk_file {
+	uint32_t magic;
+	uint32_t handle_len;
+	uint8_t secret[32];
+	uint8_t handle[512];
+};
+
+static void *gk_dev;
+static gk_enroll_t gk_enroll;
+static gk_verify_t gk_verify;
+static struct gk_file gk;
+
+static bool read_file(const char *path, void *buf, size_t len)
 {
-	memset(hat, 0, sizeof(*hat));
-	hat->version = 0;
-	hat->challenge = challenge;
-	hat->user_id = 0;
-	hat->authenticator_id = 0;
-	hat->authenticator_type = __builtin_bswap32(HW_AUTH_PASSWORD);
-	hat->timestamp = __builtin_bswap64((uint64_t)now_ms());
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	ssize_t n;
+
+	if (fd < 0)
+		return false;
+	n = read(fd, buf, len);
+	close(fd);
+	return n == (ssize_t)len;
+}
+
+static bool write_file(const char *path, const void *buf, size_t len)
+{
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	ssize_t n;
+
+	if (fd < 0)
+		return false;
+	n = write(fd, buf, len);
+	return close(fd) == 0 && n == (ssize_t)len;
+}
+
+/*
+ * Qualcomm's class waits forever for the property qseecomd sets once its
+ * listeners are up. qseecomd doesn't run here, and the keymaster app answers
+ * without it, so the property says true while the class is made.
+ */
+static void set_listeners_prop(const char *value)
+{
+	const char *dir = getenv("OMAMOBILE_FP_PROPS");
+	char path[256];
+
+	snprintf(path, sizeof(path), "%s/vendor.sys.listeners.registered",
+		 dir ? dir : "/dev/__omamobile_props__");
+	if (!write_file(path, value, strlen(value)))
+		say("gatekeeper: can't write %s", path);
+}
+
+static bool gk_open(void)
+{
+	void **(*fetch)(const char *name);
+	void **hidl;
+	void *lib;
+
+	if (gk_dev)
+		return true;
+	lib = dlopen(gk_lib, RTLD_NOW);
+	if (!lib) {
+		say("gatekeeper: %s", dlerror());
+		return false;
+	}
+	*(void **)&fetch = dlsym(lib, "HIDL_FETCH_IGatekeeper");
+	*(void **)&gk_enroll = dlsym(lib, "_ZN19GatekeeperHalDevice6enrollEjPKhjS1_jS1_jPPhPj");
+	*(void **)&gk_verify = dlsym(lib, "_ZN19GatekeeperHalDevice6verifyEjmPKhjS1_jPPhPjPb");
+	if (!fetch || !gk_enroll || !gk_verify) {
+		say("gatekeeper: not the library this was written for");
+		return false;
+	}
+	set_listeners_prop("true");
+	hidl = fetch("default");
+	set_listeners_prop("false");
+	/* class Gatekeeper : IGatekeeper { GatekeeperHalDevice *device; } */
+	gk_dev = hidl ? hidl[1] : NULL;
+	return gk_dev != NULL;
+}
+
+/* A new secret and its handle, stored for the next time */
+static bool gk_new(void)
+{
+	uint8_t *handle = NULL;
+	uint32_t len = 0;
+	int rc;
+
+	memset(&gk, 0, sizeof(gk));
+	if (!read_file("/dev/urandom", gk.secret, sizeof(gk.secret)))
+		return false;
+	rc = gk_enroll(gk_dev, GK_UID, NULL, 0, NULL, 0,
+		       gk.secret, sizeof(gk.secret), &handle, &len);
+	if (rc != 0 || !handle || !len || len > sizeof(gk.handle)) {
+		say("gatekeeper: enroll = %d (handle %u bytes)", rc, len);
+		return false;
+	}
+	memcpy(gk.handle, handle, len);
+	gk.handle_len = len;
+	gk.magic = GK_MAGIC;
+	if (!write_file(gk_path, &gk, sizeof(gk)))
+		say("gatekeeper: can't store %s", gk_path);
+	return true;
+}
+
+static bool gk_token(uint64_t challenge, hw_auth_token_t *hat)
+{
+	bool fresh = false, reenroll = false;
+	uint8_t *token = NULL;
+	uint32_t len = 0;
+	int rc;
+
+	if (!gk_open())
+		return false;
+	if (gk.magic != GK_MAGIC &&
+	    (!read_file(gk_path, &gk, sizeof(gk)) || gk.magic != GK_MAGIC ||
+	     !gk.handle_len || gk.handle_len > sizeof(gk.handle))) {
+		if (!gk_new())
+			return false;
+		fresh = true;
+	}
+	rc = gk_verify(gk_dev, GK_UID, challenge, gk.handle, gk.handle_len,
+		       gk.secret, sizeof(gk.secret), &token, &len, &reenroll);
+	/* A handle from before a factory reset of the keymaster: start again */
+	if (rc < 0 && !fresh && gk_new())
+		rc = gk_verify(gk_dev, GK_UID, challenge, gk.handle,
+			       gk.handle_len, gk.secret, sizeof(gk.secret),
+			       &token, &len, &reenroll);
+	if (rc != 0 || !token || len != sizeof(*hat)) {
+		say("gatekeeper: verify = %d (token %u bytes)", rc, len);
+		return false;
+	}
+	memcpy(hat, token, sizeof(*hat));
+	return true;
 }
 
 static void handle_command(char *line)
@@ -500,12 +643,15 @@ static void handle_command(char *line)
 		uint64_t challenge = fp->pre_enroll(fp);
 		int rc;
 
-		make_hat(challenge, &hat);
+		if (!gk_token(challenge, &hat)) {
+			fp->post_enroll(fp);
+			reply("ERROR %d", FP_ERR_HW_UNAVAILABLE);
+			return;
+		}
 		cur_op = OP_ENROLL;
 		rc = fp->enroll(fp, &hat, 0, enroll_timeout_s);
 		if (rc != 0) {
-			say("HAL enroll = %d (challenge %#llx, unsigned token)", rc,
-			    (unsigned long long)challenge);
+			say("HAL enroll = %d", rc);
 			fp->post_enroll(fp);
 			cur_op = OP_IDLE;
 			reply("ERROR %d", FP_ERR_HW_UNAVAILABLE);
@@ -524,6 +670,14 @@ static int run_probe(void)
 	int64_t deadline;
 	int rc;
 
+	if (probe_token) {
+		hw_auth_token_t hat;
+		uint64_t challenge = fp->pre_enroll(fp);
+
+		say("probe: token %s", gk_token(challenge, &hat) &&
+		    hat.challenge == challenge ? "signed for the challenge" : "refused");
+		fp->post_enroll(fp);
+	}
 	rc = fp->enumerate(fp);
 	say("probe: enumerate() = %d", rc);
 	deadline = now_ms() + 3000;
@@ -558,6 +712,8 @@ int main(int argc, char **argv, char **envp)
 	for (i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--probe"))
 			probe_mode = true;
+		else if (!strcmp(argv[i], "--token"))
+			probe_token = true;
 		else if (!strcmp(argv[i], "--socket") && i + 1 < argc)
 			socket_path = argv[++i];
 		else if (!strcmp(argv[i], "--store") && i + 1 < argc)
@@ -567,7 +723,7 @@ int main(int argc, char **argv, char **envp)
 		else if (!strcmp(argv[i], "--enroll-timeout") && i + 1 < argc)
 			enroll_timeout_s = (uint32_t)atoi(argv[++i]);
 		else {
-			say("usage: %s [--probe] [--socket P] [--store DIR] [--hal SO] [--enroll-timeout S]",
+			say("usage: %s [--probe [--token]] [--socket P] [--store DIR] [--hal SO] [--enroll-timeout S]",
 			    argv[0]);
 			return 2;
 		}

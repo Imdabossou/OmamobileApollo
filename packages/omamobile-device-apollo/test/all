@@ -141,6 +141,10 @@ read -r off size < <(apex_range "$t/a.apex")
 python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "w").writestr("apex_payload.img", b"P" * 50, compress_type=zipfile.ZIP_DEFLATED)' "$t/b.apex"
 ! apex_range "$t/b.apex" 2>/dev/null || exit 1
 rm -r "$t"
+# udiskie must not offer to mount what the service maps; the HAL needs uinput
+grep -qF 'ENV{DM_NAME}=="apollo-fp-*", ENV{UDISKS_IGNORE}="1"' udev/80-apollo-fingerprint.rules
+grep -qF 'ATTR{loop/backing_file}=="/run/omamobile-fp/*", ENV{UDISKS_IGNORE}="1"' udev/80-apollo-fingerprint.rules
+grep -q '/dev/uinput' bin/apollo-fingerprint
 echo ok fingerprint
 # The Settings app's charge limit, on the PM8150B charger (kernel patch 0013)
 grep -qx 'supply=pm8150b-charger' charge-limit.conf

@@ -24,7 +24,9 @@
 #
 # A backup:
 #  1. reads the phone's /proc/device-tree/compatible and refuses a phone
-#     whose first string isn't the descriptor's COMPATIBLE;
+#     whose first string isn't the descriptor's COMPATIBLE. Where the
+#     bootloader's overlay renames the board (apollo), the descriptor's
+#     MERGED_COMPATIBLE and MERGED_MODEL are accepted, both or neither;
 #  2. finds each partition by PARTNAME in /sys/class/block/*/uevent (the
 #     Arch root has no /dev/disk/by-partlabel) and refuses to start unless
 #     every one is found exactly once, is a block device, reads ro=1 (the
@@ -159,6 +161,9 @@ fi
 compatible=${D[COMPATIBLE]:-}
 [[ -n $compatible ]] || die "$conf has no COMPATIBLE, so the phone can't be checked"
 [[ $compatible =~ ^[a-z0-9,._-]+$ ]] || die "$conf: COMPATIBLE is not a plain compatible string"
+merged_compatible=${D[MERGED_COMPATIBLE]:-} merged_model=${D[MERGED_MODEL]:-}
+[[ -n $merged_compatible && -n $merged_model || -z $merged_compatible$merged_model ]] ||
+  die "$conf: MERGED_COMPATIBLE and MERGED_MODEL go together: the compatible alone fits other phones"
 # Each list: partition names, each once, none the storage guard leaves
 # writable (never radio data, nor a source of firmware: ours to write).
 # check_list "KEYS hold(s)" "KEYS (and)" "KEYS (or)" NAME...
@@ -203,6 +208,7 @@ fi
 probe() {
   phone "c=\$(tr '\\0' '\\n' < $R/proc/device-tree/compatible 2>/dev/null | sed -n 1p)
 echo \"compatible \${c:-none}\"
+echo \"model \$(cat $R/proc/device-tree/model 2>/dev/null | tr -d '\\0\\n')\"
 for p in ${parts[*]}; do
   m=\$(grep -lx \"PARTNAME=\$p\" $R/sys/class/block/*/uevent 2>/dev/null)
   k=\$(printf '%s\\n' \"\$m\" | grep -c /)
@@ -218,11 +224,13 @@ done"
 # Checks a probe's output; fills DEV[] and SIZE[]. Stops on any doubt.
 declare -A DEV=() SIZE=()
 check_probe() {
-  local out=$1 bad=() p d t ro mounted bytes want_type=block got
+  local out=$1 bad=() p d t ro mounted bytes want_type=block got model
   # Stand-in partitions under NV_PHONE_ROOT are regular files (tests)
   [[ -z $R ]] || want_type=file
   got=$(sed -n 's/^compatible //p' <<<"$out")
+  model=$(sed -n 's/^model //p' <<<"$out")
   [[ $got == "$compatible" ]] ||
+    [[ -n $merged_compatible && $got == "$merged_compatible" && $model == "$merged_model" ]] ||
     die "the phone is '${got:-unknown}', not $codename ($compatible): connect the $codename this backup is for"
   for p in "${parts[@]}"; do
     d="" t="" ro="" mounted="" bytes=""

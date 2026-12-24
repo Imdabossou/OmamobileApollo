@@ -215,6 +215,24 @@ make_phone
 phone_edit sh -c "printf 'other,board\\0' > '$P/proc/device-tree/compatible'"
 before=$(tree_state)
 refuse "another phone" "the phone is 'other,board', not testdev" -d testdev
+# A board its bootloader's overlay renamed: both names, exactly, or neither
+{ descriptor; printf 'MERGED_COMPATIBLE="soc,generic"\nMERGED_MODEL="Vendor, Inc. testdev"\n'; } > "$r/device/testdev/device.conf"
+make_phone
+phone_edit sh -c "printf 'soc,generic\\0soc,one\\0' > '$P/proc/device-tree/compatible'"
+before=$(tree_state)
+refuse "a renamed board without its model" "the phone is 'soc,generic', not testdev" -d testdev
+phone_edit sh -c "printf 'Vendor, Inc. other\\0' > '$P/proc/device-tree/model'"
+before=$(tree_state)
+refuse "another phone with the same generic name" "the phone is 'soc,generic', not testdev" -d testdev
+phone_edit sh -c "printf 'Vendor, Inc. testdev\\0' > '$P/proc/device-tree/model'"
+before=$(tree_state)
+: > "$PHONE_LOG"
+out=$("$r/tools/nv-backup" -d testdev "$t/renamed" 2>&1) || fail "a backup of a renamed board: $out"
+untouched "a renamed board"
+rm -r "$t/renamed"
+{ descriptor; printf 'MERGED_COMPATIBLE="soc,generic"\n'; } > "$r/device/testdev/device.conf"
+refuse "a generic name without a model" 'MERGED_COMPATIBLE and MERGED_MODEL go together' -d testdev
+descriptor > "$r/device/testdev/device.conf"
 make_phone; before=$(tree_state)
 descriptor | sed '/^NV_PARTS=/d' > "$r/device/testdev/device.conf"
 refuse "a descriptor without NV_PARTS" 'names no NV_PARTS' -d testdev

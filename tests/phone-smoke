@@ -270,6 +270,18 @@ out=$(COMPAT=vendor,other-board LOG=$t/started PHONE_SSH=$t/phone bash "$t/bundl
 grep -c 'SMOKE_DEVICE=unknown ' "$t/started" >/dev/null || fail "a board that isn't the bundle's is unknown"
 pass "in a release bundle the device is the bundle's device.conf"
 
+# A board the bootloader's overlay renamed: known only by both names
+printf '%s\n' '#!/bin/bash' 'case $1 in' '  *device-tree/model*) echo "$MODEL" ;;' '  tr*) echo "$COMPAT" ;;' \
+  '  *) cat >/dev/null; echo "$1" > "$LOG"; echo "{}" ;;' 'esac' > "$t/phone-merged"
+chmod +x "$t/phone-merged"
+printf 'MERGED_COMPATIBLE="soc,generic"\nMERGED_MODEL="Vendor, Inc. board"\n' >> "$t/bundle/device.conf"
+for m in "Vendor, Inc. board=bundledev" "Vendor, Inc. other=unknown" "=unknown"; do
+  COMPAT=soc,generic MODEL=${m%=*} LOG=$t/started PHONE_SSH=$t/phone-merged bash "$t/bundle/tools/phone-smoke" --json >/dev/null ||
+    fail "phone-smoke runs for a renamed board"
+  grep -c "SMOKE_DEVICE=${m##*=} " "$t/started" >/dev/null || fail "a renamed board with model '${m%=*}' is ${m##*=}"
+done
+pass "a board renamed by its bootloader is known by its compatible and model together"
+
 # --- the systemd unit rows ---------------------------------------------------
 # Stand-ins on PATH: systemctl lists $t/failed-now as this boot's failed
 # units; journalctl answers the two questions the first-boot row asks (which

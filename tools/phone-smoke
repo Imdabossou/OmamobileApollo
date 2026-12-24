@@ -67,15 +67,20 @@ if ((!here)); then
   # Through bash, so a bundle whose files lost their execute bit still works
   phone() { if [[ -n ${PHONE_SSH:-} ]]; then "$PHONE_SSH" "$@"; else bash "$repo/tools/phone-ssh" "$@"; fi; }
   # The device: the phone's first compatible against the descriptors (the
-  # repository's, or a bundle's one device.conf).
+  # repository's, or a bundle's one device.conf). A bootloader overlay can
+  # rename the board: then MERGED_COMPATIBLE and MERGED_MODEL, both.
   compat=$(phone "tr '\\0' '\\n' < /proc/device-tree/compatible | sed -n 1p") \
     || { echo "phone-smoke: the phone doesn't answer over tools/phone-ssh" >&2; exit 2; }
+  model=$(phone "tr -d '\\0\\n' < /proc/device-tree/model" 2>/dev/null) || model=""
+  value() { sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$conf"; }
   device=unknown
   shopt -s nullglob
   for conf in "$repo"/device/*/device.conf "$repo"/device.conf; do
     [[ -f $conf ]] || continue   # the repository has no device.conf at its top
     want=$(sed -n 's/^COMPATIBLE="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$conf" | awk '{print $1}')
-    [[ -n $want && $want == "$compat" ]] || continue
+    merged=$(value MERGED_COMPATIBLE) merged_model=$(value MERGED_MODEL)
+    [[ -n $want && $want == "$compat" ]] ||
+      [[ -n $merged && -n $merged_model && $merged == "$compat" && $merged_model == "$model" ]] || continue
     device=$(sed -n 's/^CODENAME="\{0,1\}\([a-z0-9]*\)"\{0,1\}$/\1/p' "$conf")
   done
   rev=$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo unknown)

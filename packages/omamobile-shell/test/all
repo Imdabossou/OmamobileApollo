@@ -1417,6 +1417,7 @@ grep -c '"omarchy-shell", "shell", "summon", "omamobile.mobilenetwork", "{}"' pl
   fail "the Mobile data tile's chevron opens the page"
 grep -c 'exclusionMode: ExclusionMode.Normal' $m >/dev/null || fail "the APN field stays above the on-screen keyboard"
 if grep -nE 'execDetached\(\[.*(pkexec|omamobile-sit-config)' $m; then fail "the page changes settings only through omamobile-mobile-network"; fi
+grep -cF 'root.status = Model.statusFrom(statusOut.text)' $m >/dev/null || fail "a status that can't be read isn't shown as a missing modem"
 if grep -nE 'systemctl.*(restart|stop).*omamobile-(modem|sitd)' $m bin/omamobile-mobile-network; then fail "the page never restarts the modem services"; fi
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-mobile-network || fail "omamobile-mobile-network parses"
 python3 -B test/mobile-network.py >/dev/null 2>&1 || { python3 -B test/mobile-network.py; fail "omamobile-mobile-network"; }

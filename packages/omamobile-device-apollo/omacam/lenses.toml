@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MIT
+# The Xiaomi Mi 10T Pro's cameras. Zooms are nominal, not measured yet.
+# The macro (s5k5e9) is left out: the app has no place for a macro lens.
+device = "apollo"
+max_zoom = 8.0
+
+[[lens]]
+role = "main"
+name = "Main"
+id = "/base/soc@0/cci@ac4f000/i2c-bus@0/camera@3d" # Samsung S5KHMX
+zoom = 1.0
+f_number = 1.69
+preview = [3000, 2256]
+still = [3000, 2256]
+autofocus = true
+
+[[lens]]
+role = "ultrawide"
+name = "Ultrawide"
+id = "/base/soc@0/cci@ac50000/i2c-bus@0/camera@36" # OmniVision OV13B10
+zoom = 0.6
+f_number = 2.4
+preview = [2096, 1560]
+still = [4200, 3120]
+autofocus = false
+
+[[lens]]
+role = "front"
+name = "Front"
+id = "/base/soc@0/cci@ac50000/i2c-bus@1/camera@10" # Samsung S5K3T2
+zoom = 1.0
+f_number = 2.2
+preview = [2584, 1940]
+# not 5176x3880: that mode delivers no frames yet
+still = [2584, 1940]
+autofocus = false
+mirror = true

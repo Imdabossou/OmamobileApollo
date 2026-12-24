@@ -92,6 +92,10 @@ package() {
   ln -s ../../Xiaomi/apollo/apollo.conf "$pkgdir/usr/share/alsa/ucm2/conf.d/sm8250/Xiaomi Mi 10T.conf"
   install -Dm644 -t "$pkgdir/usr/share/pipewire/pipewire.conf.d" "$s"/pipewire/*.conf
   install -Dm644 -t "$pkgdir/usr/share/wireplumber/wireplumber.conf.d" "$s"/wireplumber/*.conf
+  # the camera app's own table is a Pixel's; it reads another only from the
+  # user's folder, so firstboot's useradd -m copies this one there
+  install -Dm644 "$s/omacam/lenses.toml" "$pkgdir/etc/skel/.config/omacam/lenses.toml"
+  install -Dm644 "$s/apollo-udmabuf.conf" "$pkgdir/usr/lib/tmpfiles.d/apollo-udmabuf.conf"
   install -Dm644 "$s/q6voiced/q6voiced.conf" "$pkgdir/usr/share/q6voiced/q6voiced.conf"
   install -Dm644 "$s/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   for w in omamobile-apollo-firmware apollo-speaker-cal systemd-networkd sshd; do

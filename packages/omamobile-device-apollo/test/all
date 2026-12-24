@@ -78,6 +78,14 @@ grep -q 'cp -R "$tmp/registry/registry/." "$ROOT.new/sensors/registry/"' bin/apo
 # the microphones in 16 bits: 24 reaches the apps as noise
 grep -q 'audio.format = "S16LE"' wireplumber/51-apollo-mic-format.conf
 grep -q 'wireplumber.conf.d.*wireplumber/\*.conf' PKGBUILD
+# the cameras: one main, one ultra-wide, one front, and room for their buffers
+python3 - <<'P'
+import tomllib
+t = tomllib.load(open("omacam/lenses.toml", "rb"))["lens"]
+assert sorted(l["role"] for l in t) == ["front", "main", "ultrawide"]
+P
+grep -q 'etc/skel/.config/omacam/lenses.toml' PKGBUILD
+grep -q 'size_limit_mb - - - - 128' apollo-udmabuf.conf
 # the time: kept across restarts, and asked for with the USB cable out
 grep -qx 'RequiredForOnline=no' 20-usb-gadget.network
 for x in sysinit.target.wants/apollo-rtc.service multi-user.target.wants/apollo-rtc-save.path timers.target.wants/apollo-rtc-save.timer; do

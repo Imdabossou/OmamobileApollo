@@ -44,6 +44,7 @@ package() {
   install -Dm644 -t "$pkgdir/etc/NetworkManager/conf.d" "$s/NetworkManager/zz-omamobile-wifi-powersave.conf"
   install -Dm644 -t "$pkgdir/usr/lib/systemd/logind.conf.d" "$s/logind/10-omamobile-power-key.conf"
   install -Dm644 -t "$pkgdir/usr/lib/systemd/sleep.conf.d" "$s/sleep/10-omamobile-apollo.conf"
+  install -Dm755 -t "$pkgdir/usr/lib/systemd/system-sleep" "$s/sleep/10-apollo-sensors"
   install -Dm644 "$s/upower-critical.conf" "$pkgdir/etc/UPower/UPower.conf.d/50-omamobile-critical.conf"
   install -Dm644 "$s/sshd-omamobile.conf" "$pkgdir/etc/ssh/sshd_config.d/omamobile.conf"
   install -Dm644 "$s/sshd.sysusers" "$pkgdir/usr/lib/sysusers.d/omamobile-sshd.conf"

@@ -716,3 +716,16 @@ Also:
   an hour of typing). It now forces standby, and reloads after any reset.
 - The chip ignores a stop now and then when buzzes follow each other closely:
   2 of 300 on the phone with a 2 ms rest before each. Those end after 50 ms.
+
+## Sleep on the phone (2026-12-24)
+
+- s2idle works: 13 of 13 sleeps woken by the RTC alarm, ten of them in a row;
+  Wi-Fi back in 3 to 5 s, Bluetooth, sound and touch-panel resume fine. This
+  is with `cpu-sleep-0-0` (state1) on, the pair that hangs r8q.
+- The sensor DSP crashed on waking (`err_qdi.c:1038 ... frpc_dsp`): it asks
+  hexagonrpcd for files, which is frozen meanwhile. `system-sleep/10-apollo-sensors`
+  stops hexagonrpcd and iio-sensor-proxy before a sleep and starts them after.
+- The SoC's own deep states are never reached (`qcom_stats` aosd and cxsd stay
+  0), as on r8q. The draw asleep isn't measured yet.
+- `ak7375_vcm_resume I2C failure: -6` on each wake: the main camera's lens has
+  no power then. Focus after a sleep not checked.

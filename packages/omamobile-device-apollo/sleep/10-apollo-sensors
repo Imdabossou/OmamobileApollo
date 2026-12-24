@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# systemd runs this around a sleep (system-sleep). The sensor DSP asks
+# hexagonrpcd for files; asleep nothing answers, the DSP crashes on waking and
+# iio-sensor-proxy goes down with it, and auto-rotate until a restart. So
+# neither runs across a sleep.
+s="iio-sensor-proxy.service hexagonrpcd-sdsp.service"
+[ -f "${APOLLO_SENSORS_ON:-/var/lib/omamobile-apollo/sensors/enabled}" ] || exit 0
+case ${1:-} in
+  pre) systemctl stop $s ;;
+  post) systemctl --no-block start $s ;;
+esac

@@ -22,6 +22,16 @@ APOLLO_CMDLINE=$t/pro APOLLO_MACHINE_INFO=$t/own sh bin/apollo-identity
 grep -q 'for w in .*apollo-identity' PKGBUILD
 rm -rf "$t"
 echo ok identity
+# the sensors' helpers: stopped before a sleep, started after it, only when on
+t=$(mktemp -d)
+printf '#!/bin/sh\necho "$*" >>"%s/calls"\n' "$t" >"$t/systemctl"; chmod +x "$t/systemctl"
+h() { PATH=$t:$PATH APOLLO_SENSORS_ON=$t/on sh sleep/10-apollo-sensors "$@"; }
+h pre suspend; [[ ! -e $t/calls ]]
+: >"$t/on"; h pre suspend; h post suspend
+[[ $(<"$t/calls") == $'stop iio-sensor-proxy.service hexagonrpcd-sdsp.service\n--no-block start iio-sensor-proxy.service hexagonrpcd-sdsp.service' ]]
+rm -rf "$t"
+grep -q 'system-sleep" "$s/sleep/10-apollo-sensors"' PKGBUILD
+echo ok sleep hook
 python3 -I - bin/omamobile-apollo-firmware <<'PY'
 import gzip, hashlib, importlib.machinery, importlib.util, io, struct, sys
 sys.dont_write_bytecode = True

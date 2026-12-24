@@ -145,6 +145,8 @@ rm -r "$t"
 grep -qF 'ENV{DM_NAME}=="apollo-fp-*", ENV{UDISKS_IGNORE}="1"' udev/80-apollo-fingerprint.rules
 grep -qF 'ATTR{loop/backing_file}=="/run/omamobile-fp/*", ENV{UDISKS_IGNORE}="1"' udev/80-apollo-fingerprint.rules
 grep -q '/dev/uinput' bin/apollo-fingerprint
+# qseecomd gets a copy of the ssd partition, never the partition
+grep -qF 'mount --bind "$STATE/ssd" "$ROOT/dev/disk/by-partlabel/ssd"' bin/apollo-fingerprint
 echo ok fingerprint
 # The Settings app's charge limit, on the PM8150B charger (kernel patch 0013)
 grep -qx 'supply=pm8150b-charger' charge-limit.conf

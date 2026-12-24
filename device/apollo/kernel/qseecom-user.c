@@ -869,11 +869,31 @@ unpatch:
 	return ret;
 }
 
+/*
+ * Called with app_lock held. The size is the whole buffer's, not what the
+ * listener uses of it: the secure world refuses one that isn't whole pages.
+ */
+static int qsu_tz_register(struct qsu_listener *l)
+{
+	u64 args[3] = { l->id, l->sb.phys, l->sb.len }, res[3];
+	int ret;
+
+	ret = qsu_call(OWNER_QSEE_OS, SVC_LISTENER, CMD_LISTENER_REGISTER,
+		       QCOM_SCM_ARGS(3, QCOM_SCM_VAL, QCOM_SCM_RW,
+				     QCOM_SCM_VAL),
+		       args, 3, res);
+	if (!ret && res[0] == RESULT_SUCCESS)
+		return 0;
+	dev_warn(qsu.dev, "registering listener %u: %d/%llx/%llx/%llx\n",
+		 l->id, ret, ret ? 0 : res[0], ret ? 0 : res[1],
+		 ret ? 0 : res[2]);
+	return ret ?: -EPERM;
+}
+
 static long qsu_register_listener(struct qsu_client *c, void __user *argp)
 {
 	struct qseecom_register_listener_req req;
 	struct qsu_listener *l;
-	u64 args[3], res[3];
 	int ret;
 
 	if (copy_from_user(&req, argp, sizeof(req)))
@@ -914,15 +934,7 @@ static long qsu_register_listener(struct qsu_client *c, void __user *argp)
 		goto err_put;
 	}
 	mutex_unlock(&qsu.lsnr_lock);
-	args[0] = l->id;
-	args[1] = l->sb.phys;
-	args[2] = l->sb_len;
-	ret = qsu_call(OWNER_QSEE_OS, SVC_LISTENER, CMD_LISTENER_REGISTER,
-		       QCOM_SCM_ARGS(3, QCOM_SCM_VAL, QCOM_SCM_RW,
-				     QCOM_SCM_VAL),
-		       args, 3, res);
-	if (!ret && res[0] != RESULT_SUCCESS)
-		ret = -EPERM;
+	ret = qsu_tz_register(l);
 	if (!ret) {
 		mutex_lock(&qsu.lsnr_lock);
 		list_add_tail(&l->list, &qsu.lsnrs);

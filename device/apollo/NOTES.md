@@ -241,9 +241,18 @@ Seen on the phone (2026-12-24), steps 1 to 4 below:
 - enrolling with an unsigned token is refused (`FPC_ERROR_PARAMETER` from
   `fpc_tee_authorize_enrol`). The bridge now asks Gatekeeper for a signed one
   (Qualcomm's class, called directly; `apollo-fingerprint probe` tries it).
-  The keymaster app (already loaded, version 4.0) answers, but its enroll
-  returns -30: it keeps Gatekeeper's failure count in RPMB or a secure file
-  and has no listener to reach them. So step 5, qseecomd, is needed.
+  The keymaster app (already loaded, version 4.0) keeps Gatekeeper's failure
+  count in RPMB: without qseecomd its enroll returns -30;
+- qseecomd, allowed by the owner (step 5): it gets a copy of the `ssd`
+  partition, a `/dev/block/bootdevice` link at the UFS controller (librpmb
+  picks UFS by the name) and no libsecureui or libops (they abort without
+  binder). The secure world refuses a listener whose buffer isn't whole pages,
+  so `qseecom_user` passes the buffer's size, not the part in use. With that
+  all eight listeners register and Gatekeeper signs the token. They register
+  again after a restart of the service, without a reboot;
+- a print took 42 touches (`fprintd-enroll`, two to three minutes; the driver
+  counts to 20 and then waits for the HAL). The same finger matched 3 of 3
+  times, another was refused 2 of 2.
 
 On the phone, one step per boot, each read before the next:
 1. `modprobe fpc1020_tee`: `/sys/bus/platform/devices/fingerprint_fpc/`,
@@ -256,8 +265,9 @@ On the phone, one step per boot, each read before the next:
    Gatekeeper through Qualcomm's HIDL library is the next piece.
 5. qseecomd (RPMB: real writes to the storage chip) only if step 3 or 4
    shows the TA asking for a listener, and only with the owner's yes after
-   gate 2's backup: `touch /etc/omamobile-apollo/fp-qseecomd`. It needs
-   `modprobe sg`; the shim reads RPMB's size from `sg1`, so check that first.
+   gate 2's backup: `/etc/omamobile-apollo/fp-qseecomd`, which
+   `apollo-fingerprint enable` now creates, since saving a print needs it.
+   The shim reads RPMB's size from `sg1`: check that it is 0:0:0:49476.
 6. Asleep: a finger on the key wakes the phone and unlocks.
 
 ## Cameras: four sensors through camss
@@ -750,8 +760,9 @@ Also:
 - At one boot the main sensor (`s5khmx 20-003d`) didn't answer its first I2C
   transfer (-110), so no camera came up. Binding it again brought all back:
   `echo 20-003d > /sys/bus/i2c/drivers/s5khmx/bind`. Kernel patch 0024 has the
-  driver power it off and on and try up to three times. Built and installed;
-  not yet loaded at a boot, and the fault hasn't come back to test it on.
+  driver power it off and on and try up to three times. The fault came back at
+  the next boot: the driver logged "no answer (-110), trying again" and all
+  four cameras came up.
 - The camera app turned its labels upside down: the accelerometer's X and Y are
   the other way round. `79-apollo-sensors.rules` sets `ACCEL_MOUNT_MATRIX`.
   iio-sensor-proxy still logs "Mount matrix provided by firmware is all 0":

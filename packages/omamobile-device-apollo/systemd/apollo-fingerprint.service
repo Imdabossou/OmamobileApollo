@@ -11,8 +11,7 @@ ConditionPathExists=/etc/modprobe.d/omamobile-apollo-fingerprint.conf
 ExecStartPre=/usr/bin/modprobe qseecom_user
 ExecStartPre=/usr/bin/modprobe fpc1020_tee
 ExecStart=/usr/bin/apollo-fingerprint start
-# no Restart=: a failed start leaves the PIN on the lock screen, and a
-# second qseecomd start in one boot is refused anyway
+# no Restart=: a failed start leaves the PIN on the lock screen
 Restart=no
 TimeoutStopSec=30
 ExecStopPost=-/usr/bin/rm -f /run/omamobile-fp/sock/bridge.sock

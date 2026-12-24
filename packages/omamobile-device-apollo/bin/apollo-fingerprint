@@ -23,10 +23,11 @@
 # (persist is never mounted). Prints and the HAL's files stay in
 # /var/lib/apollo-fingerprint on userdata.
 #
-# qseecomd (Qualcomm's listener daemon: RPMB, secure files) does not run
-# unless /etc/omamobile-apollo/fp-qseecomd exists. RPMB writes are real
-# writes to the storage chip, so that file is created by hand, only after
-# the steps in device/apollo/NOTES.md (Fingerprint).
+# qseecomd (Qualcomm's listener daemon: RPMB, secure files) runs only while
+# /etc/omamobile-apollo/fp-qseecomd exists; enable creates it. Saving a print
+# needs it: Gatekeeper keeps its count of failed tries in RPMB. Those are real
+# writes to the storage chip's protected area, as Android makes for a PIN, and
+# can't be undone. The driver refuses to set or erase RPMB's key.
 set -euo pipefail
 
 MODS="qseecom_user fpc1020_tee"
@@ -258,9 +259,32 @@ stop_children() {
 	return 0
 }
 
+# qseecomd won't start without the "ssd" partition. It gets a copy: no
+# partition is ever writable in here.
+setup_ssd() {
+	local dev
+	if [[ ! -s $STATE/ssd ]]; then
+		dev=$(check_ro ssd)
+		cat "$dev" >"$STATE/ssd.new"
+		mv "$STATE/ssd.new" "$STATE/ssd"
+	fi
+	mkdir -p "$ROOT/dev/disk/by-partlabel"
+	touch "$ROOT/dev/disk/by-partlabel/ssd"
+	mount --bind "$STATE/ssd" "$ROOT/dev/disk/by-partlabel/ssd"
+}
+
 start_qseecomd() {
 	local sg i
 	sg=$(rpmb_sg) || die "no RPMB sg device"
+	setup_ssd
+	# Listeners that want a display and Android's binder: qseecomd aborts in
+	# them, and goes on without a library it can't load
+	for i in libsecureui.so libops.so; do
+		[[ -e $ROOT/vendor/lib64/$i ]] && mount --bind /dev/null "$ROOT/vendor/lib64/$i"
+	done
+	# librpmb reads the storage's kind from where this link points
+	mkdir -p "$ROOT/dev/block"
+	ln -sfn /sys/devices/platform/soc@0/1d84000.ufshc "$ROOT/dev/block/bootdevice"
 	touch "$ROOT/dev/$sg"
 	mount --bind "/dev/$sg" "$ROOT/dev/$sg"
 	say "starting qseecomd (RPMB on /dev/$sg)"
@@ -296,12 +320,6 @@ outer() {
 	check
 	provision
 	install -d -m 0755 "$RUN"
-	# qseecomd's listeners stay registered in the secure world until a
-	# reboot: one start per boot while it is allowed
-	if [[ -e $QSEECOMD_GATE ]]; then
-		(set -o noclobber; echo "$$" >"$RUN/qseecomd-started") 2>/dev/null ||
-			die "qseecomd already ran this boot: restart the phone first"
-	fi
 	map_super
 	# a stop waits for the namespace to end, then unmaps super
 	trap unmap_super EXIT
@@ -318,6 +336,7 @@ check) check ;;
 enable)
 	[[ -f $BRIDGE && -f $SHIM ]] || die "the bridge is not installed (fingerprint/Makefile.apollo)"
 	printf '# Switched on by apollo-fingerprint (overrides /usr/lib/modprobe.d/%s)\n' "$CONF" >"$ETC"
+	install -D -m 0644 /dev/null "$QSEECOMD_GATE"
 	for m in $MODS; do modprobe "$m"; done
 	if [[ ! -e $PAM ]]; then
 		printf '#%%PAM-1.0\n%s\nauth       required    pam_fprintd.so\naccount    include     system-local-login\n' \
@@ -328,7 +347,7 @@ enable)
 	;;
 disable)
 	systemctl disable --now apollo-fingerprint.service || true
-	rm -f "$ETC"
+	rm -f "$ETC" "$QSEECOMD_GATE"
 	grep -qsxF "$PAM_MARK" "$PAM" && rm -f "$PAM"
 	for m in $MODS; do modprobe -r "$m" 2>/dev/null || true; done
 	echo "switched off (a driver still loaded unloads at the next restart)"

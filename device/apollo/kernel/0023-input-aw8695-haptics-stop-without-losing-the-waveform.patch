@@ -1,0 +1,115 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 22:10:00 +0000
+Subject: [PATCH] input: aw8695-haptics: stop without losing the waveform
+
+When the motor hadn't stopped 200 ms after being told to, the driver reset
+the chip and left it there: registers at their defaults and no waveform in
+SRAM. Every later vibration then played junk, a loud scratchy noise, and
+often failed to stop too. Force standby instead, which cuts the output and
+keeps the configuration, as the vendor's driver does; if even that fails,
+reset and load everything again, before anything plays.
+---
+--- a/drivers/input/misc/aw8695-haptics.c
++++ b/drivers/input/misc/aw8695-haptics.c
+@@ -503,6 +503,7 @@
+ 	struct regmap *regmap;
+ 	struct gpio_desc *reset_gpio;
+ 	bool running;
++	bool stale;	/* reset, and not yet configured again */
+ 	struct work_struct play_work;
+ 	/* Parameters from devicetree */
+ 	u32 f0_preset;
+@@ -659,12 +660,14 @@
+ 	return 0;
+ }
+ 
+-static void aw8695_hw_reset(struct aw8695_data *haptics); // FIXME
++static int aw8695_init(struct aw8695_data *haptics);
++static int aw8695_ram_init(struct aw8695_data *haptics);
+ 
+-static int aw8695_haptics_stop(struct aw8695_data *haptics)
++/* Never resets the chip: calibration calls this from inside a reload */
++static int aw8695_haptics_halt(struct aw8695_data *haptics)
+ {
+ 	int err;
+-	unsigned int read_buf;
++	unsigned int read_buf = 0;
+ 	struct device *dev = &haptics->client->dev;
+ 
+ 	err = regmap_update_bits(haptics->regmap, AW8695_GO,
+@@ -674,14 +677,51 @@
+ 
+ 	err = regmap_read_poll_timeout(haptics->regmap, AW8695_GLB_STATE, read_buf,
+ 			(read_buf & 0x0f) == 0, 2000, 2000 * 100);
+-	if (err) {
+-		dev_err(dev, "Did not enter standby: %d\n", err);
+-		// FIXME
+-		aw8695_hw_reset(haptics);
++	if (!err)
++		return aw8695_set_work_mode(haptics, AW8695_STANDBY_MODE);
++
++	/* Still playing: standby cuts the output and keeps the configuration */
++	dev_warn_ratelimited(dev, "Still playing after stop (%d, state 0x%x), forcing standby\n",
++			     err, read_buf);
++	err = aw8695_set_work_mode(haptics, AW8695_STANDBY_MODE);
++	if (!err)
++		err = regmap_read_poll_timeout(haptics->regmap, AW8695_GLB_STATE, read_buf,
++				(read_buf & 0x0f) == 0, 1000, 20000);
++
++	return err;
++}
++
++/*
++ * A reset clears every register and the waveform in SRAM. Playing without
++ * them drives the motor with whatever the SRAM holds, so load both again.
++ */
++static int aw8695_reload(struct aw8695_data *haptics)
++{
++	int err;
++
++	haptics->stale = true;
++	err = aw8695_init(haptics);
++	if (err)
+ 		return err;
+-	}
+ 
+-	return aw8695_set_work_mode(haptics, AW8695_STANDBY_MODE);
++	err = aw8695_ram_init(haptics);
++	if (err)
++		return err;
++
++	haptics->stale = false;
++	return 0;
++}
++
++static int aw8695_haptics_stop(struct aw8695_data *haptics)
++{
++	int err;
++
++	err = aw8695_haptics_halt(haptics);
++	if (!err && !haptics->stale)
++		return 0;
++
++	dev_warn_ratelimited(&haptics->client->dev, "Resetting (%d)\n", err);
++	return aw8695_reload(haptics);
+ }
+ 
+ static int aw8695_haptics_start(struct aw8695_data *haptics)
+@@ -825,7 +865,7 @@
+ 	int f0;
+ 	int err;
+ 
+-	err = aw8695_haptics_stop(haptics);
++	err = aw8695_haptics_halt(haptics);
+ 	if (err)
+ 		return err;
+ 
+@@ -993,7 +1033,7 @@
+ 	if (err)
+ 		return err;
+ 
+-	return aw8695_haptics_stop(haptics);
++	return aw8695_haptics_halt(haptics);
+ }
+ 
+ static int aw8695_init(struct aw8695_data *haptics)

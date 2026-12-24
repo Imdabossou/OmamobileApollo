@@ -652,6 +652,28 @@ Item {
   }
 
 
+  // A camera hole in the top left corner sits where the header's clock
+  // starts, upright: the header steps past it as the bar's clock does, with
+  // the same settings (shell.json's bar.cutoutLeft over the device's
+  // bar-cutout.json). On its side the hole is in another corner.
+  property string cutoutDeviceText: ""
+  property string cutoutShellText: ""
+  readonly property real cutoutLeft: wide ? 0 : TilesModel.cutoutLeft(cutoutDeviceText, cutoutShellText)
+
+  FileView {
+    path: (Quickshell.env("OMAMOBILE_SHELL_SHARE") || "/usr/share/omamobile/shell") + "/bar-cutout.json"
+    printErrors: false
+    onLoaded: root.cutoutDeviceText = text()
+  }
+
+  FileView {
+    path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/shell.json"
+    watchChanges: true
+    printErrors: false
+    onLoaded: root.cutoutShellText = text()
+    onFileChanged: reload()
+  }
+
   SystemClock {
     id: clock
     precision: SystemClock.Minutes
@@ -1042,7 +1064,8 @@ Item {
 
   // Mobile data over omamobile-modem-sit: the tile is the cellular bearer
   // (omamobile-sit data on|off, which starts or stops
-  // omamobile-sit-data.service through polkit). "No modem" until
+  // omamobile-sit-data.service through polkit); on a phone without it, the
+  // NetworkManager connection over ModemManager's modem. "No modem" until
   // omamobile-sitd publishes its state, unless the modem's start script
   // refused this boot and left its reason (tile-state.sh's data_status
   // with data=none): then the tile says why.
@@ -1479,6 +1502,8 @@ Item {
       width: root.wide ? Math.round((parent.width - Style.gapsOut * 2 - Style.spacing.lg) * 0.58) : parent.width - Style.gapsOut * 2
       // No taller than the screen: past that the content scrolls, above
       // the handle.
+      // What of the camera hole reaches past the sheet's own edge.
+      readonly property real cutoutRoom: Math.max(0, root.cutoutLeft - x - contentLeftInset)
       readonly property real handleRoom: handleRow.visible ? handleRow.height + root.pad : 0
       height: Math.min(content.implicitHeight + handleRoom + sheet.contentTopInset + sheet.contentBottomInset, window.height - Style.gapsOut * 2)
       y: Style.gapsOut - (height + Style.gapsOut * 2) * (1 - root.reveal) + drag.offset
@@ -1540,6 +1565,7 @@ Item {
 
             Text {
               anchors.left: parent.left
+              anchors.leftMargin: sheet.cutoutRoom
               anchors.verticalCenter: parent.verticalCenter
               textFormat: Text.PlainText
               text: "Edit tiles"
@@ -1582,7 +1608,9 @@ Item {
 
             Column {
               id: headerClock
+              objectName: "headerClock"
               anchors.left: parent.left
+              anchors.leftMargin: sheet.cutoutRoom
               anchors.verticalCenter: parent.verticalCenter
               spacing: Style.spacing.xxs
 

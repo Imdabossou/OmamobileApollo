@@ -123,6 +123,8 @@ function view(s) {
     apnInUse: apn.in_use || "",
     apnSource: SOURCES[apn.source] || "",
     apnConfigured: apn.configured && apn.configured !== "auto" ? apn.configured : "",
+    attachShown: apn.attach_fixed !== true,
+    apnLive: apn.live === true,
     attachText: attachText(apn),
     attachConfigured: apn.attach_configured && apn.attach_configured !== "auto" ? apn.attach_configured : "",
     pinText: pinText(sim),
@@ -157,7 +159,10 @@ function pinText(sim) {
 
 // After an APN change: it applies at the next start of the modem service,
 // which needs a restart of the phone.
-function apnSavedText(value, attach) {
+// live: NetworkManager's connection, which takes it at once.
+function apnSavedText(value, attach, live) {
+  if (live)
+    return value === "auto" ? "Saved: the APN comes from your SIM." : "Saved: " + value + " is the APN."
   var what = attach ? "attach APN" : "APN"
   return value === "auto"
     ? "Saved: the " + what + " comes from your SIM after a restart."

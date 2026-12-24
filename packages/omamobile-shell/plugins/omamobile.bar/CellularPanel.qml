@@ -11,7 +11,9 @@ import "Readable.js" as Readable
 // Omarchy's own panel parts (Panel, KeyboardPanel, ToggleSwitch and the
 // label/value rows of its power and network cards), since Omarchy has no
 // cellular card of its own. It reads omamobile-sitd's public state and
-// switches mobile data with omamobile-sit.
+// switches mobile data with omamobile-sit; without them (no state file),
+// omamobile-mobile-network gives the same from ModemManager and
+// NetworkManager, and says itself whether mobile data is on (data_on).
 Panel {
   id: root
   moduleName: "omamobile.cellular"
@@ -22,6 +24,7 @@ Panel {
   property bool dataOn: false
   property bool dataBusy: false
 
+  readonly property bool overNetworkManager: !!modem && typeof modem.data_on === "boolean"
   readonly property bool present: !!modem && modem.present === true
   readonly property bool radioOff: present && modem.radio === "off"
   readonly property bool registered: present && (modem.registration === "home" || modem.registration === "roaming")
@@ -75,13 +78,15 @@ Panel {
 
   function refresh() {
     if (!stateFile.running) stateFile.running = true
-    if (!dataProc.running) dataProc.running = true
+    if (!overNetworkManager && !dataProc.running) dataProc.running = true
   }
 
   function setData(on) {
     if (dataBusy) return
     dataBusy = true
-    dataSet.command = ["omamobile-sit", "data", on ? "on" : "off"]
+    dataSet.command = root.overNetworkManager
+      ? ["omamobile-mobile-network", "data", on ? "on" : "off"]
+      : ["omamobile-sit", "data", on ? "on" : "off"]
     dataSet.running = true
   }
 
@@ -89,10 +94,11 @@ Panel {
 
   Process {
     id: stateFile
-    command: ["cat", Quickshell.env("OMAMOBILE_SIT_STATE") || "/run/omamobile-sit/state.json"]
+    command: ["sh", "-c", 'cat "${OMAMOBILE_SIT_STATE:-/run/omamobile-sit/state.json}" 2>/dev/null || exec omamobile-mobile-network card']
     stdout: StdioCollector {
       onStreamFinished: {
         try { root.modem = JSON.parse(text).modem || {} } catch (e) { root.modem = {} }
+        if (root.overNetworkManager) root.dataOn = root.modem.data_on
       }
     }
   }
@@ -100,7 +106,7 @@ Panel {
   Process {
     id: dataProc
     command: ["systemctl", "is-active", "--quiet", "omamobile-sit-data.service"]
-    onExited: function(code) { root.dataOn = code === 0 }
+    onExited: function(code) { if (!root.overNetworkManager) root.dataOn = code === 0 }
   }
 
   Process {

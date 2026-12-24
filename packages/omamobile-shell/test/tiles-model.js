@@ -9,6 +9,14 @@ const M = require(path.join(__dirname, "../plugins/omamobile.quicksettings/Tiles
 const tests = []
 const test = (name, fn) => tests.push([name, fn])
 
+test("the header clears a corner camera hole: shell.json over the device's file", () => {
+  assert.strictEqual(M.cutoutLeft('{"left": 60}', '{"bar": {"position": "top"}}'), 60)
+  assert.strictEqual(M.cutoutLeft('{"left": 60}', '{"bar": {"cutoutLeft": 40}}'), 40)
+  assert.strictEqual(M.cutoutLeft('{"left": 60}', '{"bar": {"cutoutLeft": 0}}'), 0)
+  assert.strictEqual(M.cutoutLeft('{"left": "60"}', "not json"), 0)
+  assert.strictEqual(M.cutoutLeft("", ""), 0)
+})
+
 test("the catalog has unique ids and every default is in it", () => {
   const ids = M.CATALOG.map((t) => t.id)
   assert.strictEqual(new Set(ids).size, ids.length)

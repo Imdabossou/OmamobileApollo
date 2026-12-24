@@ -329,6 +329,7 @@ for f in CellularPanel TimePanel; do
   grep -c '^Panel {' "plugins/omamobile.bar/$f.qml" >/dev/null && grep -c 'KeyboardPanel {' "plugins/omamobile.bar/$f.qml" >/dev/null || fail "$f is built on Omarchy's Panel and KeyboardPanel"
 done
 grep -cF '["omamobile-sit", "data", on ? "on" : "off"]' plugins/omamobile.bar/CellularPanel.qml >/dev/null || fail "the card's switch turns mobile data on and off through omamobile-sit"
+grep -cF 'exec omamobile-mobile-network card' plugins/omamobile.bar/CellularPanel.qml >/dev/null || fail "the card reads ModemManager's modem without omamobile-sitd"
 grep -cF '"timedatectl show -p Timezone --value; date +%Z"' plugins/omamobile.bar/TimePanel.qml >/dev/null || fail "the time card shows the system's time zone and its abbreviation"
 sp=$(mktemp)
 printf '%s' '<serviceproviders><country code="us"><provider><name>Reseller</name><gsm><network-id mcc="001" mnc="010"/></gsm></provider><provider primary="true"><name>Example Mobile</name><gsm><network-id mcc="001" mnc="010"/></gsm></provider><provider><name>Two Digit</name><gsm><network-id mcc="002" mnc="01"/></gsm></provider></country></serviceproviders>' > "$sp"
@@ -349,6 +350,7 @@ qs=plugins/omamobile.quicksettings/QuickSettings.qml
 grep -cF '"else qs ipc -p \"$1\" call notifications dismissAll; qs ipc -p \"$1\" call notifications clear; fi; exit 0"' "$qs" >/dev/null || fail "Clear all dismisses the toasts, then clears the history"
 grep -cF 'Quickshell.execDetached(["omarchy-menu", "summon", "root"])' "$qs" >/dev/null || fail "the gear opens Omarchy's root menu"
 grep -cF '"/.local/state/omarchy/notifications"' "$qs" >/dev/null || fail "the shade reads Omarchy's notification files"
+[ "$(grep -cF 'anchors.leftMargin: sheet.cutoutRoom' plugins/omamobile.quicksettings/QuickSettings.qml)" = 2 ] || fail "the drag-down menu's clock and edit title keep clear of a corner camera hole"
 grep -cF 'anchors.leftMargin: root.insetLeft' plugins/omamobile.bar/Bar.qml >/dev/null || fail "the clock keeps clear of a corner camera hole (bar.cutoutLeft, bar-cutout.json)"
 grep -cF 'return Math.max(Style.spacing.huge, isFinite(value) ? value : 0)' plugins/omamobile.bar/Bar.qml >/dev/null || fail "a cutout inset never goes below the stock inset"
 grep -cF '"/.local/state/omarchy/notifications/history"' plugins/omamobile.bar/Bar.qml >/dev/null || fail "the bar counts Omarchy's notification history"

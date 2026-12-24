@@ -230,6 +230,22 @@ function dataIcon(available, enabled, signal) {
   return String.fromCodePoint(bars[Math.max(0, Math.min(3, Math.floor(strength / 25.01)))])
 }
 
+// Logical px to keep clear at the left for a camera hole: shell.json's
+// bar.cutoutLeft, else the device's bar-cutout.json, else none.
+function cutoutLeft(deviceText, shellText) {
+  function number(text, inBar) {
+    try {
+      var v = JSON.parse(String(text || ""))
+      var n = inBar ? v.bar.cutoutLeft : v.left
+      return typeof n === "number" && isFinite(n) && n >= 0 ? n : -1
+    } catch (e) {
+      return -1
+    }
+  }
+  var own = number(shellText, true)
+  return own >= 0 ? own : Math.max(0, number(deviceText, false))
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     VERSION: VERSION,
@@ -238,6 +254,7 @@ if (typeof module !== "undefined") {
     QUICK_COUNT: QUICK_COUNT,
     PAGE_SIZE: PAGE_SIZE,
     known: known,
+    cutoutLeft: cutoutLeft,
     label: label,
     defaults: defaults,
     sanitize: sanitize,

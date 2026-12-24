@@ -8,6 +8,8 @@ SIM line (omamobile-onboarding).
   omamobile-mobile-network roaming on|off  data while roaming
   omamobile-mobile-network apn auto|APN    the internet APN (applies after a restart)
   omamobile-mobile-network attach-apn auto|APN  the APN the modem registers with (after a restart)
+  omamobile-mobile-network tile            the quick-settings tile's data lines, without omamobile-sit
+  omamobile-mobile-network card            the status bar's signal card, likewise
   omamobile-mobile-network modem on|off    the modem stack at boot (omamobile-modem-switch):
                                            off from the next boot; on starts it now if this
                                            boot's modem never started, else after a restart
@@ -17,6 +19,14 @@ its settings (/etc/omamobile/modem-sit.conf, 0644) and, when it runs,
 ModemManager's API (omamobile-mmd on these phones) for the signal. Changes
 go through omamobile-sit-config under pkexec (polkit: the active user); it
 restarts nothing. Prints no number, IMSI or ICCID: the status has none.
+
+On a phone without omamobile-modem-sit whose modem ModemManager runs, the
+same commands work on NetworkManager's mobile connection (type gsm) instead:
+data is that connection and whether it starts by itself, roaming its
+gsm.home-only, the APN its gsm.apn (applied at once). NetworkManager's own
+polkit rules decide; an active user is allowed. "apn auto" needs the
+device's omamobile-sim-apn (/usr/lib/omamobile-vendor), which prints the
+APN, user name and password, tab-separated, for a network code and brand.
 
 status:
   {"installed": true, "running": true, "stage": "running",
@@ -38,6 +48,7 @@ switch isn't installed.
 import configparser
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -45,7 +56,11 @@ import sys
 RUN = os.environ.get('OMAMOBILE_SIT_RUN', '/run/omamobile-sit')
 CONFIG = os.environ.get('OMAMOBILE_SIT_CONFIG', '/etc/omamobile/modem-sit.conf')
 HELPER = os.environ.get('OMAMOBILE_SIT_CONFIG_HELPER', '/usr/lib/omamobile-sit/omamobile-sit-config')
+SIM_APN = os.environ.get('OMAMOBILE_SIM_APN', '/usr/lib/omamobile-vendor/omamobile-sim-apn')
 SWITCH = os.environ.get('OMAMOBILE_MODEM_SWITCH', '/usr/lib/omamobile-vendor/omamobile-modem-switch')
+
+
+APN = re.compile(r'[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*')
 
 
 def settings(path=CONFIG):
@@ -169,6 +184,216 @@ def modemmanager():
     return None
 
 
+# MMModem3gppRegistrationState
+REGISTRATION = {0: 'not-registered', 1: 'home', 2: 'searching', 3: 'denied', 5: 'roaming', 6: 'home',
+                7: 'roaming', 9: 'home', 10: 'roaming'}
+# MMModemAccessTechnology bits, best first
+TECH = ((1 << 15, '5G'), ((1 << 14) | (1 << 16) | (1 << 17), 'LTE'), (0x3e0, '3G'), (0x1e, '2G'))
+
+
+def mm_modem():
+    """The first ModemManager modem as {modem, gpp, sim} properties, or None.
+    OMAMOBILE_MM_JSON names a file with them (tests)."""
+    if os.environ.get('OMAMOBILE_MM_JSON'):
+        try:
+            with open(os.environ['OMAMOBILE_MM_JSON']) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+    if os.environ.get('OMAMOBILE_MM') == 'none':
+        return None
+    try:
+        import dbus
+        bus = dbus.SystemBus()
+        name = 'org.freedesktop.ModemManager1'
+        if not bus.name_has_owner(name):
+            return None
+        objects = bus.get_object(name, '/org/freedesktop/ModemManager1', introspect=False).GetManagedObjects(
+            dbus_interface='org.freedesktop.DBus.ObjectManager', timeout=2)
+        for path in sorted(objects):
+            ifaces = objects[path]
+            if name + '.Modem' not in ifaces:
+                continue
+            modem = dict(ifaces[name + '.Modem'])
+            sim = {}
+            if str(modem.get('Sim', '/')) != '/':
+                sim = dict(bus.get_object(name, modem['Sim'], introspect=False).GetAll(
+                    name + '.Sim', dbus_interface='org.freedesktop.DBus.Properties', timeout=2))
+            return dict(modem=modem, gpp=dict(ifaces.get(name + '.Modem.Modem3gpp', {})), sim=sim)
+    except Exception:  # noqa: BLE001  any D-Bus trouble: no modem
+        return None
+    return None
+
+
+def nmcli(*args, timeout=5):
+    try:
+        out = subprocess.run(['nmcli', *args], capture_output=True, text=True, timeout=timeout,
+                             env=dict(os.environ, LC_ALL='C'))
+        return out.returncode, out.stdout
+    except (OSError, subprocess.SubprocessError):
+        return 1, ''
+
+
+def nm_profile():
+    """NetworkManager's mobile connection, the active one first: {uuid,
+    active, up, auto}, or None."""
+    found = []
+    for line in nmcli('-t', '-f', 'UUID,TYPE,ACTIVE,AUTOCONNECT,STATE', 'connection', 'show')[1].splitlines():
+        parts = line.split(':')
+        if len(parts) == 5 and parts[1] == 'gsm':
+            found.append(dict(uuid=parts[0], active=parts[2] == 'yes', auto=parts[3] == 'yes',
+                              up=parts[4] == 'activated'))
+    return max(found, key=lambda p: (p['active'], p['auto']), default=None)
+
+
+def sim_apn(sim):
+    """[APN, user, password] the device picks for this SIM, or None."""
+    code = str(sim.get('OperatorIdentifier') or '')
+    if not code.isdigit() or not os.access(SIM_APN, os.X_OK):
+        return None
+    try:
+        out = subprocess.run([SIM_APN, code, str(sim.get('OperatorName') or '')],
+                             capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    fields = out.stdout.rstrip('\n').split('\t')
+    return fields if out.returncode == 0 and len(fields) == 3 and fields[0] else None
+
+
+def nm_radio(mm):
+    """(registration, carrier, technology, signal, SIM state) of a modem."""
+    modem, gpp = mm['modem'], mm.get('gpp') or {}
+    state, unlock = int(modem.get('State', 0)), int(modem.get('UnlockRequired', 0))
+    if state == -1:
+        sim = 'absent' if int(modem.get('StateFailedReason', 0)) == 2 else 'error'
+    elif state == 2:
+        sim = {2: 'pin', 4: 'puk'}.get(unlock, 'network-locked' if unlock > 5 else 'unknown')
+    else:
+        sim = 'ready'
+    registration = REGISTRATION.get(int(gpp.get('RegistrationState', 4)), 'unknown') if state >= 8 else (
+        'searching' if state >= 6 else 'unknown')
+    carrier = tech = ''
+    signal = -1
+    if registration in ('home', 'roaming'):
+        carrier = str(gpp.get('OperatorName') or '').strip()
+        if carrier.replace(' ', '').isdigit() and len(carrier.replace(' ', '')) >= 5:
+            carrier = ''	# a bare network code; "3" is a carrier's name
+        bits = int(modem.get('AccessTechnologies', 0))
+        tech = next((label for mask, label in TECH if bits & mask), '')
+        quality = modem.get('SignalQuality') or (0, False)
+        # ModemManager calls a reading a minute old "not recent"; still better
+        # than none
+        if quality[1] or int(quality[0]) > 0:
+            signal = max(0, min(100, int(quality[0])))
+    return registration, carrier, tech, signal, sim
+
+
+def nm_describe(mm):
+    """describe()'s view for a ModemManager modem and NetworkManager."""
+    registration, carrier, tech, signal, sim = nm_radio(mm)
+    profile = nm_profile()
+    apn, home_only = '', False
+    if profile:
+        values = dict(line.split(':', 1) for line in
+                      nmcli('-t', '-f', 'gsm.apn,gsm.home-only', 'connection', 'show', profile['uuid'])[1].splitlines()
+                      if ':' in line)
+        apn, home_only = values.get('gsm.apn', ''), values.get('gsm.home-only') == 'yes'
+    chosen = sim_apn(mm.get('sim') or {})
+    auto = bool(chosen) and chosen[0] == apn
+    locks = int((mm.get('gpp') or {}).get('EnabledFacilityLocks', 0))
+    return dict(
+        installed=True, running=True, stage='running', carrier=carrier, registration=registration,
+        tech=tech, signal=signal, sim=dict(state=sim, pin_lock='on' if locks & 1 else 'off'),
+        data=dict(enabled=bool(profile) and (profile['active'] or profile['auto']),
+                  up=bool(profile) and profile['up'], available=bool(profile)),
+        roaming=dict(now=registration == 'roaming', allowed=bool(profile) and not home_only),
+        apn=dict(in_use=apn, source=('carrier-database' if auto else 'manual') if apn else 'none',
+                 configured='auto' if auto or not apn else apn, live=True, attach_fixed=True,
+                 attach_in_use='', attach_source='', attach_configured='auto'),
+        voice=False, sms=False, modem=switch_view(switch_status()))
+
+
+def nm_tile(mm):
+    """tile-state.sh's data lines."""
+    if not mm:
+        return ''
+    registration, carrier, tech, signal, sim = nm_radio(mm)
+    profile = nm_profile()
+    on = bool(profile) and (profile['active'] or profile['auto'])
+    if sim == 'absent':
+        status = 'No SIM'
+    elif registration not in ('home', 'roaming'):
+        status = 'No signal'
+    elif not profile:
+        status = 'No APN'
+    elif on and not profile['up']:
+        status = 'Connecting'
+    else:
+        status = ' '.join(w for w in (carrier, tech) if w)
+    if registration in ('home', 'roaming'):
+        signal = max(0, signal)		# registered, no reading yet: empty bars
+    return f"data={'on' if on else 'off'}\ndata_signal={signal}\ndata_status={status}\n"
+
+
+def nm_card(mm):
+    """The signal card's view, in the shape of sitd's public state. Whether
+    calls and texts work isn't known from here: null."""
+    if not mm:
+        return dict(modem={})
+    registration, carrier, tech, signal, sim = nm_radio(mm)
+    profile = nm_profile()
+    return dict(modem=dict(
+        present=True, radio='off' if int(mm['modem'].get('State', 0)) in (3, 4) else 'on',
+        registration=registration, operator_name=carrier, tech=tech, signal=max(0, signal),
+        sim=dict(state=sim), voice=None, sms=None, data=bool(profile) and profile['up'],
+        data_on=bool(profile) and (profile['active'] or profile['auto'])))
+
+
+def nm_reconnect(profile):
+    """Take changed settings into use, if mobile data is on now."""
+    if profile['active']:
+        nmcli('-w', '10', 'connection', 'down', profile['uuid'], timeout=15)
+        return nmcli('-w', '0', 'connection', 'up', profile['uuid'])[0]
+    return 0
+
+
+def nm_change(what, value, mm):
+    profile = nm_profile()
+    if what == 'apn':
+        fields = [value, '', '']
+        if value.lower() == 'auto':
+            fields = sim_apn(mm.get('sim') or {})
+            if not fields:
+                print('omamobile-mobile-network: no APN known for this SIM', file=sys.stderr)
+                return 1
+        elif not APN.fullmatch(value) or len(value) > 99:
+            print('omamobile-mobile-network: not an APN', file=sys.stderr)
+            return 1
+        gsm = ['gsm.apn', fields[0], 'gsm.username', fields[1], 'gsm.password', fields[2]]
+        if not profile:
+            return nmcli('-w', '0', 'connection', 'add', 'type', 'gsm', 'ifname', '*', 'con-name', 'Mobile data',
+                         *gsm, 'gsm.home-only', 'yes', 'ipv4.route-metric', '1000', 'ipv6.route-metric', '1000')[0]
+        return nmcli('connection', 'modify', profile['uuid'], *gsm)[0] or nm_reconnect(profile)
+    if not profile:
+        print('omamobile-mobile-network: no mobile connection: set the APN first', file=sys.stderr)
+        return 1
+    if what == 'roaming':
+        failed = nmcli('connection', 'modify', profile['uuid'], 'gsm.home-only', 'no' if value == 'on' else 'yes')[0]
+        # Allowing it changes nothing at home; forbidding it must also hold
+        # for the connection that is up
+        if failed or (value == 'on' and nm_radio(mm)[0] == 'home'):
+            return failed
+        return nm_reconnect(profile)
+    # data: kept over a restart, and now
+    failed = nmcli('connection', 'modify', profile['uuid'], 'connection.autoconnect',
+                   'yes' if value == 'on' else 'no')[0]
+    if failed:
+        return failed
+    if value == 'off':
+        return nmcli('-w', '10', 'connection', 'down', profile['uuid'], timeout=15)[0] if profile['active'] else 0
+    return 0 if profile['active'] else nmcli('-w', '0', 'connection', 'up', profile['uuid'])[0]
+
+
 def configure(key, value):
     helper = [HELPER, 'set', key, value]
     command = helper if os.geteuid() == 0 else ['pkexec'] + helper
@@ -176,6 +401,28 @@ def configure(key, value):
 
 
 def main(argv):
+    # Without the sit stack, ModemManager's modem and NetworkManager
+    mm = None if installed() else mm_modem()
+    if argv == ['tile']:
+        print(nm_tile(mm), end='')
+        return 0
+    if argv == ['card']:
+        print(json.dumps(nm_card(mm)))
+        return 0
+    if mm:
+        if argv == ['status']:
+            print(json.dumps(nm_describe(mm)))
+            return 0
+        if len(argv) == 2 and argv[0] in ('data', 'roaming') and argv[1] in ('on', 'off'):
+            return nm_change(argv[0], argv[1], mm)
+        if len(argv) == 2 and argv[0] == 'apn':
+            return nm_change('apn', argv[1].strip(), mm)
+        if len(argv) == 2 and argv[0] == 'attach-apn':
+            print('omamobile-mobile-network: the modem picks its attach APN on this phone', file=sys.stderr)
+            return 1
+    elif not installed() and len(argv) == 2 and argv[0] in ('data', 'roaming', 'apn', 'attach-apn'):
+        print('omamobile-mobile-network: no modem', file=sys.stderr)
+        return 1
     if argv == ['status']:
         state = public_state()
         print(json.dumps(describe(installed(), state, settings(), data_active(),

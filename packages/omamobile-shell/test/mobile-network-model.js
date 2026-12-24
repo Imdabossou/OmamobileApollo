@@ -134,6 +134,16 @@ test("modem switched on: the page says it is starting until the phone service re
   assert.strictEqual(v.title, "Mobile network is off")
 })
 
+test("NetworkManager's connection: no attach APN, and an APN applies at once", () => {
+  const v = M.view(ready({ apn: { in_use: "a.example", source: "carrier-database", configured: "auto", live: true, attach_fixed: true } }))
+  assert.strictEqual(v.attachShown, false)
+  assert.strictEqual(v.apnLive, true)
+  assert.strictEqual(M.view(ready()).attachShown, true)
+  assert.strictEqual(M.view(ready()).apnLive, false)
+  assert.ok(M.apnSavedText("a.example", false, true).indexOf("restart") < 0)
+  assert.ok(M.apnSavedText("auto", false, true).indexOf("SIM") >= 0)
+})
+
 let failed = 0
 for (const [name, fn] of tests) {
   try { fn(); console.log("ok - " + name) } catch (e) { failed++; console.log("not ok - " + name + "\n  " + e.message) }

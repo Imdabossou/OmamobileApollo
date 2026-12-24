@@ -16,7 +16,10 @@
 #   stayawake     on while Omarchy's stay-awake indicator exists
 #   record        on while omamobile-screenrecord (wf-recorder) records
 #   data          on while omamobile-sit-data.service is active or being
-#                 started again; none without omamobile-sitd running
+#                 started again; none without omamobile-sitd running.
+#                 On a phone without omamobile-sit, the four data keys come
+#                 from omamobile-mobile-network tile (ModemManager's modem
+#                 and NetworkManager's mobile connection)
 #   data_status   the operator's name (never a bare network code) and the
 #                 technology when registered, else "No signal"; with data
 #                 on, "No APN" or "Connecting" while no connection is up;
@@ -159,6 +162,9 @@ if name.replace(" ", "").isdigit():
 words = [w for w in (name, str(m.get("tech") or "").strip()) if w]
 print("data_status=" + " ".join(words))
 ' "$state" "$unit"
+elif ! have omamobile-sit && have omamobile-mobile-network &&
+     nm=$(t omamobile-mobile-network tile) && [ -n "$nm" ]; then
+  printf '%s\n' "$nm"
 else
   echo "data=none"
   refused=${OMAMOBILE_MODEM_REFUSED:-/run/omamobile/modem-refused}

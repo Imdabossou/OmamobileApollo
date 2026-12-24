@@ -169,8 +169,8 @@ Item {
     onExited: function(exitCode) {
       if (actionProc.apn !== "") {
         root.apnError = exitCode !== 0
-        root.apnSaved = exitCode === 0
-        root.apnMessage = exitCode === 0 ? Model.apnSavedText(actionProc.apn, actionProc.attach) : "Not saved (permission refused or the value was rejected)."
+        root.apnSaved = exitCode === 0 && !root.page.apnLive
+        root.apnMessage = exitCode === 0 ? Model.apnSavedText(actionProc.apn, actionProc.attach, root.page.apnLive) : "Not saved (permission refused or the value was rejected)."
         if (exitCode === 0) { apnField.text = ""; attachField.text = "" }
         actionProc.apn = ""
       }
@@ -464,7 +464,7 @@ Item {
             // ---------- Advanced: the attach APN
             SettingRow {
               objectName: "setting-advanced"
-              visible: root.page.state === "ready"
+              visible: root.page.state === "ready" && root.page.attachShown === true
               title: "Advanced"
               note: "The APN the modem registers with"
               checked: root.advancedOpen
@@ -473,7 +473,7 @@ Item {
 
             Text {
               width: parent.width
-              visible: root.page.state === "ready" && root.advancedOpen
+              visible: root.page.state === "ready" && root.page.attachShown === true && root.advancedOpen
               textFormat: Text.PlainText
               text: "Attach APN: " + (root.page.attachText || "")
               color: root.foreground
@@ -485,7 +485,7 @@ Item {
             Item {
               width: parent.width
               height: visible ? root.touchSize : 0
-              visible: root.page.state === "ready" && root.advancedOpen
+              visible: root.page.state === "ready" && root.page.attachShown === true && root.advancedOpen
 
               TextField {
                 id: attachField
@@ -517,7 +517,7 @@ Item {
 
             SheetAction {
               width: parent.width
-              visible: root.page.state === "ready" && root.advancedOpen && root.page.attachConfigured !== ""
+              visible: root.page.state === "ready" && root.page.attachShown === true && root.advancedOpen && root.page.attachConfigured !== ""
               label: "Use the attach APN from the SIM"
               onTapped: root.saveApn("auto", true)
             }

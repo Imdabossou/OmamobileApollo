@@ -169,6 +169,20 @@ expect "$out" "data_status=Off after a hang or reset" "the start script's reason
 printf '%s\n' "$(printf 'x%.0s' $(seq 60))" > "$tmp/state/refused"
 out=$(no_modem)
 expect "$out" "data_status=$(printf 'x%.0s' $(seq 48))" "the reason is cut to 48 characters"
+# A phone without omamobile-sit: NetworkManager's mobile connection, through
+# omamobile-mobile-network; nothing from it is still no modem.
+mv "$fake/omamobile-sit" "$tmp/omamobile-sit.stub"
+stub omamobile-mobile-network '[ "$*" = tile ] && cat '"$tmp"'/state/nm-tile || echo "mobile-network $*" >>'"$log"
+printf 'data=on\ndata_signal=55\ndata_status=3 LTE\n' >"$tmp/state/nm-tile"
+out=$(no_modem)
+for line in data=on data_signal=55 "data_status=3 LTE"; do expect "$out" "$line" "NetworkManager's connection gives $line"; done
+: >"$tmp/state/nm-tile"
+expect "$(no_modem)" "data=none" "no modem in ModemManager is no modem"
+run "$dir/tile-action.sh" mobile-data off
+grep -cxF "mobile-network data off" "$log" >/dev/null || fail "without omamobile-sit the tile switches NetworkManager's connection"
+rm "$fake/omamobile-mobile-network"; mv "$tmp/omamobile-sit.stub" "$fake/omamobile-sit"
+pass "the Mobile data tile works over NetworkManager without omamobile-sit"
+
 # The modem switched off for this boot on the Mobile network page: still
 # no modem for the tile, but data_switch=off keeps the chevron to the page
 # that turns it back on, and the status says so. A switch that reports the

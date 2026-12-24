@@ -15,7 +15,10 @@ data: whether mobile data is on. Where the phone switches mobile data with
 omamobile-sit (omamobile-sit-data.service is installed), it is that unit
 running: the modem's own "connected" also counts the IMS bearer calls and
 texts keep up with mobile data off. Elsewhere it is state "connected".
-strength: 0-100 when the modem reports a recent signal quality, else -1.
+strength: 0-100, the modem's last signal quality while registered, else -1.
+ModemManager calls a reading "not recent" when nothing changed for a minute
+(a phone lying still): it stays until the next one. 0 and not recent is no
+reading at all.
 tech: "5G", "LTE", "H+", "H", "3G", "E", "G", "2G" or "".
 
 It names no operator, number, IMEI or SIM. It exits when stdout closes.
@@ -84,7 +87,7 @@ def describe(modem, gpp):
     return {
         "modem": True,
         "state": state,
-        "strength": max(0, min(100, percent)) if (recent and registered) else -1,
+        "strength": max(0, min(100, percent)) if ((recent or percent > 0) and registered) else -1,
         "tech": tech_label(modem.get("AccessTechnologies", 0)) if registered else "",
         "roaming": registered and int((gpp or {}).get("RegistrationState", 0)) in ROAMING,
     }

@@ -876,6 +876,16 @@ rc=0; XDG_CACHE_HOME=$loc/d OMAMOBILE_WHERE_AM_I=$loc/none bash plugins/omamobil
   || fail "locate.sh reports no position"
 rc=0; XDG_CACHE_HOME=$loc/d OMAMOBILE_WHERE_AM_I=$loc/missing bash plugins/omamobile.home/locate.sh >/dev/null 2>&1 || rc=$?; [[ $rc == 2 ]] \
   || fail "locate.sh reports GeoClue missing"
+# The hint to turn Location on only when the switch is off.
+mkdir "$loc/bin"
+for sw in enabled disabled; do
+  printf '#!/bin/sh\n[ "$*" = "is-enabled omamobile-gnss-nmea.socket" ] && echo %s\n' "$sw" >"$loc/bin/systemctl"; chmod +x "$loc/bin/systemctl"
+  said=$(PATH="$loc/bin:$PATH" XDG_CACHE_HOME=$loc/d OMAMOBILE_WHERE_AM_I=$loc/none bash plugins/omamobile.home/locate.sh 2>&1 >/dev/null) || :
+  case $sw in
+    enabled) [[ $said == "No position found" ]] || fail "locate.sh with Location on doesn't say to turn it on (got: $said)" ;;
+    disabled) [[ $said == *"turn Location on"* ]] || fail "locate.sh with Location off says to turn it on (got: $said)" ;;
+  esac
+done
 rm -rf "$loc"
 pass "weather location helper"
 
@@ -1408,6 +1418,7 @@ grep -c '"omarchy-shell", "shell", "summon", "omamobile.mobilenetwork", "{}"' pl
   fail "the Mobile data tile's chevron opens the page"
 grep -c 'exclusionMode: ExclusionMode.Normal' $m >/dev/null || fail "the APN field stays above the on-screen keyboard"
 if grep -nE 'execDetached\(\[.*(pkexec|omamobile-sit-config)' $m; then fail "the page changes settings only through omamobile-mobile-network"; fi
+grep -cF 'root.status = Model.statusFrom(statusOut.text)' $m >/dev/null || fail "a status that can't be read isn't shown as a missing modem"
 if grep -nE 'systemctl.*(restart|stop).*omamobile-(modem|sitd)' $m bin/omamobile-mobile-network; then fail "the page never restarts the modem services"; fi
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-mobile-network || fail "omamobile-mobile-network parses"
 python3 -B test/mobile-network.py >/dev/null 2>&1 || { python3 -B test/mobile-network.py; fail "omamobile-mobile-network"; }

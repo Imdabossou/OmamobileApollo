@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Started by 80-apollo-addr.rules. A service, because udev's sandbox has no
+# Started by 81-apollo-addr.rules. A service, because udev's sandbox has no
 # Bluetooth sockets.
 [Unit]
 Description=Set the Bluetooth address of %i

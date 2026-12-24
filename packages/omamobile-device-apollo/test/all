@@ -552,12 +552,14 @@ echo ok fastcharge
 grep -qx 'HandlePowerKey=ignore' logind/10-omamobile-power-key.conf
 grep -qx 'MemorySleepMode=s2idle' sleep/10-omamobile-apollo.conf
 grep -q 'chgrp video /sys%p/bl_power' udev/20-apollo-display.rules
-grep -qx 'wifi.powersave=3' NetworkManager/zz-omamobile-wifi-powersave.conf
+grep -qx 'wifi.powersave=2' NetworkManager/zz-omamobile-wifi-powersave.conf
 grep -q 'usr/lib/systemd/logind.conf.d.*10-omamobile-power-key.conf' PKGBUILD
 grep -q 'usr/lib/systemd/sleep.conf.d.*10-omamobile-apollo.conf' PKGBUILD
 grep -q 'etc/NetworkManager/conf.d.*zz-omamobile-wifi-powersave.conf' PKGBUILD
 [[ $(grep -v '^#' upower-critical.conf) == $'[UPower]\nPercentageAction=3\nCriticalPowerAction=PowerOff' ]]
 grep -q 'etc/UPower/UPower.conf.d/50-omamobile-critical.conf' PKGBUILD
+# $name in the address rule is only right after systemd's rename
+[[ $(cd udev && echo *-apollo-addr.rules) > 80-net-setup-link.rules ]]
 [[ zz-omamobile-wifi-powersave.conf > omarchy-wifi-powersave.conf ]]
 echo ok power
 

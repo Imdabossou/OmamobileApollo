@@ -296,6 +296,39 @@ Item {
       compare(keyboardCalls("Keyboard"), 0, "a swipe is no tap")
     }
 
+    function test_a_long_quick_swipe_goes_home_too() {
+      var strip = find(harness, "pillStrip")
+      var t = touchEvent(strip), x = strip.width / 2, y = strip.height / 2
+      t.press(0, strip, x, y).commit()
+      for (var dy = 12; dy <= 240; dy += 12) {
+        t.move(0, strip, x, y - dy).commit()
+        wait(5)
+      }
+      t.release(0, strip, x, y - 240).commit()
+      wait(400)
+      compare(calls("omamobile.switcher"), 0, "no recent apps without a hold")
+      compare(calls("hl.dsp.focus"), 1, JSON.stringify(Quickshell.executed))
+    }
+
+    function test_a_swipe_that_stops_opens_recent_apps() {
+      var strip = find(harness, "pillStrip")
+      var t = touchEvent(strip), x = strip.width / 2, y = strip.height / 2
+      t.press(0, strip, x, y).commit()
+      for (var dy = 6; dy <= 72; dy += 6) {
+        t.move(0, strip, x, y - dy).commit()
+        wait(5)
+      }
+      // a resting finger trembles
+      for (var i = 0; i < 12; i++) {
+        t.move(0, strip, x, y - 72 - (i % 2) * 3).commit()
+        wait(30)
+      }
+      compare(calls("omamobile.switcher"), 1, "while the finger is still down")
+      t.release(0, strip, x, y - 72).commit()
+      wait(30)
+      compare(calls("hl.dsp.focus"), 0, "and letting go doesn't go home")
+    }
+
     function test_double_tap_in_the_keyboard_strip_toggles_the_keyboard() {
       var strip = find(harness, "keyboardStrip")
       tap(strip, strip.width / 2, strip.height / 2)

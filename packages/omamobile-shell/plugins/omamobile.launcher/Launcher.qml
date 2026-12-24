@@ -481,7 +481,7 @@ Item {
 
   // Over an app, where the dock is hidden: a thin bar-coloured strip with a
   // pill, as on iOS. Swipe up on it to go home (the empty workspace, where
-  // the dock is back); swipe up and hold (or a long swipe) for recent apps,
+  // the dock is back); swipe up and hold for recent apps,
   // as on Android.
   //
   // It reserves its height (an exclusive zone), as Android's gesture-nav
@@ -1200,9 +1200,9 @@ Item {
     }
   }
 
-  // Where a home swipe starts. Swipe up and let go: home. Swipe up and hold
-  // still for a moment (or swipe far up): recent apps, while the finger is
-  // still down, as Android's gesture navigation does. Double-tap: show or
+  // Where a home swipe starts. Swipe up and let go, however far: home. Swipe
+  // up and hold still for a moment: recent apps, while the finger is still
+  // down, as Android's gesture navigation does. Double-tap: show or
   // hide the on-screen keyboard. Hold still: ask the agent by voice
   // (omamobile.voice) until the finger lets go. strip names the surface in
   // the log: "pill" over an app, "keyboard" under the keyboard.
@@ -1257,16 +1257,18 @@ Item {
       xAxis.enabled: false
       property real swipeY: 0
       property bool recents: false
+      property real restY: 0
       onActiveTranslationChanged: {
         swipeY = activeTranslation.y
         // Over the open drawer a swipe only closes it: recent apps from
         // there left the drawer half open over the next app.
         if (recents || root.opened) return
-        if (swipeY < -120) {
-          recents = true
-          hold.stop()
-          root.showRecents()
-        } else if (swipeY < -24) {
+        // Only a finger that stops opens recent apps, however far it went:
+        // the wait starts again each time it has moved on by more than a
+        // resting finger's tremble.
+        if (swipeY > -24) hold.stop()
+        else if (!hold.running || Math.abs(swipeY - restY) > 8) {
+          restY = swipeY
           hold.restart()
         }
       }
@@ -1290,7 +1292,7 @@ Item {
 
     Timer {
       id: hold
-      interval: 350
+      interval: 250
       onTriggered: {
         if (!swipe.active || swipe.recents || root.opened) return
         swipe.recents = true

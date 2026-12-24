@@ -379,7 +379,7 @@ The home surface, after Omalauncher: one bar along the bottom of the screen.
 * **Home pill (over an app, where the dock is hidden).** A light bar with a
   dark outline, centred in a 44 px bar-coloured strip along the bottom edge
   (`omamobile-home-strip`, bottom layer). Swipe up from anywhere along it to
-  go home; swipe up and hold, or further, for recent apps; double-tap it for
+  go home; swipe up and hold for recent apps; double-tap it for
   the keyboard.
 
   The strip reserves its height (an exclusive zone), as Android's gesture-nav

@@ -588,6 +588,10 @@ watchdog file is removed again by disable. In a 3.5 GB VM with software drawing,
 zram filled once after the desktop started (two swap write errors); the phone
 has 8 GB and a GPU, but look at `free -m` on the first boot there.
 
+2026-12-24, image 2026.12.24 (0.6.2): the same, with `apollo-addr` setting a
+test link's address from the owner's file and upower's critical action
+`PowerOff`. The Bluetooth half has only run against a stand-in `btmgmt`.
+
 ## Checked against Xiaomi's own ROMs, off the phone
 
 V14.0.3.0.SJDEUXM (EEA) and V14.0.4.0.SJDMIXM (Global), each for all of it,

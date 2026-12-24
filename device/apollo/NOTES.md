@@ -412,6 +412,10 @@ loaded profiles and the active one; if Three UK's isn't active,
   reports both working). The charger's float voltage comes from the DT
   battery, 4.48 V (the stock battery profile's maximum). Without fast
   charging, expect the PMIC's own rate at 5 V.
+  On the phone (2026-12-24) a plain charger gave 0.9 to 1.15 A at 4.7 V, and
+  the battery took about 0.2 to 0.5 A with the screen on. Kernel patch 0022
+  corrects the status, which read "Discharging" meanwhile, the input current
+  (it read a fifth) and the charger's burst of events every 3 s.
 - **Fast charging (33 W)**: off until `apollo-usbc enable` (a restart) and
   then `apollo-fastcharge enable`. One TI
   BQ25970 charge pump (I2C 15 at 0x66, IRQ on GPIO 68; the stock DT's SMB1390

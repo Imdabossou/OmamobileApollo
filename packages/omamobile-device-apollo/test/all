@@ -75,8 +75,13 @@ grep -q 'debugfs -R "rdump /sensors/registry' bin/apollo-sensors
 # inner registry, not the folder around it
 grep -q 'echo APOLLO >"$ROOT.new/socinfo/hw_platform"' bin/apollo-sensors
 grep -q 'cp -R "$tmp/registry/registry/." "$ROOT.new/sensors/registry/"' bin/apollo-sensors
-# the microphones in 16 bits: 24 reaches the apps as noise
-grep -q 'audio.format = "S16LE"' wireplumber/51-apollo-mic-format.conf
+# the microphones and speakers in 16 bits: 24 is noise one way, near silence
+# the other
+grep -q 'audio.format = "S16LE"' wireplumber/51-apollo-pcm-format.conf
+grep -qF '~alsa_(input|output).platform-sound.*' wireplumber/51-apollo-pcm-format.conf
+# the clock clear of the front camera's hole
+python3 -c 'import json; assert json.load(open("bar-cutout.json")) == {"left": 48}'
+grep -q 'bar-cutout.json" "$pkgdir/usr/share/omamobile/shell/bar-cutout.json"' PKGBUILD
 grep -q 'wireplumber.conf.d.*wireplumber/\*.conf' PKGBUILD
 # the cameras: one main, one ultra-wide, one front, and room for their buffers
 python3 - <<'P'
@@ -115,6 +120,7 @@ grep -q 'charge-limit.conf" "$pkgdir/usr/share/omamobile/charge-limit.conf"' PKG
 [[ $(grep -v '^#' udev/75-omamobile-charge-limit.rules | grep -c .) == 1 ]]
 grep -qxF 'SUBSYSTEM=="power_supply", KERNEL=="pm8150b-charger", TAG+="systemd", ENV{SYSTEMD_WANTS}+="omamobile-charge-limit-apply.service"' udev/75-omamobile-charge-limit.rules
 grep -qx 'ExecStart=/usr/lib/omamobile-settings/charge-limit' systemd/omamobile-charge-limit-apply.service
+grep -qx 'RemainAfterExit=yes' systemd/omamobile-charge-limit-apply.service
 ! grep -q '^\[Install\]' systemd/omamobile-charge-limit-apply.service || exit 1
 p=../../device/apollo/kernel/0013-power-supply-pm8150b-charger-charge-control-thresholds.patch
 grep -q 'POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD' "$p"

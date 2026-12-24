@@ -1,0 +1,147 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 20:25:00 +0000
+Subject: [PATCH] power: supply: qcom_fg, pm8150b-charger: tell charging from
+ discharging
+
+On the phone the battery read "Discharging" on the charger and gained
+charge meanwhile. The gauge looked its charger up under the name
+"power-supplies", which is the property that points at it, so it never
+had one, and fell back to the current with the sign the wrong way round:
+get_current() already returns it positive while charging. Look the charger
+up by reference, ask it each time, and turn the fallback round.
+
+The charger announced every step of the input limit's 3 s measurement to
+user space, bursts of a dozen or more events: only when the status changed
+now. Its input current read a fifth of the real one (178 mA at a 900 mA
+limit, 228 mA at 1150 mA).
+---
+--- a/drivers/power/supply/qcom_fg.c
++++ b/drivers/power/supply/qcom_fg.c
+@@ -888,8 +888,9 @@
+ 	case POWER_SUPPLY_PROP_STATUS:
+ 		/* Get status from charger if available */
+ 		if (chip->chg_psy &&
+-			chip->status != POWER_SUPPLY_STATUS_UNKNOWN) {
+-			val->intval = chip->status;
++		    !power_supply_get_property(chip->chg_psy,
++					       POWER_SUPPLY_PROP_STATUS, val) &&
++		    val->intval != POWER_SUPPLY_STATUS_UNKNOWN) {
+ 			break;
+ 		} else {
+ 			/*
+@@ -911,9 +912,10 @@
+ 				val->intval = POWER_SUPPLY_STATUS_UNKNOWN;
+ 				break;
+ 			}
+-			if (temp < 0)
++			/* get_current() is positive while charging */
++			if (temp > 0)
+ 				val->intval = POWER_SUPPLY_STATUS_CHARGING;
+-			else if (temp > 0)
++			else if (temp < 0)
+ 				val->intval = POWER_SUPPLY_STATUS_DISCHARGING;
+ 			else
+ 				val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
+@@ -1114,10 +1116,7 @@
+ 	if (psy == chip->chg_psy) {
+ 		ret = power_supply_get_property(psy,
+ 				POWER_SUPPLY_PROP_STATUS, &propval);
+-		if (ret)
+-			chip->status = POWER_SUPPLY_STATUS_UNKNOWN;
+-
+-		chip->status = propval.intval;
++		chip->status = ret ? POWER_SUPPLY_STATUS_UNKNOWN : propval.intval;
+ 
+ 		power_supply_changed(chip->batt_psy);
+ 
+@@ -1155,6 +1154,18 @@
+ 		return -ENOMEM;
+ 
+ 	chip->dev = &pdev->dev;
++
++	/* Optional: Get charger power supply for status checking */
++	chip->chg_psy = devm_power_supply_get_by_reference(chip->dev,
++							   "power-supplies");
++	if (!chip->chg_psy)
++		return dev_err_probe(chip->dev, -EPROBE_DEFER,
++				     "waiting for the charger\n");
++	if (IS_ERR(chip->chg_psy)) {
++		ret = PTR_ERR(chip->chg_psy);
++		dev_warn(chip->dev, "Failed to get charger supply: %d\n", ret);
++		chip->chg_psy = NULL;
++	}
+ 	chip->ops = of_device_get_match_data(&pdev->dev);
+ 
+ 	chip->regmap = dev_get_regmap(pdev->dev.parent, NULL);
+@@ -1309,14 +1320,6 @@
+ 		return ret;
+ 	}
+ 
+-	/* Optional: Get charger power supply for status checking */
+-	chip->chg_psy = power_supply_get_by_name("power-supplies");
+-	if (IS_ERR(chip->chg_psy)) {
+-		ret = PTR_ERR(chip->chg_psy);
+-		dev_warn(chip->dev, "Failed to get charger supply: %d\n", ret);
+-		chip->chg_psy = NULL;
+-	}
+-
+ 	if (chip->chg_psy) {
+ 		INIT_DELAYED_WORK(&chip->status_changed_work,
+ 			qcom_fg_status_changed_worker);
+--- a/drivers/power/supply/qcom_pm8150b_charger.c
++++ b/drivers/power/supply/qcom_pm8150b_charger.c
+@@ -304,6 +304,7 @@
+  * @limited:		Charging is off because of the limit
+  * @pump:		A charge pump charges the battery, so this charger's own
+  *			charging is off; set and cleared through charge_pump
++ * @icl_status:		The status last announced on an input limit change
+  */
+ struct smb5_chip {
+ 	struct device *dev;
+@@ -328,6 +329,7 @@
+ 	int start_threshold;
+ 	bool limited;
+ 	bool pump;
++	int icl_status;
+ };
+ 
+ static enum power_supply_property smb5_properties[] = {
+@@ -749,6 +751,7 @@
+ 			     union power_supply_propval *val)
+ {
+ 	struct smb5_chip *chip = power_supply_get_drvdata(psy);
++	int rc;
+ 
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_MANUFACTURER:
+@@ -760,8 +763,12 @@
+ 	case POWER_SUPPLY_PROP_CURRENT_MAX:
+ 		return smb5_get_current_limit(chip, &val->intval);
+ 	case POWER_SUPPLY_PROP_CURRENT_NOW:
+-		return smb5_get_iio_chan(chip, chip->usb_in_i_chan,
+-					 &val->intval);
++		rc = smb5_get_iio_chan(chip, chip->usb_in_i_chan,
++				       &val->intval);
++		/* The sense voltage is 0.2 V per amp */
++		if (rc >= 0)
++			val->intval *= 5;
++		return rc;
+ 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
+ 		return smb5_get_iio_chan(chip, chip->usb_in_v_chan,
+ 					 &val->intval);
+@@ -912,6 +919,15 @@
+ static irqreturn_t smb5_handle_usb_icl_change(int irq, void *data)
+ {
+ 	struct smb5_chip *chip = data;
++	int status = POWER_SUPPLY_STATUS_UNKNOWN;
++
++	/*
++	 * The input limit is measured again every 3 s, each time in a burst of
++	 * steps: tell user space only when the charging status changed
++	 */
++	if (!smb5_get_prop_status(chip, &status) && status == chip->icl_status)
++		return IRQ_HANDLED;
++	chip->icl_status = status;
+ 
+ 	power_supply_changed(chip->chg_psy);
+ 

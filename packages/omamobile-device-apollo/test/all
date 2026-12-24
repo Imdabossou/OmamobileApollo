@@ -31,6 +31,7 @@ h pre suspend; [[ ! -e $t/calls ]]
 [[ $(<"$t/calls") == $'stop iio-sensor-proxy.service hexagonrpcd-sdsp.service\n--no-block start iio-sensor-proxy.service hexagonrpcd-sdsp.service' ]]
 rm -rf "$t"
 grep -q 'system-sleep" "$s/sleep/10-apollo-sensors"' PKGBUILD
+grep -qF 'ENV{ACCEL_MOUNT_MATRIX}="-1, 0, 0; 0, -1, 0; 0, 0, 1"' udev/79-apollo-sensors.rules
 echo ok sleep hook
 python3 -I - bin/omamobile-apollo-firmware <<'PY'
 import gzip, hashlib, importlib.machinery, importlib.util, io, struct, sys

@@ -1,0 +1,52 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 22:40:00 +0000
+Subject: [PATCH] media: i2c: s5khmx: try again when the sensor is silent
+
+At one boot of several the main camera's first I2C transfer timed out, its
+driver gave up, and with one sensor missing CAMSS brings up none of the
+four cameras. Bound again by hand it answered at once. Power it off and on
+again up to twice before giving up.
+---
+--- a/drivers/media/i2c/s5khmx.c
++++ b/drivers/media/i2c/s5khmx.c
+@@ -1841,6 +1841,7 @@
+ {
+ 	struct s5khmx *s5khmx;
+ 	unsigned long freq;
++	int tries;
+ 	int ret;
+ 
+ 	s5khmx = devm_kzalloc(&client->dev, sizeof(*s5khmx), GFP_KERNEL);
+@@ -1880,13 +1881,25 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	ret = s5khmx_power_on(s5khmx->dev);
+-	if (ret)
+-		return ret;
+-
+-	ret = s5khmx_identify_sensor(s5khmx);
+-	if (ret)
+-		goto error_power_off;
++	/*
++	 * The sensor may miss its first transfer at boot, and without it none
++	 * of the cameras come up: start it afresh a few times.
++	 */
++	for (tries = 3; ; tries--) {
++		ret = s5khmx_power_on(s5khmx->dev);
++		if (ret)
++			return ret;
++
++		ret = s5khmx_identify_sensor(s5khmx);
++		if (!ret)
++			break;
++		if (tries == 1 || ret == -ENODEV)
++			goto error_power_off;
++
++		dev_warn(s5khmx->dev, "no answer (%d), trying again\n", ret);
++		s5khmx_power_off(s5khmx->dev);
++		msleep(50);
++	}
+ 
+ 	ret = s5khmx_init_controls(s5khmx);
+ 	if (ret)

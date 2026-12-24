@@ -2,7 +2,8 @@
 # The sensor DSP serves the accelerometer as well as light and compass;
 # upstream's 80-iio-sensor-proxy.rules only tags the last two. Start
 # hexagonrpcd once its node appears (only when the sensors are switched on,
-# since the DSP doesn't run otherwise). The accelerometer's mount matrix is
-# still to be measured on the phone (identity until then).
+# since the DSP doesn't run otherwise). Its X and Y are the other way round:
+# held upright the phone read as bottom-up.
 SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp*", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel ssc-light ssc-compass"
+SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp*", ENV{ACCEL_MOUNT_MATRIX}="-1, 0, 0; 0, -1, 0; 0, 0, 1"
 ACTION!="remove", SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hexagonrpcd-sdsp.service"

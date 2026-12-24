@@ -729,3 +729,19 @@ Also:
   0), as on r8q. The draw asleep isn't measured yet.
 - `ak7375_vcm_resume I2C failure: -6` on each wake: the main camera's lens has
   no power then. Focus after a sleep not checked.
+
+## Camera start-up and the way up (2026-12-24)
+
+- At one boot the main sensor (`s5khmx 20-003d`) didn't answer its first I2C
+  transfer (-110), so no camera came up. Binding it again brought all back:
+  `echo 20-003d > /sys/bus/i2c/drivers/s5khmx/bind`. Kernel patch 0024 has the
+  driver power it off and on and try up to three times. Built and installed;
+  not yet loaded at a boot, and the fault hasn't come back to test it on.
+- The camera app turned its labels upside down: the accelerometer's X and Y are
+  the other way round. `79-apollo-sensors.rules` sets `ACCEL_MOUNT_MATRIX`.
+  iio-sensor-proxy still logs "Mount matrix provided by firmware is all 0":
+  that is libssc about the firmware's own matrix, not ours. An app that was
+  open before the change has to be reopened.
+- One module by itself: name the modules it depends on in the same `make`
+  (`drivers/media/v4l2-core/v4l2-cci.ko drivers/media/i2c/s5khmx.ko`), or
+  modpost fails and leaves the old `.ko` in place.

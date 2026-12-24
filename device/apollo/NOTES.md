@@ -713,5 +713,6 @@ Also:
 - Kernel patch 0023. When the motor was slow to stop, the driver reset the
   AW8697 and left it with no registers set and no waveform, so every later
   vibration was a loud scratchy noise until a restart (seen 2026-12-24 after
-  an hour of typing). It now forces standby, and reloads after any reset. Why
-  the motor was slow that once isn't known.
+  an hour of typing). It now forces standby, and reloads after any reset.
+- The chip ignores a stop now and then when buzzes follow each other closely:
+  2 of 300 on the phone with a 2 ms rest before each. Those end after 50 ms.

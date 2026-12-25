@@ -1098,7 +1098,7 @@
 
 /*
  * Proximity: ultrasound, no sensor chip. Xiaomi's engine (MIUS) runs in the
- * ADSP firmware: it plays a 26 kHz pattern through the earpiece (TERT TDM
+ * ADSP firmware: it plays a 20 to 30 kHz pattern through the earpiece (TERT TDM
  * RX_1, slot 2, the earpiece amp's second input) and listens with the top
  * mic (TX_CODEC_DMA_TX_4, tx macro decimator 2), both 96 kHz mono links
  * that carry no data from Linux, and reports near/far as an AFE event.
@@ -1113,6 +1113,7 @@
 &q6afedai {
 	dai@56 {
 		reg = <TERTIARY_TDM_RX_0>;
+		qcom,tdm-group;
 		qcom,tdm-sync-mode = <0>;
 		qcom,tdm-sync-src = <1>;
 		qcom,tdm-data-out = <0>;
@@ -1123,6 +1124,7 @@
 
 	dai@58 {
 		reg = <TERTIARY_TDM_RX_1>;
+		qcom,tdm-group;
 		qcom,tdm-sync-mode = <0>;
 		qcom,tdm-sync-src = <1>;
 		qcom,tdm-data-out = <0>;

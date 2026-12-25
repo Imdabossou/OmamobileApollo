@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # apollo-proximityd: the screen goes off when the phone is at the ear in a
 # call (Mi 10T Pro). The proximity sensor is ultrasound: the ADSP's engine
-# (q6afe-mius) plays a 26 kHz pattern through the earpiece and listens with
+# (q6afe-mius) plays a 20 to 30 kHz pattern through the earpiece and listens with
 # the top mic. That needs two audio links running, so it only runs while a
 # call's audio is up (q6voiced has the voice PCM open):
 #
@@ -69,7 +69,9 @@ amix() { amixer -q -c "$CARD" cset "name=$1" "$2" 2>/dev/null || log "mixer: $1 
 
 # The vendor "ultrasound-output", "ultrasound-input" and handset values: the
 # earpiece amp mixes slot 2 (ASPRX2) into its DSP; the top mic (ADC3, AMIC5)
-# goes to decimator 2 on the ultrasound capture port.
+# goes to decimator 2 on the ultrasound capture port. "ADC3 Switch", the
+# mic's SoundWire port, only counts when it is on before the call's own mic
+# starts, so the call's UCM Mic device sets it, and it stays on here.
 routes() { # 1 | 0
   if [[ $1 == 1 ]]; then
     amix "TERT_TDM_RX_1 Audio Mixer MultiMedia3" 1
@@ -85,7 +87,6 @@ routes() { # 1 | 0
   else
     amix "TX_AIF2_CAP Mixer DEC2" 0
     amix "ADC3_MIXER Switch" 0
-    amix "ADC3 Switch" 0
     amix "HDR34 MUX" NO_HDR34
     amix "TX SMIC MUX2" ZERO
     amix "TX DEC2 MUX" MSM_DMIC

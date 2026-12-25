@@ -4,8 +4,8 @@
  *
  * The proximity engine runs in the ADSP firmware: an AFE module on the
  * ultrasound capture port (TX_CODEC_DMA_TX_4) listens to a microphone while
- * the earpiece plays the engine's 26 kHz pattern, and reports near/far as an
- * AFE event (opcode 0x0FF10208, value 0 = near, 1 = far). The two audio
+ * the earpiece plays the engine's 20 to 30 kHz pattern, and reports far/near
+ * as an AFE event (opcode 0x0FF10208, value 0 = far, 1 = near). The two audio
  * links carry no data from Linux; they only have to run. This driver
  * switches the engine on and off and exposes its state as an IIO proximity
  * sensor: in_proximity_raw is 100 near, 0 far, with in_proximity_nearlevel
@@ -72,9 +72,13 @@ static void mius_event(void *priv, u32 opcode, const void *payload, size_t size)
 	m->last_words = n;
 	m->events++;
 	if (opcode == MIUS_EVENT && n >= 4) {
-		/* as Xiaomi's driver: 0 near, 1 far, anything else toggles */
+		/*
+		 * the engine's label: 0 far, 1 near. Switched on, it sends 0,
+		 * or its last label if that is less than a second old. Any
+		 * other value toggles, as in Xiaomi's driver.
+		 */
 		if (w[3] == 0 || w[3] == 1)
-			m->near = w[3] == 0;
+			m->near = w[3] == 1;
 		else
 			m->near = !m->near;
 	}

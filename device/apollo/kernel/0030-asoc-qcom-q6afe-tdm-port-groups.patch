@@ -1,0 +1,294 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] ASoC: qcom: q6afe: TDM port groups
+
+Two playback ports of one TDM interface (the Xiaomi apollo's amps in slots 0
+and 1, its proximity sensor's ultrasound in slot 2) stop each other: the DSP
+needs them set up as a group before the first one starts. Do that for the
+ports marked "qcom,tdm-group" in the device tree, and switch the group off
+after the last one stops; left on, the next start is refused.
+---
+--- a/sound/soc/qcom/qdsp6/q6afe.c
++++ b/sound/soc/qcom/qdsp6/q6afe.c
+@@ -39,6 +39,12 @@
+ #define AFE_PARAM_ID_HDMI_CONFIG	0x00010210
+ #define AFE_MODULE_AUDIO_DEV_INTERFACE	0x0001020C
+ #define AFE_MODULE_TDM			0x0001028A
++#define AFE_MODULE_GROUP_DEVICE		0x00010254
++#define AFE_PARAM_ID_GROUP_DEVICE_ENABLE	0x00010256
++#define AFE_PARAM_ID_GROUP_DEVICE_TDM_CONFIG	0x0001029E
++#define AFE_API_VERSION_GROUP_DEVICE_TDM_CONFIG	0x1
++/* a group's id is its interface's first port's plus this */
++#define AFE_GROUP_DEVICE_ID_OFFSET	0x100
+ 
+ #define AFE_PARAM_ID_CDC_SLIMBUS_SLAVE_CFG 0x00010235
+ #define AFE_PARAM_ID_USB_AUDIO_DEV_PARAMS    0x000102A5
+@@ -513,6 +519,24 @@
+ 	u16	reserved;
+ } __packed;
+ 
++struct afe_param_id_group_device_tdm_cfg {
++	u32	group_device_cfg_minor_version;
++	u16	group_id;
++	u16	reserved;
++	u16	port_id[Q6AFE_TDM_GROUP_PORTS];
++	u32	num_channels;
++	u32	sample_rate;
++	u32	bit_width;
++	u16	nslots_per_frame;
++	u16	slot_width;
++	u32	slot_mask;
++} __packed;
++
++struct afe_group_device_enable {
++	u16	group_id;
++	u16	enable;
++} __packed;
++
+ struct afe_param_id_tdm_cfg {
+ 	u32	tdm_cfg_minor_version;
+ 	u32	num_channels;
+@@ -1811,6 +1835,80 @@
+ 		dma_cfg->active_channels_mask = (1 << cfg->num_channels) - 1;
+ }
+ EXPORT_SYMBOL_GPL(q6afe_cdc_dma_port_prepare);
++
++/**
++ * q6afe_tdm_group_start() - Make the ports of one TDM interface run together
++ *
++ * The DSP keeps two ports of one interface in step only as a group, which
++ * has to be set up before the first of them starts.
++ *
++ * @port: Instance of one of the ports
++ * @base: port index of the interface's first port of the same direction
++ * @ports: port indices of the group's members
++ * @num_ports: how many there are, at most Q6AFE_TDM_GROUP_PORTS
++ * @cfg: TDM configuration, the members share its rate and slots
++ *
++ * Return: zero or a negative error
++ */
++int q6afe_tdm_group_start(struct q6afe_port *port, int base, const int *ports,
++			  int num_ports, const struct q6afe_tdm_cfg *cfg)
++{
++	struct afe_param_id_group_device_tdm_cfg group = {
++		.group_device_cfg_minor_version =
++			AFE_API_VERSION_GROUP_DEVICE_TDM_CONFIG,
++		.num_channels = cfg->nslots_per_frame,
++		.sample_rate = cfg->sample_rate,
++		.bit_width = cfg->slot_width,
++		.nslots_per_frame = cfg->nslots_per_frame,
++		.slot_width = cfg->slot_width,
++		.slot_mask = GENMASK(cfg->nslots_per_frame - 1, 0),
++	};
++	struct afe_group_device_enable enable = { .enable = 1 };
++	int i, ret;
++
++	if (num_ports > Q6AFE_TDM_GROUP_PORTS || !cfg->nslots_per_frame)
++		return -EINVAL;
++
++	group.group_id = q6afe_get_port_id(base) + AFE_GROUP_DEVICE_ID_OFFSET;
++	for (i = 0; i < num_ports; i++)
++		group.port_id[i] = q6afe_get_port_id(ports[i]);
++
++	ret = q6afe_set_param(port->afe, NULL, &group,
++			      AFE_PARAM_ID_GROUP_DEVICE_TDM_CONFIG,
++			      AFE_MODULE_GROUP_DEVICE, sizeof(group),
++			      AFE_CLK_TOKEN);
++	if (ret)
++		return ret;
++
++	enable.group_id = group.group_id;
++	return q6afe_set_param(port->afe, NULL, &enable,
++			       AFE_PARAM_ID_GROUP_DEVICE_ENABLE,
++			       AFE_MODULE_GROUP_DEVICE, sizeof(enable),
++			       AFE_CLK_TOKEN);
++}
++EXPORT_SYMBOL_GPL(q6afe_tdm_group_start);
++
++/**
++ * q6afe_tdm_group_stop() - Undo q6afe_tdm_group_start(), with all ports stopped
++ *
++ * @port: Instance of one of the ports
++ * @base: port index of the interface's first port of the same direction
++ *
++ * Return: zero or a negative error
++ */
++int q6afe_tdm_group_stop(struct q6afe_port *port, int base)
++{
++	struct afe_group_device_enable enable = {
++		.group_id = q6afe_get_port_id(base) + AFE_GROUP_DEVICE_ID_OFFSET,
++	};
++
++	return q6afe_set_param(port->afe, NULL, &enable,
++			       AFE_PARAM_ID_GROUP_DEVICE_ENABLE,
++			       AFE_MODULE_GROUP_DEVICE, sizeof(enable),
++			       AFE_CLK_TOKEN);
++}
++EXPORT_SYMBOL_GPL(q6afe_tdm_group_stop);
++
+ /**
+  * q6afe_port_start() - Start a afe port
+  *
+--- a/sound/soc/qcom/qdsp6/q6afe.h
++++ b/sound/soc/qcom/qdsp6/q6afe.h
+@@ -251,6 +251,10 @@
+ int q6afe_port_stop(struct q6afe_port *port);
+ void q6afe_port_put(struct q6afe_port *port);
+ int q6afe_get_port_id(int index);
++#define Q6AFE_TDM_GROUP_PORTS	8
++int q6afe_tdm_group_start(struct q6afe_port *port, int base, const int *ports,
++			  int num_ports, const struct q6afe_tdm_cfg *cfg);
++int q6afe_tdm_group_stop(struct q6afe_port *port, int base);
+ void q6afe_usb_port_prepare(struct q6afe_port *port,
+ 			    struct q6afe_usb_cfg *cfg);
+ void q6afe_hdmi_port_prepare(struct q6afe_port *port,
+--- a/sound/soc/qcom/qdsp6/q6afe-dai.c
++++ b/sound/soc/qcom/qdsp6/q6afe-dai.c
+@@ -6,6 +6,7 @@
+ #include <linux/err.h>
+ #include <linux/init.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/device.h>
+ #include <linux/platform_device.h>
+ #include <linux/slab.h>
+@@ -25,6 +26,7 @@
+ 	uint32_t invert_sync;
+ 	uint32_t data_delay;
+ 	uint32_t data_align;
++	bool tdm_group;
+ };
+ 
+ struct q6afe_dai_data {
+@@ -32,8 +34,78 @@
+ 	struct q6afe_port_config port_config[AFE_PORT_MAX];
+ 	bool is_port_started[AFE_PORT_MAX];
+ 	struct q6afe_dai_priv_data priv[AFE_PORT_MAX];
++	/* a TDM group and its ports start and stop in order */
++	struct mutex tdm_group_lock;
+ };
+ 
++/*
++ * The TDM DAIs of one interface and direction are every second id from the
++ * first; the ones marked "qcom,tdm-group" are a group in the DSP. Returns
++ * how many are, 0 if this one isn't.
++ */
++static int q6tdm_group(struct q6afe_dai_data *dai_data, int id, int *base,
++		       int *ports, bool *running)
++{
++	int i, num = 0;
++
++	if (id < PRIMARY_TDM_RX_0 || id > QUINARY_TDM_TX_7 ||
++	    !dai_data->priv[id].tdm_group)
++		return 0;
++
++	*base = id - (id - PRIMARY_TDM_RX_0) % 16 + (id - PRIMARY_TDM_RX_0) % 2;
++	*running = false;
++	for (i = *base; i < *base + 16; i += 2) {
++		if (!dai_data->priv[i].tdm_group)
++			continue;
++		ports[num++] = i;
++		*running |= dai_data->is_port_started[i];
++	}
++
++	return num;
++}
++
++static int q6afe_dai_port_start(struct q6afe_dai_data *dai_data, int id)
++{
++	int ports[Q6AFE_TDM_GROUP_PORTS], base, num, ret;
++	bool running;
++
++	guard(mutex)(&dai_data->tdm_group_lock);
++
++	num = q6tdm_group(dai_data, id, &base, ports, &running);
++	if (num && !running) {
++		ret = q6afe_tdm_group_start(dai_data->port[id], base, ports, num,
++					    &dai_data->port_config[id].tdm);
++		if (ret)
++			return ret;
++	}
++
++	ret = q6afe_port_start(dai_data->port[id]);
++	if (ret < 0) {
++		if (num && !running)
++			q6afe_tdm_group_stop(dai_data->port[id], base);
++		return ret;
++	}
++	dai_data->is_port_started[id] = true;
++
++	return 0;
++}
++
++static int q6afe_dai_port_stop(struct q6afe_dai_data *dai_data, int id)
++{
++	int ports[Q6AFE_TDM_GROUP_PORTS], base, ret;
++	bool running;
++
++	guard(mutex)(&dai_data->tdm_group_lock);
++
++	ret = q6afe_port_stop(dai_data->port[id]);
++	dai_data->is_port_started[id] = false;
++	/* left on with no port running, the DSP refuses the next start */
++	if (q6tdm_group(dai_data, id, &base, ports, &running) && !running)
++		q6afe_tdm_group_stop(dai_data->port[id], base);
++
++	return ret;
++}
++
+ static int q6slim_hw_params(struct snd_pcm_substream *substream,
+ 			    struct snd_pcm_hw_params *params,
+ 			    struct snd_soc_dai *dai)
+@@ -376,12 +448,9 @@
+ 	if (!dai_data->is_port_started[dai->id])
+ 		return;
+ 
+-	rc = q6afe_port_stop(dai_data->port[dai->id]);
++	rc = q6afe_dai_port_stop(dai_data, dai->id);
+ 	if (rc < 0)
+ 		dev_err(dai->dev, "fail to close AFE port (%d)\n", rc);
+-
+-	dai_data->is_port_started[dai->id] = false;
+-
+ }
+ 
+ static int q6afe_dai_prepare(struct snd_pcm_substream *substream,
+@@ -392,7 +461,7 @@
+ 
+ 	if (dai_data->is_port_started[dai->id]) {
+ 		/* stop the port and restart with new port config */
+-		rc = q6afe_port_stop(dai_data->port[dai->id]);
++		rc = q6afe_dai_port_stop(dai_data, dai->id);
+ 		if (rc < 0) {
+ 			dev_err(dai->dev, "fail to close AFE port (%d)\n", rc);
+ 			return rc;
+@@ -436,12 +505,11 @@
+ 		return -EINVAL;
+ 	}
+ 
+-	rc = q6afe_port_start(dai_data->port[dai->id]);
++	rc = q6afe_dai_port_start(dai_data, dai->id);
+ 	if (rc < 0) {
+ 		dev_err(dai->dev, "fail to start AFE port %x\n", dai->id);
+ 		return rc;
+ 	}
+-	dai_data->is_port_started[dai->id] = true;
+ 
+ 	return 0;
+ }
+@@ -1063,6 +1131,8 @@
+ 			break;
+ 		case PRIMARY_TDM_RX_0 ... QUINARY_TDM_TX_7:
+ 			priv = &data->priv[id];
++			priv->tdm_group = of_property_read_bool(node,
++							"qcom,tdm-group");
+ 			ret = of_property_read_u32(node, "qcom,tdm-sync-mode",
+ 						   &priv->sync_mode);
+ 			if (ret) {
+@@ -1118,6 +1188,7 @@
+ 	if (!dai_data)
+ 		return -ENOMEM;
+ 
++	mutex_init(&dai_data->tdm_group_lock);
+ 	dev_set_drvdata(dev, dai_data);
+ 	of_q6afe_parse_dai_data(dev, dai_data);
+ 

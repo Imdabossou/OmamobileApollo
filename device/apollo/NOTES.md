@@ -112,7 +112,9 @@ kona machine driver (`techpack/audio` of LineageOS's sm8250 kernel):
 - "Mi_Ultrasound Enable" On: AFE set param on port 0xB039, module
   0x1000A211, param 1, `{1, 0, 0, 0}`;
 - events: AFE opcode 0x0FF10208, payload module, param, size, value; value
-  0 near, 1 far.
+  0 far, 1 near (Xiaomi's kernel driver passes them on as 0 and 5, and its
+  sensor HAL turns 0 into 5 cm and the rest into 0 cm; in the firmware the
+  label 0 prints "Far!").
 
 Here: `q6afe-mius` does the last three (sysfs `enable`, plus `set_param`
 and `last_event` for bring-up); `apollo-proximityd` runs the links with
@@ -133,26 +135,33 @@ restarts the engine, which starts at far.
 iio-sensor-proxy sees the sensor as well (`in_proximity_raw` 100 near /
 0 far, `in_proximity_nearlevel` 50).
 
-Unknown until the phone, in the order to try (`apollo-proximity test`
-runs the links and the engine with no call and prints what comes back):
-1. whether the module answers on a mainline AFE port without the vendor
-   AFE topology from the ACDB (no ACDB file mentions 0x1000A211, which
-   suggests it is static in the firmware); a DSP error on `enable` says no;
-2. whether TERT TDM RX_1 can start next to RX_0 without the vendor's TDM
-   group-device configuration (mainline configures each port alone);
-3. whether the top mic reaches decimator 2 when only the ultrasound link
-   asks for it (the SoundWire ports are set up by the WCD capture link,
-   which a call runs);
-4. the engine also reads the gyro and accelerometer from the SLPI (sensors
-   switch), and may work worse without them;
-5. Android sends more settings in some paths (custom settings, mode,
-   "Ultrasound Event" at screen on); try them with `set_param` if events
-   don't come.
-6. in a call: the screen goes off at the ear and back away from it; on
-   speakerphone it stays on with a hand over the top; back on the
-   earpiece it goes off at the ear again. If the restarted engine reports
-   nothing until something moves, that is how it works (events, not
-   readings), not a fault.
+Brought up on the phone on 2026-12-25; what it took:
+1. 96 kHz on the capture port: q6afe held the rate in 16 bits (patch 0028);
+2. the capture port's channel mask is the decimator, 0x4 for decimator 2
+   (0029). With 0x1 the DSP accepts the port, no data comes, and its audio
+   hangs until a restart;
+3. a TDM group for RX_0 and RX_1 (0030, `qcom,tdm-group`): started one by
+   one they stop each other, and all sound with them. The group has to go
+   off with the last port, or the next start is refused;
+4. 24 bit samples on RX_1 (0029), as the vendor's mixer settings have it.
+   At 16 bit the engine's pattern comes out as loud noise at 1 to 8 kHz;
+   right, it is 20 to 30 kHz only, and the mic doesn't clip;
+5. the top mic only reaches decimator 2 while the WCD's own capture link
+   runs, and only if its SoundWire port ("ADC3 Switch") was on when that
+   link started: the call's UCM Mic device sets it;
+6. near and far were the wrong way round in `q6afe-mius`.
+The module needs no ACDB topology. The engine reads the gyro and
+accelerometer from the SLPI by itself and decides with a network trained
+for this phone, so a change of level alone doesn't make it say near.
+Switched on, it sends 0 (far) at once, or its last label if that is less
+than a second old; after that only changes. Settings Android sends in some
+paths (custom settings, mode, "Ultrasound Event" at screen on) weren't
+needed for that.
+
+To check by hand: `apollo-proximity test`, cover the top of the phone and
+uncover it. In a call: the screen goes off at the ear and back away from
+it; on speakerphone it stays on with a hand over the top; back on the
+earpiece it goes off at the ear again.
 
 GPS, to check on the phone: ModemManager only offers location while the
 modem is enabled, so with no SIM there may be no GPS. Test the first fix

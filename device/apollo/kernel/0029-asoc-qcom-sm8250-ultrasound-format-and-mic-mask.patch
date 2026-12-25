@@ -1,0 +1,44 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] ASoC: qcom: sm8250: the ultrasound ports' format and mic
+
+The ADSP's ultrasound engine writes 24 bit samples to its playback port
+whatever the port is set to, as the vendor's mixer settings have it. At 16
+bit they are misread, and its inaudible pattern is loud noise.
+
+The capture port's channel mask counts tx macro decimators: the top mic is
+on decimator 2. With the default mask, decimator 0, the port gets no data
+and the DSP's audio hangs.
+---
+--- a/sound/soc/qcom/sm8250.c
++++ b/sound/soc/qcom/sm8250.c
+@@ -173,7 +173,16 @@
+ 		channels->min = channels->max = 1;
+ 	else
+ 		channels->min = channels->max = 2;
+-	snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
++	/*
++	 * the ADSP's ultrasound engine writes 24 bit samples whatever its
++	 * playback port is set to: at 16 bit it comes out as loud noise
++	 */
++	if (cpu_dai->id == TERTIARY_TDM_RX_1) {
++		snd_mask_none(fmt);
++		snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S24_LE);
++	} else {
++		snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
++	}
+ 
+ 	return 0;
+ }
+@@ -276,6 +285,12 @@
+ 	switch (cpu_dai->id) {
+ 	case PRIMARY_TDM_RX_0 ... QUINARY_TDM_TX_7:
+ 		return sm8250_tdm_snd_hw_params(substream, params);
++	case TX_CODEC_DMA_TX_4: {
++		/* the ultrasound mic: tx macro decimator 2 is DMA channel 2 */
++		const unsigned int mask = BIT(2);
++
++		return snd_soc_dai_set_channel_map(cpu_dai, 1, &mask, 0, NULL);
++	}
+ 	}
+ 
+ 	return 0;

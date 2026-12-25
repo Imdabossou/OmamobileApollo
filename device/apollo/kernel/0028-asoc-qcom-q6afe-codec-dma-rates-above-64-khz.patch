@@ -1,0 +1,35 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] ASoC: qcom: q6afe: codec DMA ports above 65535 Hz
+
+struct q6afe_cdc_dma_cfg holds the sample rate in 16 bits, so 96000 Hz
+went to the DSP as 30464 and it refused the port with ADSP_EBADPARAM (the
+ultrasound port of the Xiaomi apollo's proximity sensor runs at 96 kHz).
+Make it 32 bits, as the DSP's own structure has it.
+
+Also pass on a channel mask set with set_channel_map: it was dropped, which
+left the port with the mask 0, refused in the same way.
+---
+--- a/sound/soc/qcom/qdsp6/q6afe.c
++++ b/sound/soc/qcom/qdsp6/q6afe.c
+@@ -1805,7 +1805,9 @@
+ 	dma_cfg->bit_width = cfg->bit_width;
+ 	dma_cfg->data_format = cfg->data_format;
+ 	dma_cfg->num_channels = cfg->num_channels;
+-	if (!cfg->active_channels_mask)
++	if (cfg->active_channels_mask)
++		dma_cfg->active_channels_mask = cfg->active_channels_mask;
++	else
+ 		dma_cfg->active_channels_mask = (1 << cfg->num_channels) - 1;
+ }
+ EXPORT_SYMBOL_GPL(q6afe_cdc_dma_port_prepare);
+--- a/sound/soc/qcom/qdsp6/q6afe.h
++++ b/sound/soc/qcom/qdsp6/q6afe.h
+@@ -197,7 +197,7 @@
+ };
+ 
+ struct q6afe_cdc_dma_cfg {
+-	u16	sample_rate;
++	u32	sample_rate;
+ 	u16	bit_width;
+ 	u16	data_format;
+ 	u16	num_channels;

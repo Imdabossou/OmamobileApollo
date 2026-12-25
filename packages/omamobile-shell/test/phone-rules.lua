@@ -17,6 +17,7 @@ end
 local noop = function() end
 -- Binds as Hyprland keeps them: a list that hl.unbind empties per key.
 local binds, devices = {}, {}
+local events, timers, dispatched = {}, {}, {}
 local function dsp(name) return function(arg) return { dsp = name, arg = arg } end end
 hl = {
   config = function(t) merge(config, t) end,
@@ -37,7 +38,10 @@ hl = {
     for _, b in ipairs(binds) do if b.keys ~= keys then kept[#kept + 1] = b end end
     binds = kept
   end,
-  dsp = { window = { cycle_next = dsp("cycle_next"), bring_to_top = dsp("bring_to_top") }, focus = dsp("focus") },
+  on = function(name, fn) events[name] = fn end,
+  timer = function(fn, opts) timers[#timers + 1] = { fn = fn, opts = opts } end,
+  dispatch = function(d) dispatched[#dispatched + 1] = d end,
+  dsp = { window = { fullscreen_state = dsp("fullscreen_state"), cycle_next = dsp("cycle_next"), bring_to_top = dsp("bring_to_top") }, focus = dsp("focus") },
 }
 o = {
   bind = function(keys, description, dispatcher, opts)
@@ -114,6 +118,21 @@ check(effect(all, "tag") ~= nil and effect(all, "tag"):find("-default-opacity", 
   "Omarchy's default-opacity tag is dropped")
 check(effect(all, "maximize") == true, "apps still fill the screen")
 check((config.misc or {}).exit_window_retains_fullscreen == true, "the next window takes the screen when one closes")
+do
+  -- closing a full-screen video: the app under it gets the screen maximized
+  local function close(state, others)
+    timers, dispatched = {}, {}
+    events["window.close"]({ fullscreen = state, workspace = { get_windows = function() return others end } })
+    for _, t in ipairs(timers) do check(t.opts.type == "oneshot", "the wait ends by itself"); t.fn() end
+    return dispatched
+  end
+  local d = close(2, { { fullscreen = 2, class = "app", address = "0x1" }, { fullscreen = 0, class = "b", address = "0x2" } })
+  check(#d == 1 and d[1].dsp == "fullscreen_state" and d[1].arg.internal == 1 and d[1].arg.client == 1
+    and d[1].arg.window == "address:0x1", "the app under a closed full-screen window is maximized, with the bar")
+  check(#close(1, { { fullscreen = 2, class = "app", address = "0x1" } }) == 0, "closing a maximized app changes nothing")
+  check(#close(2, { { fullscreen = 2, class = "org.omarchy.screensaver", address = "0x1" } }) == 0, "the screensaver keeps the whole screen")
+  check(#close(2, { { fullscreen = 1, class = "app", address = "0x1" } }) == 0, "a maximized app is left alone")
+end
 check((config.misc or {}).key_press_enables_dpms == false, "a key press doesn't light the screen (omamobile-keys does)")
 check((config.misc or {}).mouse_move_enables_dpms == false, "a single touch doesn't light the screen (a double tap does)")
 check((config.quirks or {}).skip_non_kms_dmabuf_formats == false, "clients may use formats with alpha (Hyprland 0.57 default off)")

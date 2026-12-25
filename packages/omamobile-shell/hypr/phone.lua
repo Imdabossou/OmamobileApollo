@@ -31,6 +31,22 @@ hl.window_rule({ match = { class = ".*" }, tag = "-default-opacity", opacity = "
 -- screen again. (The scrolling layout at column width 1.0 never splits at
 -- all and pairs with an edge-swipe gesture: a later option, not this one.)
 hl.config({ misc = { exit_window_retains_fullscreen = true } })
+-- ...but as an app, not in full screen: closing a full-screen video gave the
+-- app under it the same state, and the bar and the home pill were gone until
+-- that app was left. Once the next window has the screen, maximize it.
+if hl.on and hl.timer then
+  hl.on("window.close", function(closed)
+    local workspace = closed and closed.workspace
+    if not workspace or (closed.fullscreen or 0) < 2 then return end
+    hl.timer(function()
+      for _, w in ipairs(workspace:get_windows() or {}) do
+        if (w.fullscreen or 0) >= 2 and w.class ~= "org.omarchy.screensaver" then
+          hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 1, client = 1, window = "address:" .. w.address }))
+        end
+      end
+    end, { timeout = 50, type = "oneshot" })
+  end)
+end
 -- Modal dialogs ("Save changes?", an app's preferences) keep their own size,
 -- centred over their app and never bigger than the screen, rather than being
 -- stretched to it by the maximize rule above.

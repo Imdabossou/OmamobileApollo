@@ -162,15 +162,15 @@ def setup():
 		say("this SIM's network isn't in the list: add its APN with "
 		    "nmcli connection add type gsm con-name 'Mobile data' ifname '*' apn THE.APN")
 		return 0
-	settings = ["connection.id", NAME, "connection.autoconnect", "yes",
-		    "gsm.apn", found["apn"], "gsm.username", found["user"],
+	settings = ["connection.id", NAME, "gsm.apn", found["apn"], "gsm.username", found["user"],
 		    "gsm.password", found["password"], "gsm.sim-operator-id", code,
 		    "gsm.home-only", "yes",
 		    "ipv4.route-metric", METRIC, "ipv6.route-metric", METRIC]
 	if ours is None:
 		done = run("nmcli", "connection", "add", "type", "gsm", "ifname", "*",
-			   "connection.uuid", UUID, *settings)
+			   "connection.uuid", UUID, "connection.autoconnect", "yes", *settings)
 	else:
+		# another SIM: mobile data stays off if it was switched off
 		done = run("nmcli", "connection", "modify", UUID, *settings)
 	if done.returncode:
 		say("NetworkManager refused the connection: " + done.stderr.strip())

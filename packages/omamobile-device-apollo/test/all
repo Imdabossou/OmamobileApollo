@@ -119,6 +119,17 @@ t = tomllib.load(open("omacam/lenses.toml", "rb"))["lens"]
 assert sorted(l["role"] for l in t) == ["front", "main", "ultrawide"]
 P
 grep -q 'etc/skel/.config/omacam/lenses.toml' PKGBUILD
+# and to the user of a phone set up before the package had it
+(
+  t=$(mktemp -d); trap 'rm -r "$t"' EXIT
+  mkdir "$t/home"
+  . ./omamobile-device-apollo.install
+  getent() { echo "u:x:1000:1000::$t/home:/bin/bash"; }
+  install() { local a=(); while (($#)); do case $1 in -o|-g) shift 2;; *) a+=("$1"); shift;; esac; done; command install "${a[@]}"; }
+  _camera_lenses omacam/lenses.toml; cmp omacam/lenses.toml "$t/home/.config/omacam/lenses.toml"
+  echo mine >"$t/home/.config/omacam/lenses.toml"
+  _camera_lenses omacam/lenses.toml; grep -qx mine "$t/home/.config/omacam/lenses.toml"
+)
 grep -q 'size_limit_mb - - - - 128' apollo-udmabuf.conf
 # the time: kept across restarts, and asked for with the USB cable out
 grep -qx 'RequiredForOnline=no' 20-usb-gadget.network
@@ -148,6 +159,18 @@ grep -qF 'ATTR{loop/backing_file}=="/run/omamobile-fp/*", ENV{UDISKS_IGNORE}="1"
 grep -q '/dev/uinput' bin/apollo-fingerprint
 # qseecomd gets a copy of the ssd partition, never the partition
 grep -qF 'mount --bind "$STATE/ssd" "$ROOT/dev/disk/by-partlabel/ssd"' bin/apollo-fingerprint
+# one HAL at a time, and RPMB only with a yes
+grep -q 'flock ' bin/apollo-fingerprint
+(
+  t=$(mktemp -d); trap 'rm -r "$t"' EXIT
+  eval "$(sed -n '/^allow_rpmb() {/,/^}/p' bin/apollo-fingerprint)"
+  say() { :; }; die() { exit 1; }
+  QSEECOMD_GATE=$t/etc/gate
+  ! (allow_rpmb "" </dev/null) || exit 1
+  [[ ! -e $QSEECOMD_GATE ]]
+  (allow_rpmb --allow-rpmb </dev/null); [[ -e $QSEECOMD_GATE ]]
+  (allow_rpmb "" </dev/null)			# said yes before: not asked again
+)
 echo ok fingerprint
 # The Settings app's charge limit, on the PM8150B charger (kernel patch 0013)
 grep -qx 'supply=pm8150b-charger' charge-limit.conf
@@ -310,6 +333,7 @@ SH
   id=$(sed -n 's/^UUID = "\(.*\)"/\1/p' bin/apollo-mobile-data)
   CONS="$id:gsm\n" HAVE=99920 d setup >/dev/null; [[ ! -s $t/log ]]	# same network: kept
   CONS="$id:gsm\n" HAVE=99930 d setup >/dev/null; grep -q "^connection modify $id " "$t/log"
+  ! grep -q autoconnect "$t/log" || exit 1	# another SIM: switched off stays off
   CONS="2:gsm\n" d setup >/dev/null; [[ ! -s $t/log ]]			# someone's own
   SIMPATH=-- d setup | grep -q 'no SIM'; [[ ! -s $t/log ]]
   CODE=99999 d setup | grep -q "isn't in the list"; [[ ! -s $t/log ]]
@@ -672,6 +696,7 @@ echo ok fastcharge
 grep -qx 'HandlePowerKey=ignore' logind/10-omamobile-power-key.conf
 grep -qx 'MemorySleepMode=s2idle' sleep/10-omamobile-apollo.conf
 grep -q 'chgrp video /sys%p/bl_power' udev/20-apollo-display.rules
+grep -q 'ATTRS{name}=="NVTCapacitiveTouchScreen".*nt36523_ts/parameters/double_tap' udev/20-apollo-display.rules
 grep -qx 'wifi.powersave=3' NetworkManager/zz-omamobile-wifi-powersave.conf
 grep -q 'usr/lib/systemd/logind.conf.d.*10-omamobile-power-key.conf' PKGBUILD
 grep -q 'usr/lib/systemd/sleep.conf.d.*10-omamobile-apollo.conf' PKGBUILD

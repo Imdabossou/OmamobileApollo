@@ -10,7 +10,8 @@
 # omamobile_udfps driver, socket /run/omamobile-fp/sock/bridge.sock).
 #
 #   status    what is switched on, loaded and running
-#   enable    switch on: load the drivers, start apollo-fingerprint.service
+#   enable    switch on: load the drivers, start apollo-fingerprint.service.
+#             Asks first (or enable --allow-rpmb), see qseecomd below
 #   disable   switch off
 #   check     read-only check that everything the HAL needs is in place
 #   probe     open the HAL once, ask Gatekeeper for a token, list the
@@ -317,9 +318,17 @@ inner() {
 }
 
 outer() {
+	# One HAL at a time: a probe beside the running service would take its
+	# socket away and start a second qseecomd
+	install -d -m 0755 "$RUN"
+	exec 9>"$RUN/lock"
+	if [[ $1 == probe ]]; then
+		flock -n 9 || die "the fingerprint service is running: systemctl stop apollo-fingerprint.service first"
+	else
+		flock -w 10 9 || die "another apollo-fingerprint is running"
+	fi
 	check
 	provision
-	install -d -m 0755 "$RUN"
 	map_super
 	# a stop waits for the namespace to end, then unmaps super
 	trap unmap_super EXIT
@@ -330,13 +339,28 @@ outer() {
 	return "$rc"
 }
 
+# qseecomd's gate, with the owner's yes: what it writes can't be undone
+allow_rpmb() {
+	local answer
+	[[ -e $QSEECOMD_GATE ]] && return 0
+	if [[ $1 != --allow-rpmb ]]; then
+		say "saving a print makes Xiaomi's software write to the storage chip's protected"
+		say "area (RPMB), as Android does for a PIN. Those writes can't be undone. Nothing"
+		say "else on the phone's own partitions is written."
+		[[ -t 0 ]] || die "not switched on: run it in a terminal, or with --allow-rpmb"
+		read -rp "Switch the fingerprint reader on? [y/N] " answer
+		[[ $answer == [yY]* ]] || die "not switched on"
+	fi
+	install -D -m 0644 /dev/null "$QSEECOMD_GATE"
+}
+
 case ${1:-status} in
 status) status ;;
 check) check ;;
 enable)
 	[[ -f $BRIDGE && -f $SHIM ]] || die "the bridge is not installed (fingerprint/Makefile.apollo)"
+	allow_rpmb "${2:-}"
 	printf '# Switched on by apollo-fingerprint (overrides /usr/lib/modprobe.d/%s)\n' "$CONF" >"$ETC"
-	install -D -m 0644 /dev/null "$QSEECOMD_GATE"
 	for m in $MODS; do modprobe "$m"; done
 	if [[ ! -e $PAM ]]; then
 		printf '#%%PAM-1.0\n%s\nauth       required    pam_fprintd.so\naccount    include     system-local-login\n' \
@@ -355,7 +379,7 @@ disable)
 probe | start) outer "$1" ;;
 __inner) inner "$2" ;;
 *)
-	echo "usage: apollo-fingerprint status | enable | disable | check | probe | start" >&2
+	echo "usage: apollo-fingerprint status | enable [--allow-rpmb] | disable | check | probe | start" >&2
 	exit 2
 	;;
 esac

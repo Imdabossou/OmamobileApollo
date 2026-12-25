@@ -4,3 +4,7 @@
 # Omarchy's display off/on and the sleep path use (omamobile-omarchy patches
 # 0008 and 0021). Brightness itself goes through logind.
 ACTION=="add", SUBSYSTEM=="backlight", RUN+="/usr/bin/chgrp video /sys%p/bl_power", RUN+="/usr/bin/chmod g+w /sys%p/bl_power"
+# The touch chip watches for the double tap while the panel is off: the input
+# group (the user, omamobile-doubletap) may switch that off, as Settings'
+# "Double tap to wake" does
+ACTION=="add", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="NVTCapacitiveTouchScreen", RUN+="/usr/bin/chgrp input /sys/module/nt36523_ts/parameters/double_tap", RUN+="/usr/bin/chmod g+w /sys/module/nt36523_ts/parameters/double_tap"

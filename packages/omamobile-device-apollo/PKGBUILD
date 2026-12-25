@@ -24,8 +24,10 @@ optdepends=('qrtr: the modem (apollo-modem)' 'tqftpserv: the modem (apollo-modem
 provides=(omamobile-device)
 # this package has its own omamobile-gnss (the Location switch, GPS in the modem)
 conflicts=(omamobile-device omamobile-gnss)
+install=omamobile-device-apollo.install
 backup=(etc/pacman.d/omamobile-mirrorlist etc/geoclue/conf.d/90-omamobile-apollo.conf
-        etc/omamobile-apollo/gnss.conf etc/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf)
+        etc/omamobile-apollo/gnss.conf etc/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf
+        etc/thunderbird/policies/policies.json)
 
 build() {
   gcc -nostdlib -static -ffreestanding -fno-stack-protector \
@@ -64,11 +66,11 @@ package() {
   install -Dm644 "$s/systemd/hexagonrpcd-sdsp/10-apollo.conf" "$u/hexagonrpcd-sdsp.service.d/10-apollo.conf"
   install -Dm644 "$s/systemd/fprintd/10-apollo.conf" "$u/fprintd.service.d/10-apollo.conf"
   install -Dm644 "$s/systemd/ModemManager/10-apollo.conf" "$u/ModemManager.service.d/10-apollo.conf"
-  # the Settings app's charge limit (kernel patch 0013; helper and units are omamobile-settings')
   # the front camera is a hole in the top left corner of the screen
   install -Dm644 "$s/bar-cutout.json" "$pkgdir/usr/share/omamobile/shell/bar-cutout.json"
   # Thunderbird at 600 px wide, so its windows fit
   install -Dm644 "$s/thunderbird/policies.json" "$pkgdir/etc/thunderbird/policies/policies.json"
+  # the Settings app's charge limit (kernel patch 0013; helper and units are omamobile-settings')
   install -Dm644 "$s/charge-limit.conf" "$pkgdir/usr/share/omamobile/charge-limit.conf"
   # The fingerprint bridge and preload, built against the phone's own bionic
   # (fingerprint/Makefile.apollo, OUT=packages/omamobile-device-apollo/prebuilt);
@@ -82,7 +84,7 @@ package() {
   done
   install -Dm755 -t "$pkgdir/usr/bin" "$s/bin/apollo-sensors" "$s/bin/apollo-driver" "$s/bin/apollo-proximity" \
     "$s/bin/apollo-fingerprint" "$s/bin/apollo-camera" "$s/bin/apollo-fastcharge" "$s/bin/apollo-watchdog"
-  # libcamera's software ISP on the CPU (the GPU debayer locks up on r8q's Adreno 650)
+  # libcamera's software ISP on the GPU (it holds here; it hung on r8q's Adreno 650)
   install -Dm644 -t "$pkgdir/usr/lib/environment.d" "$s/environment.d/70-apollo-libcamera.conf"
   ln -s apollo-driver "$pkgdir/usr/bin/apollo-vibration"
   ln -s apollo-driver "$pkgdir/usr/bin/apollo-nfc"
@@ -103,8 +105,10 @@ package() {
   install -Dm644 -t "$pkgdir/usr/share/pipewire/pipewire.conf.d" "$s"/pipewire/*.conf
   install -Dm644 -t "$pkgdir/usr/share/wireplumber/wireplumber.conf.d" "$s"/wireplumber/*.conf
   # the camera app's own table is a Pixel's; it reads another only from the
-  # user's folder, so firstboot's useradd -m copies this one there
+  # user's folder, so firstboot's useradd -m copies this one there; the
+  # install script gives it to the user of a phone already set up
   install -Dm644 "$s/omacam/lenses.toml" "$pkgdir/etc/skel/.config/omacam/lenses.toml"
+  install -Dm644 "$s/omacam/lenses.toml" "$pkgdir/usr/share/omamobile/device/apollo/omacam-lenses.toml"
   install -Dm644 "$s/apollo-udmabuf.conf" "$pkgdir/usr/lib/tmpfiles.d/apollo-udmabuf.conf"
   install -Dm644 "$s/q6voiced/q6voiced.conf" "$pkgdir/usr/share/q6voiced/q6voiced.conf"
   install -Dm644 "$s/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"

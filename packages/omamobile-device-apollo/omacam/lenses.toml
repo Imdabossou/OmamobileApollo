@@ -31,7 +31,7 @@ id = "/base/soc@0/cci@ac50000/i2c-bus@1/camera@10" # Samsung S5K3T2
 zoom = 1.0
 f_number = 2.2
 preview = [2584, 1940]
-# not 5176x3880: that mode delivers no frames yet
+# the sensor's full 5184x3880 streams too, but isn't tried in the app yet
 still = [2584, 1940]
 autofocus = false
 mirror = true

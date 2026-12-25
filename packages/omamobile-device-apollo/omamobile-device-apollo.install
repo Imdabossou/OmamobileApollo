@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+
+# The camera app reads a lens table only from the user's own folder. A new
+# user gets it from /etc/skel; this is for the user made before that.
+_camera_lenses() {
+  local src=${1:-/usr/share/omamobile/device/apollo/omacam-lenses.toml} home
+  home=$(getent passwd 1000 | cut -d: -f6)
+  [[ -n $home && -d $home && -f $src && ! -e $home/.config/omacam/lenses.toml ]] || return 0
+  [[ -d $home/.config ]] || install -d -o 1000 -g 1000 -m 755 "$home/.config"
+  [[ -d $home/.config/omacam ]] || install -d -o 1000 -g 1000 -m 755 "$home/.config/omacam"
+  install -o 1000 -g 1000 -m 644 "$src" "$home/.config/omacam/lenses.toml"
+}
+
+post_install() {
+  _camera_lenses
+}
+
+post_upgrade() {
+  _camera_lenses
+}

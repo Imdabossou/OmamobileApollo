@@ -482,8 +482,8 @@ static bool write_file(const char *path, const void *buf, size_t len)
 
 /*
  * Qualcomm's class waits forever for the property qseecomd sets once its
- * listeners are up. qseecomd doesn't run here, and the keymaster app answers
- * without it, so the property says true while the class is made.
+ * listeners are up. Without it (it runs only once the owner allows RPMB) the
+ * keymaster app still answers, so the property says true while the class is made.
  */
 static void set_listeners_prop(const char *value)
 {

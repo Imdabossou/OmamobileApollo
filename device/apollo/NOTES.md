@@ -277,7 +277,8 @@ On the phone, one step per boot, each read before the next:
 5. qseecomd (RPMB: real writes to the storage chip) only if step 3 or 4
    shows the TA asking for a listener, and only with the owner's yes after
    gate 2's backup: `/etc/omamobile-apollo/fp-qseecomd`, which
-   `apollo-fingerprint enable` now creates, since saving a print needs it.
+   `apollo-fingerprint enable` creates once the owner says yes to its
+   question (or with `--allow-rpmb`), since saving a print needs it.
    The shim reads RPMB's size from `sg1`: check that it is 0:0:0:49476.
 6. Asleep: a finger on the key wakes the phone and unlocks.
 

@@ -369,7 +369,11 @@ def nm_change(what, value, mm):
         elif not APN.fullmatch(value) or len(value) > 99:
             print('omamobile-mobile-network: not an APN', file=sys.stderr)
             return 1
-        gsm = ['gsm.apn', fields[0], 'gsm.username', fields[1], 'gsm.password', fields[2]]
+        # NetworkManager only brings the connection up with the SIM whose
+        # network code it holds: this one's, not that of a SIM before it
+        code = str((mm.get('sim') or {}).get('OperatorIdentifier') or '')
+        gsm = ['gsm.apn', fields[0], 'gsm.username', fields[1], 'gsm.password', fields[2],
+               'gsm.sim-operator-id', code if code.isdigit() else '']
         if not profile:
             return nmcli('-w', '0', 'connection', 'add', 'type', 'gsm', 'ifname', '*', 'con-name', 'Mobile data',
                          *gsm, 'gsm.home-only', 'yes', 'ipv4.route-metric', '1000', 'ipv6.route-metric', '1000')[0]

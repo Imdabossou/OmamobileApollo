@@ -26,7 +26,8 @@ nothing changes.
 
 Settings' Display page turns the wake off: while the file
 ~/.local/state/omarchy/toggles/omamobile-no-double-tap exists, a double tap
-does nothing and claims no sensor. The lock of a screen gone dark stays.
+does nothing and claims no sensor, and a chip that watches for the tap
+itself is told not to (it then powers down with the panel). The lock of a screen gone dark stays.
 """
 
 import fcntl
@@ -219,6 +220,17 @@ def wanted():
     return not os.path.exists(os.path.join(state, "omamobile-no-double-tap"))
 
 
+def chip_switch(on, sysfs="/sys"):
+    """Tell a touch driver whose chip watches for the double tap in the dark
+    (module parameter double_tap) whether to. Others have none: nothing."""
+    for path in glob.glob(sysfs + "/module/*/parameters/double_tap"):
+        try:
+            with open(path, "w") as f:
+                f.write("Y" if on else "N")
+        except OSError as e:
+            print("omamobile-doubletap: %s: %s" % (path, e), flush=True)
+
+
 def wake():
     subprocess.run(["omamobile-keys", "double-tap"], check=False)
 
@@ -257,7 +269,13 @@ def watch(fd, prox):
         dpms_paths = dsi_dpms_paths()
         can_tell = bool(dpms_paths)
         was_dark = screen_dark(paths=dpms_paths) if can_tell else False
+        chip_on = None
         while True:
+            # Before the screen goes dark: the driver looks at it then.
+            on = wanted()
+            if on != chip_on:
+                chip_on = on
+                chip_switch(on)
             # The screen went dark: lock it if unlocked, before a touch on it
             # can reach the app underneath.
             if can_tell:

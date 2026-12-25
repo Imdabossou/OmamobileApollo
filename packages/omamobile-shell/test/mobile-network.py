@@ -253,9 +253,9 @@ esac
 
     def test_apn(self):
         self.assertEqual(self.run_tool('apn', 'auto')[1][0],
-                         'connection modify g1 gsm.apn internet.example gsm.username u gsm.password p')
+                         'connection modify g1 gsm.apn internet.example gsm.username u gsm.password p gsm.sim-operator-id 99920')
         self.assertEqual(self.run_tool('apn', 'mine.example')[1][0],
-                         'connection modify g1 gsm.apn mine.example gsm.username  gsm.password ')
+                         'connection modify g1 gsm.apn mine.example gsm.username  gsm.password  gsm.sim-operator-id 99920')
         self.assertTrue(self.run_tool('apn', 'mine.example', GSM='')[1][0].startswith(
             "-w 0 connection add type gsm ifname * con-name Mobile data gsm.apn mine.example"))
         for bad in ('a b', 'x;y', '-f' * 60, ''):

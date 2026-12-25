@@ -124,6 +124,16 @@ with tempfile.TemporaryDirectory() as home:
     else:
         os.environ["HOME"] = was
 
+with tempfile.TemporaryDirectory() as root:
+    dt.chip_switch(False, root)     # no such driver: nothing
+    os.makedirs(root + "/module/touch/parameters")
+    param = root + "/module/touch/parameters/double_tap"
+    open(param, "w").write("Y")
+    dt.chip_switch(False, root)
+    check("a chip that watches itself is switched off", open(param).read() == "N")
+    dt.chip_switch(True, root)
+    check("and on again", open(param).read() == "Y")
+
 dt.FRESH = 0   # no wait for the first reading in the tests
 p = FakeProximity(near=True)
 p.claim()

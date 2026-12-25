@@ -226,7 +226,8 @@ function approvalMatches(record, program) {
 
 // ---------------------------------------------------------------- host calls
 
-var TORCH = "white:torch"
+// white:torch or white:flash; a brightnessctl pattern, so quoted in a shell.
+var TORCH = "white:[tf]*"
 
 // The argv a phone action runs (never through a shell unless shown), or
 // null when the action isn't a plain command. The torch is the quick
@@ -241,8 +242,8 @@ function actionArgv(name, args) {
     var v = a[0]
     if (v === true || s(0) === "on" || s(0) === "true") return ["brightnessctl", "--device=" + TORCH, "--quiet", "set", "100%"]
     if (v === false || s(0) === "off" || s(0) === "false") return ["brightnessctl", "--device=" + TORCH, "--quiet", "set", "0"]
-    return ["sh", "-c", "if [ \"$(brightnessctl --device=" + TORCH + " get)\" -gt 0 ]; then brightnessctl --device=" + TORCH + " --quiet set 0; " +
-            "else brightnessctl --device=" + TORCH + " --quiet set 100%; fi"]
+    return ["sh", "-c", "if [ \"$(brightnessctl --device='" + TORCH + "' get)\" -gt 0 ]; then brightnessctl --device='" + TORCH + "' --quiet set 0; " +
+            "else brightnessctl --device='" + TORCH + "' --quiet set 100%; fi"]
   }
   case "notify": return ["notify-send", s(0), s(1)]
   case "copy": return ["wl-copy", "--", s(0)]

@@ -806,5 +806,7 @@ tried: don't rely on this phone for one.
   netlink code, fixed in its main branch after 1.24.2 and in our package
   (patch 0004, 1.24.2-2.2). It also aborts when the phone shuts down
   (`mm_iface_modem_count_bearers`), which harms nothing.
-- **Torch.** The tile says "No flash LED": the flash isn't in the device tree
-  yet.
+- **Torch** (2026-12-25). The tile said "No flash LED" because it only looked
+  for `white:torch`; `leds-qcom-flash` names ours `white:flash`. The shell now
+  takes either. 100% is 300 mA, stock's own torch current. The light was seen
+  going on and off from the tile.

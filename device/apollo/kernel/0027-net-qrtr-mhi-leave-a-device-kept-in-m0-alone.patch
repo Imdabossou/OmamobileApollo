@@ -1,0 +1,37 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] net: qrtr: mhi: leave the channels of a device kept in M0 alone
+
+Patch 0011 keeps a modem without M3 in M0 across suspend-to-idle and defers
+its events to the resume. This driver only knew M3 as asleep, so in the late
+suspend phase it unprepared its channels, waited 24 s for completions that
+were deferred, and failed the resume: the phone never slept with the modem
+on, and QMI was gone afterwards.
+---
+--- a/net/qrtr/mhi.c
++++ b/net/qrtr/mhi.c
+@@ -170,9 +170,11 @@
+ 	state = mhi_get_mhi_state(mhi_dev->mhi_cntrl);
+ 	/*
+ 	 * If the device is in suspend state, then no need for the
+-	 * client driver to unprepare the channels.
++	 * client driver to unprepare the channels. The same goes for one
++	 * its controller keeps in M0 to wake the system: its events wait
++	 * for the resume, a channel command's completion among them.
+ 	 */
+-	if (state == MHI_STATE_M3)
++	if (state == MHI_STATE_M3 || mhi_dev->mhi_cntrl->wake_on_event)
+ 		return 0;
+ 
+ 	mhi_unprepare_from_transfer(mhi_dev);
+@@ -190,9 +192,9 @@
+ 	/*
+ 	 * If the device is in suspend state, we won't unprepare channels
+ 	 * in suspend callback, therefore no need to prepare channels when
+-	 * resume.
++	 * resume. (wake_on_event is cleared later, in the resume phase.)
+ 	 */
+-	if (state == MHI_STATE_M3)
++	if (state == MHI_STATE_M3 || mhi_dev->mhi_cntrl->wake_on_event)
+ 		return 0;
+ 
+ 	rc = mhi_prepare_for_transfer(mhi_dev);

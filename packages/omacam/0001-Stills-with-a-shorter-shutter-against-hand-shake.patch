@@ -1,0 +1,510 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] Stills with a shorter shutter, against hand shake
+
+A lens in the table may name a shutter for its stills (still_shutter_us) and
+the most gain it may cost (still_max_gain). The still settles as before, then
+one frame is taken at that shutter with the gain making up the light. The
+Xiaomi Mi 10T Pro's 27 megapixel mode needs it: at the exposure loop's 1/30 s
+every photo from the hand was smeared. "Less hand shake" in the settings turns
+it off; a manual shutter or gain (Pro) and phones without the key are as they
+were.
+
+diff --git a/crates/omacam-core/src/capture.rs b/crates/omacam-core/src/capture.rs
+index 38cb67a..47302bf 100644
+--- a/crates/omacam-core/src/capture.rs
++++ b/crates/omacam-core/src/capture.rs
+@@ -30,6 +30,12 @@
+ //! that exposure, keeps [`BurstSpec::frames`] of them, and goes back to the
+ //! preview at the settled exposure.
+ //!
++//! Short mode (a lens with `still_shutter_us` in the table) is a single still
++//! that settles the same way, then trades the shutter for gain: a large
++//! mode's small pixels show hand shake that the preview's don't. It never
++//! costs the photo: if the camera doesn't take the exposure, or the settled
++//! one is short enough already, the settled frame's exposure is kept.
++//!
+ //! The machine is pure: the controller feeds it frames and time, and acts
+ //! on the [`Step`]s it returns.
+ 
+@@ -104,12 +110,35 @@ impl BurstSpec {
+     }
+ }
+ 
++/// A single still with a shorter shutter than the exposure loop's.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct ShortSpec {
++    /// The shutter to aim for.
++    pub shutter_us: i32,
++    /// The most analog gain to pay for it; past that the shutter gives way.
++    pub max_gain: f32,
++}
++
++impl ShortSpec {
++    /// The shutter and gain as bright as the settled ones, or None when
++    /// they wouldn't be clearly shorter.
++    pub fn exposure(&self, settled_us: i32, settled_gain: f32) -> Option<(i32, f32)> {
++        let gain = settled_gain.max(1.0) as f64;
++        let light = settled_us as f64 * gain;
++        let t = (light / (self.max_gain as f64).max(gain)).max(self.shutter_us as f64);
++        let t = t.round().max(1.0);
++        (t < settled_us as f64 * 0.9).then(|| (t as i32, (light / t) as f32))
++    }
++}
++
+ #[derive(Debug, Clone, Copy, PartialEq)]
+ pub enum Mode {
+     /// A preview frame, at preview resolution.
+     Quick,
+     /// A frame from the still mode, at full resolution.
+     Full,
++    /// The same with a shorter shutter, against hand shake.
++    Short(ShortSpec),
+     /// Several frames from the still mode at one locked exposure.
+     Burst(BurstSpec),
+ }
+@@ -153,6 +182,14 @@ enum State {
+         /// When the still stream's first frame arrived.
+         first: Option<Instant>,
+     },
++    /// Waiting for the camera to apply a shorter shutter for one still.
++    ShortApply {
++        target: (i32, f32),
++        waited: u32,
++        deadline: Instant,
++        first: Instant,
++        seen: u32,
++    },
+     /// Waiting for the camera to apply the burst's exposure.
+     BurstApply {
+         spec: BurstSpec,
+@@ -193,6 +230,10 @@ pub struct CaptureController {
+     last_still: Option<StillReport>,
+     /// The burst this capture takes, if it is one.
+     burst: Option<BurstSpec>,
++    /// The shorter shutter this capture asks for.
++    short: Option<ShortSpec>,
++    /// An exposure was locked: the preview must unlock it.
++    held: bool,
+ }
+ 
+ impl Default for CaptureController {
+@@ -215,6 +256,15 @@ pub fn lock_from(meta: Option<&FrameMeta>) -> Controls {
+     }
+ }
+ 
++/// Whether a frame was taken at `target`'s shutter and gain.
++fn applied(meta: &FrameMeta, target: (i32, f32)) -> bool {
++    let near = |got: Option<f64>, want: f64| {
++        got.is_some_and(|g| want > 0.0 && ((g - want) / want).abs() <= BURST_WITHIN)
++    };
++    near(meta.exposure_us.map(f64::from), target.0 as f64)
++        && near(meta.analog_gain.map(f64::from), target.1 as f64)
++}
++
+ impl CaptureController {
+     pub fn new() -> CaptureController {
+         CaptureController {
+@@ -222,6 +272,8 @@ impl CaptureController {
+             locked: Controls::default(),
+             last_still: None,
+             burst: None,
++            short: None,
++            held: false,
+         }
+     }
+ 
+@@ -234,7 +286,10 @@ impl CaptureController {
+     pub fn wants_still_stream(&self) -> bool {
+         matches!(
+             self.state,
+-            State::Still { .. } | State::BurstApply { .. } | State::BurstKeep { .. }
++            State::Still { .. }
++                | State::ShortApply { .. }
++                | State::BurstApply { .. }
++                | State::BurstKeep { .. }
+         )
+     }
+ 
+@@ -267,12 +322,17 @@ impl CaptureController {
+             Mode::Burst(spec) => Some(spec),
+             _ => None,
+         };
++        self.short = match mode {
++            Mode::Short(spec) => Some(spec),
++            _ => None,
++        };
++        self.held = false;
+         match mode {
+             Mode::Quick => {
+                 self.state = State::QuickWait;
+                 Step::Nothing
+             }
+-            Mode::Full | Mode::Burst(_) => {
++            Mode::Full | Mode::Short(_) | Mode::Burst(_) => {
+                 let scanning = last.and_then(|m| m.af_state) == Some(AfState::Scanning);
+                 if autofocus && scanning {
+                     self.state = State::WaitFocus {
+@@ -314,7 +374,7 @@ impl CaptureController {
+             }
+             State::Restoring => {
+                 self.state = State::Idle;
+-                if self.burst.is_some() {
++                if self.burst.is_some() || self.held {
+                     Step::Unlock
+                 } else {
+                     Step::Nothing
+@@ -332,6 +392,9 @@ impl CaptureController {
+         ) {
+             return self.on_burst_frame(meta, now);
+         }
++        if matches!(self.state, State::ShortApply { .. }) {
++            return self.on_short_frame(meta, now);
++        }
+         let State::Still {
+             seen,
+             last_gains,
+@@ -408,19 +471,63 @@ impl CaptureController {
+                 ..Controls::default()
+             });
+         }
++        if let (Some(spec), Some(us), Some(gain)) =
++            (self.short, meta.exposure_us, meta.analog_gain)
++        {
++            if let Some((t, g)) = spec.exposure(us, gain) {
++                self.held = true;
++                self.state = State::ShortApply {
++                    target: (t, g),
++                    waited: 0,
++                    deadline: now + STILL_TIMEOUT,
++                    first: now - elapsed,
++                    seen,
++                };
++                return Step::Apply(Controls {
++                    exposure_us: Some(t),
++                    analog_gain: Some(g),
++                    color_gains: meta.color_gains.or(self.locked.color_gains),
++                    lens_position: meta.lens_position.or(self.locked.lens_position),
++                    ..Controls::default()
++                });
++            }
++        }
++        self.state = State::Restoring;
++        Step::KeepAndRestore(self.locked.clone())
++    }
++
++    /// A still-stream frame while the shorter shutter takes effect: keep the
++    /// first that has it, or whatever comes once it is clear that none will.
++    fn on_short_frame(&mut self, meta: &FrameMeta, now: Instant) -> Step {
++        let State::ShortApply {
++            target,
++            waited,
++            first,
++            seen,
++            ..
++        } = &mut self.state
++        else {
++            return Step::Discard;
++        };
++        *seen += 1;
++        *waited += 1;
++        let applied = applied(meta, *target);
++        if !applied && *waited <= BURST_APPLY_MAX {
++            return Step::Discard;
++        }
++        self.last_still = Some(StillReport {
++            frames: *seen,
++            elapsed: now.saturating_duration_since(*first),
++            settled: applied,
++            meta: meta.clone(),
++        });
+         self.state = State::Restoring;
+         Step::KeepAndRestore(self.locked.clone())
+     }
+ 
+     /// A still-stream frame while a burst locks or keeps its frames.
+     fn on_burst_frame(&mut self, meta: &FrameMeta, now: Instant) -> Step {
+-        let near = |got: Option<f64>, want: f64| {
+-            got.is_some_and(|g| want > 0.0 && ((g - want) / want).abs() <= BURST_WITHIN)
+-        };
+-        let applied = |target: (i32, f32)| {
+-            near(meta.exposure_us.map(f64::from), target.0 as f64)
+-                && near(meta.analog_gain.map(f64::from), target.1 as f64)
+-        };
++        let applied = |target: (i32, f32)| applied(meta, target);
+         match &mut self.state {
+             State::BurstApply {
+                 spec,
+@@ -492,7 +599,9 @@ impl CaptureController {
+     pub fn tick(&mut self, last: Option<&FrameMeta>, now: Instant) -> Step {
+         match self.state {
+             State::WaitFocus { deadline } if now >= deadline => self.go_still(last, now),
+-            State::Still { deadline, .. } if now >= deadline => {
++            State::Still { deadline, .. } | State::ShortApply { deadline, .. }
++                if now >= deadline =>
++            {
+                 self.state = State::Restoring;
+                 Step::Fail("the still frame didn't arrive".into())
+             }
+@@ -858,6 +967,90 @@ mod tests {
+         assert!(!c.is_busy());
+     }
+ 
++    const SHORT: ShortSpec = ShortSpec {
++        shutter_us: 10_000,
++        max_gain: 16.0,
++    };
++
++    #[test]
++    fn a_short_still_trades_shutter_for_gain() {
++        let (t, g) = SHORT.exposure(33_000, 2.75).unwrap();
++        assert_eq!(t, 10_000);
++        assert!((g - 9.075).abs() < 0.001, "{g}");
++        // The gain's limit holds the shutter back.
++        let (t, g) = SHORT.exposure(33_000, 8.0).unwrap();
++        assert_eq!((t, g), (16_500, 16.0));
++        // Bright enough, too dark, or hardly shorter: leave it alone.
++        assert_eq!(SHORT.exposure(5_000, 1.0), None);
++        assert_eq!(SHORT.exposure(10_500, 1.0), None);
++        assert_eq!(SHORT.exposure(33_000, 16.0), None);
++        assert_eq!(SHORT.exposure(33_000, 30.0), None);
++    }
++
++    /// Settles a short still at 33 ms, gain 2, and gives its lock.
++    fn short_still(c: &mut CaptureController, t0: Instant) -> Controls {
++        c.begin(Mode::Short(SHORT), false, Some(&settled(33_000, 2.0)), t0);
++        for _ in 0..MIN_DISCARD {
++            assert_eq!(c.on_still_frame(&settled(33_000, 2.0), t0), Step::Discard);
++        }
++        match c.on_still_frame(&settled(33_000, 2.0), t0) {
++            Step::Apply(controls) => controls,
++            other => panic!("{other:?}"),
++        }
++    }
++
++    #[test]
++    fn a_short_still_keeps_the_first_frame_at_its_shutter() {
++        let t0 = Instant::now();
++        let mut c = CaptureController::new();
++        let lock = short_still(&mut c, t0);
++        assert_eq!(lock.exposure_us, Some(10_000));
++        assert_eq!(lock.analog_gain, Some(6.6));
++        assert!(c.wants_still_stream());
++        assert_eq!(c.burst(), None, "one processed frame, not a merge");
++        assert_eq!(c.on_still_frame(&settled(33_000, 2.0), t0), Step::Discard);
++        match c.on_still_frame(&settled(10_000, 6.6), t0) {
++            Step::KeepAndRestore(restore) => {
++                assert_eq!(restore.exposure_us, Some(33_000), "the preview's own")
++            }
++            other => panic!("{other:?}"),
++        }
++        assert!(c.last_still().unwrap().settled);
++        assert_eq!(
++            c.on_preview_frame(&settled(33_000, 2.0), t0),
++            Step::Unlock,
++            "the lock must not stay on the preview"
++        );
++        assert!(!c.is_busy());
++    }
++
++    #[test]
++    fn a_short_still_never_costs_the_photo() {
++        // A camera that ignores the shutter: the photo comes as it is.
++        let t0 = Instant::now();
++        let mut c = CaptureController::new();
++        short_still(&mut c, t0);
++        for _ in 0..BURST_APPLY_MAX {
++            assert_eq!(c.on_still_frame(&settled(33_000, 2.0), t0), Step::Discard);
++        }
++        assert!(matches!(
++            c.on_still_frame(&settled(33_000, 2.0), t0),
++            Step::KeepAndRestore(_)
++        ));
++        assert!(!c.last_still().unwrap().settled);
++        // In bright light nothing is locked, and nothing unlocked after.
++        let mut c = CaptureController::new();
++        c.begin(Mode::Short(SHORT), false, Some(&settled(2_000, 1.0)), t0);
++        for _ in 0..MIN_DISCARD {
++            c.on_still_frame(&settled(2_000, 1.0), t0);
++        }
++        assert!(matches!(
++            c.on_still_frame(&settled(2_000, 1.0), t0),
++            Step::KeepAndRestore(_)
++        ));
++        assert_eq!(c.on_preview_frame(&settled(2_000, 1.0), t0), Step::Nothing);
++    }
++
+     #[test]
+     fn a_burst_gives_up_when_the_camera_ignores_its_exposure() {
+         let t0 = Instant::now();
+diff --git a/crates/omacam-core/src/controller.rs b/crates/omacam-core/src/controller.rs
+index 39fc0c8..9ffd685 100644
+--- a/crates/omacam-core/src/controller.rs
++++ b/crates/omacam-core/src/controller.rs
+@@ -43,6 +43,8 @@ pub struct Options {
+     /// Merge Night and HDR bursts from the raw frames, where the camera
+     /// gives them; otherwise from the processed ones.
+     pub raw_merge: bool,
++    /// Single stills use the lens's shorter shutter, if the table has one.
++    pub fast_shutter: bool,
+ }
+ 
+ impl Default for Options {
+@@ -56,6 +58,7 @@ impl Default for Options {
+             low_light: true,
+             video_fps: 30,
+             raw_merge: true,
++            fast_shutter: true,
+         }
+     }
+ }
+@@ -627,6 +630,11 @@ impl Controller {
+         self.opts.tap_to_focus = on;
+     }
+ 
++    /// Change whether stills use the lens's shorter shutter (a setting).
++    pub fn set_fast_shutter(&mut self, on: bool) {
++        self.opts.fast_shutter = on;
++    }
++
+     /// Change the photo mode (a setting).
+     pub fn set_capture_mode(&mut self, mode: capture::Mode) {
+         self.opts.capture_mode = mode;
+@@ -1002,7 +1010,20 @@ impl Controller {
+         let mode = if same_mode {
+             capture::Mode::Quick
+         } else {
+-            self.opts.capture_mode
++            match (self.opts.capture_mode, l.short_still) {
++                // Not over the owner's own shutter or gain (Pro).
++                (capture::Mode::Full, Some(short)) if self.opts.fast_shutter => {
++                    let set = self.exposure.effective(&l.caps);
++                    let auto = !matches!(set.shutter, Setting::Manual(_))
++                        && !matches!(set.gain, Setting::Manual(_));
++                    if auto {
++                        capture::Mode::Short(short)
++                    } else {
++                        capture::Mode::Full
++                    }
++                }
++                (mode, _) => mode,
++            }
+         };
+         let meta = self.last_meta.as_ref().map(|(_, m)| m);
+         let step = self.capture.begin(mode, autofocus, meta, now);
+diff --git a/crates/omacam-core/src/lens.rs b/crates/omacam-core/src/lens.rs
+index 20387da..e2699f1 100644
+--- a/crates/omacam-core/src/lens.rs
++++ b/crates/omacam-core/src/lens.rs
+@@ -73,6 +73,9 @@ pub struct Lens {
+     /// than the lens's other modes and the other lenses: see
+     /// [`Lens::shown_coverage`].
+     pub true_framing: bool,
++    /// Stills with a shorter shutter, for a mode whose small pixels show
++    /// hand shake (`still_shutter_us` and `still_max_gain` in the table).
++    pub short_still: Option<crate::capture::ShortSpec>,
+ }
+ 
+ /// The share of a still mode's field of view that a preview mode shows,
+@@ -159,8 +162,15 @@ struct LensEntry {
+     axis: Option<[f64; 2]>,
+     #[serde(default)]
+     true_framing: bool,
++    /// The shutter to aim for in stills, microseconds, and the most analog
++    /// gain to pay for it (see [`Lens::short_still`]).
++    still_shutter_us: Option<u32>,
++    still_max_gain: Option<f32>,
+ }
+ 
++/// The most gain a shorter shutter may cost when the table doesn't say.
++const DEFAULT_STILL_MAX_GAIN: f32 = 8.0;
++
+ #[derive(Debug, thiserror::Error)]
+ pub enum TableError {
+     #[error("lens table: {0}")]
+@@ -285,6 +295,10 @@ impl TableSpec {
+                     }),
+                     axis: e.axis.map(|[a, b]| (a, b)).unwrap_or((0.5, 0.5)),
+                     true_framing: e.true_framing,
++                    short_still: e.still_shutter_us.map(|us| crate::capture::ShortSpec {
++                        shutter_us: us.min(i32::MAX as u32) as i32,
++                        max_gain: e.still_max_gain.unwrap_or(DEFAULT_STILL_MAX_GAIN),
++                    }),
+                 });
+             }
+         }
+@@ -320,6 +334,7 @@ impl TableSpec {
+                 coverage: (1.0, 1.0),
+                 axis: (0.5, 0.5),
+                 true_framing: false,
++                short_still: None,
+             });
+         }
+         LensTable {
+diff --git a/crates/omacam/src/app.rs b/crates/omacam/src/app.rs
+index 177889e..64151b2 100644
+--- a/crates/omacam/src/app.rs
++++ b/crates/omacam/src/app.rs
+@@ -1143,6 +1143,7 @@ impl App {
+                     capture_mode: self.capture_mode(),
+                     transfer_exposure: self.cli.exposure_hints,
+                     tap_to_focus: self.settings.borrow().tap_to_focus,
++                    fast_shutter: self.settings.borrow().fast_shutter,
+                     low_light: self.settings.borrow().low_light,
+                     video_fps: self.settings.borrow().video_fps,
+                     raw_merge: !self.cli.no_raw_merge,
+@@ -2579,6 +2580,7 @@ impl App {
+                 a.error(&format!("Settings not saved: {e}"));
+             }
+             a.with_controller(|c| c.set_tap_to_focus(s.tap_to_focus));
++            a.with_controller(|c| c.set_fast_shutter(s.fast_shutter));
+             let now = Instant::now();
+             let out = a.with_controller(|c| {
+                 let mut out = c.set_low_light(s.low_light, now);
+diff --git a/crates/omacam/src/prefs.rs b/crates/omacam/src/prefs.rs
+index 67943ea..bf33008 100644
+--- a/crates/omacam/src/prefs.rs
++++ b/crates/omacam/src/prefs.rs
+@@ -160,6 +160,14 @@ pub fn dialog(
+         &on_change,
+         |s, v| s.grid = v,
+     ));
++    taking.add(&switch(
++        "Less hand shake",
++        "A faster shutter where this phone has one set, with more grain in dim light",
++        s.fast_shutter,
++        &state,
++        &on_change,
++        |s, v| s.fast_shutter = v,
++    ));
+     taking.add(&later("Level", "Coming later"));
+     taking.add(&switch(
+         "Shutter sound",
+diff --git a/crates/omacam/src/settings.rs b/crates/omacam/src/settings.rs
+index eec8ccc..555f892 100644
+--- a/crates/omacam/src/settings.rs
++++ b/crates/omacam/src/settings.rs
+@@ -205,6 +205,8 @@ pub struct Settings {
+     /// Volume keys take a photo while the camera has focus.
+     pub volume_shutter: bool,
+     pub tap_to_focus: bool,
++    /// Photos use a shorter shutter where the lens table gives one.
++    pub fast_shutter: bool,
+     pub debug_overlay: bool,
+     pub video_resolution: VideoResolution,
+     /// Keep the Pro panel's manual values across launches (off: every
+@@ -235,6 +237,7 @@ impl Default for Settings {
+             save_dir: None,
+             volume_shutter: true,
+             tap_to_focus: true,
++            fast_shutter: true,
+             debug_overlay: false,
+             video_resolution: VideoResolution::FullHd,
+             keep_pro: false,
+@@ -368,6 +371,7 @@ mod tests {
+             save_dir: Some("/tmp/x".into()),
+             volume_shutter: false,
+             tap_to_focus: false,
++            fast_shutter: false,
+             debug_overlay: true,
+             video_resolution: VideoResolution::Hd,
+             keep_pro: true,

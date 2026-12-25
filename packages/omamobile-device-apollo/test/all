@@ -130,15 +130,20 @@ assert m["still"] == [6000, 4500] and m["preview"] == [2992, 2244]
 assert all(l[k][1] % 4 == 0 for l in t for k in ("preview", "still"))
 assert m["still_shutter_us"] == 10000 and m["still_max_gain"] == 16.0
 assert m["full"] == {"size": [12032, 9024], "light": 2.0, "max_gain": 16.0}
+assert m["video60"] == {"mode": [1920, 1080], "size": [1912, 1080]}
 assert not any("full" in l for l in t if l is not m)
 P
 # that size needs the sensor's large modes, and the shutter our camera app
 grep -qx 'options s5khmx extra_modes=1 full_mode=1' modprobe.d/omamobile-apollo.conf
-grep -q "'omacam<0.3.3-4'" PKGBUILD
+grep -q "'omacam<0.3.3-6'" PKGBUILD
 grep -q '^+    full: Option<FullEntry>,' ../omacam/0003-*.patch
 # the full mode is the driver's, and only raw streams are offered it
 grep -q '12032' ../../device/apollo/kernel/0040-*.patch
 grep -q '^+module_param(full_mode, bool' ../../device/apollo/kernel/0040-*.patch
+# 60 fps video: the sensor's mode, its rate in the device tree, 30 fps unasked
+grep -q 'vts_min = 1220' ../../device/apollo/kernel/0043-*.patch
+grep -q '603114035 748800000' ../../device/apollo/kernel/sm8250-xiaomi-apollo.dts
+grep -q '^+    video60: Option<Video60Entry>,' ../omacam/0006-*.patch
 grep -q 'kMaxSoftIspWidth = 8192' ../libcamera/0063-*.patch
 grep -q 'still_shutter_us' ../omacam/0001-*.patch
 grep -q '^+    Macro,' ../omacam/0002-*.patch

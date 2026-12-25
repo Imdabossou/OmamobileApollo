@@ -1,0 +1,367 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] A lens's own mode for 60 fps video
+
+A main camera's 4:3 preview mode may be too slow for 60 fps where the sensor
+has a faster one for video. The lens table names it (`video60`, the sensor's
+mode and the size to stream), and it is used where the camera has it: the
+preview restarts into it in video mode at 60 fps, and out of it for anything
+else. It is 16:9 like the video, so the screen shows just what is recorded.
+
+diff --git a/crates/omacam-core/src/controller.rs b/crates/omacam-core/src/controller.rs
+index 7008ba8..0b57e34 100644
+--- a/crates/omacam-core/src/controller.rs
++++ b/crates/omacam-core/src/controller.rs
+@@ -403,12 +403,21 @@ impl Controller {
+         }
+     }
+ 
+-    /// The streaming camera's mode allows 60 fps.
++    /// The streaming camera's mode allows 60 fps, or it has one that does.
+     fn can_60fps(&self) -> bool {
+-        self.switch
+-            .streaming()
+-            .and_then(|(_, t)| self.max_fps.get(&t.camera))
+-            .is_some_and(|&f| f >= 59.0)
++        self.switch.streaming().is_some_and(|(_, t)| {
++            self.max_fps.get(&t.camera).is_some_and(|&f| f >= 59.0)
++                || self
++                    .table
++                    .lenses()
++                    .get(t.lens)
++                    .is_some_and(|l| l.video60.is_some())
++        })
++    }
++
++    /// The preview of `lens` runs in its own mode for 60 fps video.
++    fn wants_video60(&self, lens: &crate::lens::Lens) -> bool {
++        self.mode == Mode::Video && self.opts.video_fps >= 60 && lens.video60.is_some()
+     }
+ 
+     /// The frame duration to ask of a stream of `camera`, microseconds:
+@@ -506,7 +515,13 @@ impl Controller {
+         let settings = self.exposure.effective(&lens.caps);
+         target.controls.af_continuous = lens.autofocus && settings.lens.is_auto();
+         target.controls.settings = Some(settings);
+-        target.controls.frame_duration_us = self.frame_duration_for(&lens.id, purpose);
++        target.video60 = purpose == Purpose::Preview && self.wants_video60(lens);
++        target.controls.frame_duration_us = if target.video60 {
++            // Known without the mode's report, which the last mode left.
++            Some(16_667)
++        } else {
++            self.frame_duration_for(&lens.id, purpose)
++        };
+         if self.opts.transfer_exposure {
+             if let Some((from, meta)) = &self.last_meta {
+                 let from_lens = self.table.get(*from);
+@@ -538,7 +553,7 @@ impl Controller {
+                 let stream = match target.purpose {
+                     Purpose::Preview => StreamRequest {
+                         purpose: Purpose::Preview,
+-                        size: lens.preview,
++                        size: lens.video60.filter(|_| target.video60).or(lens.preview),
+                         buffers: self.opts.preview_buffers,
+                         fallbacks: Vec::new(),
+                         raw: false,
+@@ -678,26 +693,40 @@ impl Controller {
+ 
+     /// Photo or video. Ignored while recording or taking a photo. Video
+     /// mode may run the camera faster (60 fps).
+-    pub fn set_mode(&mut self, mode: Mode) -> Vec<Output> {
++    pub fn set_mode(&mut self, mode: Mode, now: Instant) -> Vec<Output> {
+         let mut out = Vec::new();
+         if !self.recording && !self.capture.is_busy() && self.mode != mode {
+             self.mode = mode;
+-            self.push_frame_rate(&mut out);
++            self.push_frame_rate(now, &mut out);
+         }
+         out
+     }
+ 
+     /// The video frame rate setting (30 or 60). Ignored while recording.
+-    pub fn set_video_fps(&mut self, fps: u32) -> Vec<Output> {
++    pub fn set_video_fps(&mut self, fps: u32, now: Instant) -> Vec<Output> {
+         let mut out = Vec::new();
+         if !self.recording && self.opts.video_fps != fps {
+             self.opts.video_fps = fps;
+-            self.push_frame_rate(&mut out);
++            self.push_frame_rate(now, &mut out);
+         }
+         out
+     }
+ 
+-    fn push_frame_rate(&self, out: &mut Vec<Output>) {
++    /// Bring the preview to the wanted frame rate: in another mode of the
++    /// camera where it has one for that, else by its frame duration.
++    fn push_frame_rate(&mut self, now: Instant, out: &mut Vec<Output>) {
++        let other_mode = self.switch.wanted().is_some_and(|t| {
++            t.purpose == Purpose::Preview
++                && self
++                    .table
++                    .lenses()
++                    .get(t.lens)
++                    .is_some_and(|l| t.video60 != self.wants_video60(l))
++        });
++        if other_mode {
++            self.request_preview(now, out);
++            return;
++        }
+         let Some((generation, lens)) = self.preview_lens() else {
+             return;
+         };
+@@ -1735,10 +1764,10 @@ mirror = true
+         assert_eq!(c.recording_source().as_deref(), Some("main"));
+         c.set_recording(true);
+         assert!(!c.view().recording, "only in video mode");
+-        c.set_mode(Mode::Video);
++        c.set_mode(Mode::Video, now);
+         c.set_recording(true);
+         assert!(c.view().recording);
+-        c.set_mode(Mode::Photo);
++        c.set_mode(Mode::Photo, now);
+         assert_eq!(c.view().mode, Mode::Video, "no mode change mid-recording");
+         // The zoom picks lenses as ever: the recorder follows the camera.
+         let (g, cam, _) = start_of(&c.set_zoom(6.0, ZoomSource::Preset, now));
+@@ -1872,8 +1901,8 @@ mirror = true
+         c.on_event(started(g, "main"), now);
+         c.on_event(frame(g, "main", 10_000), now);
+         assert!(!c.view().can_60fps);
+-        assert!(commands(&c.set_mode(Mode::Video)).is_empty());
+-        c.set_mode(Mode::Photo);
++        assert!(commands(&c.set_mode(Mode::Video, now)).is_empty());
++        c.set_mode(Mode::Photo, now);
+         // A mode that reaches 60 fps.
+         let (g, _, _) = start_of(&c.set_zoom(0.5, ZoomSource::Preset, now));
+         let mut e = started(g, "uw");
+@@ -1887,10 +1916,55 @@ mirror = true
+             [Command::SetControls { controls, .. }] => controls.frame_duration_us,
+             other => panic!("{other:?}"),
+         };
+-        assert_eq!(duration(&c.set_mode(Mode::Video)), Some(16_667));
+-        assert_eq!(duration(&c.set_video_fps(30)), Some(33_333));
+-        assert_eq!(duration(&c.set_video_fps(60)), Some(16_667));
+-        assert_eq!(duration(&c.set_mode(Mode::Photo)), Some(33_333));
++        assert_eq!(duration(&c.set_mode(Mode::Video, now)), Some(16_667));
++        assert_eq!(duration(&c.set_video_fps(30, now)), Some(33_333));
++        assert_eq!(duration(&c.set_video_fps(60, now)), Some(16_667));
++        assert_eq!(duration(&c.set_mode(Mode::Photo, now)), Some(33_333));
++    }
++
++    #[test]
++    fn a_lens_with_its_own_60_fps_mode_restarts_into_it() {
++        let now = Instant::now();
++        let spec = TableSpec::parse(
++            "[[lens]]\nrole = \"main\"\nid = \"main\"\nzoom = 1.0\npreview = [2992, 2244]\n\
++             video60 = { mode = [1920, 1080], size = [1912, 1080] }\n",
++        )
++        .unwrap();
++        let cams = vec![CameraInfo {
++            id: "main".into(),
++            raw_sizes: vec![Size::new(1920, 1080)],
++            ..CameraInfo::default()
++        }];
++        let mut c = Controller::new(&spec, &cams, Options::default());
++        open(&mut c, now);
++        assert!(c.view().can_60fps);
++        let start = |out: &[Output]| {
++            commands(out)
++                .iter()
++                .find_map(|c| match c {
++                    Command::Start {
++                        generation,
++                        stream,
++                        controls,
++                        ..
++                    } => Some((*generation, stream.size, controls.frame_duration_us)),
++                    _ => None,
++                })
++                .expect("a start")
++        };
++        // Video at 30 fps keeps the preview's mode.
++        assert!(commands(&c.set_mode(Mode::Video, now)).is_empty());
++        let (g, size, d) = start(&c.set_video_fps(60, now));
++        assert_eq!((size, d), (Some(Size::new(1912, 1080)), Some(16_667)));
++        let mut e = started(g, "main");
++        if let Event::Started { max_fps, .. } = &mut e {
++            *max_fps = Some(120.0);
++        }
++        c.on_event(e, now);
++        c.on_event(frame(g, "main", 10_000), now);
++        // Photos have the whole picture back.
++        let (_, size, d) = start(&c.set_mode(Mode::Photo, now));
++        assert_eq!((size, d), (Some(Size::new(2992, 2244)), Some(33_333)));
+     }
+ 
+     #[test]
+@@ -1908,7 +1982,7 @@ mirror = true
+         }
+         let mut c = Controller::new(&spec(), &cams, Options::default());
+         open(&mut c, now);
+-        c.set_mode(Mode::Video);
++        c.set_mode(Mode::Video, now);
+         match commands(&c.tap(0.5, 0.5, None, now)).as_slice() {
+             [Command::SetControls { controls, .. }] => {
+                 assert!(controls.af_continuous);
+diff --git a/crates/omacam-core/src/lens.rs b/crates/omacam-core/src/lens.rs
+index e63abce..ff15a4d 100644
+--- a/crates/omacam-core/src/lens.rs
++++ b/crates/omacam-core/src/lens.rs
+@@ -91,6 +91,11 @@ pub struct Lens {
+     /// The sensor's full mode, every pixel on its own (`full` in the
+     /// table), where the camera has it.
+     pub full: Option<(Size, crate::capture::FullSpec)>,
++    /// What to stream for 60 fps video where the preview's mode is too slow
++    /// for it (`video60` in the table), where the camera has the mode. It's
++    /// 16:9, as the video is, and fills the view: the picture on the screen
++    /// is then just what is recorded.
++    pub video60: Option<Size>,
+ }
+ 
+ /// The share of a still mode's field of view that a preview mode shows,
+@@ -183,6 +188,17 @@ struct LensEntry {
+     still_max_gain: Option<f32>,
+     /// The sensor's full mode (see [`Lens::full`]).
+     full: Option<FullEntry>,
++    /// The mode for 60 fps video (see [`Lens::video60`]).
++    video60: Option<Video60Entry>,
++}
++
++#[derive(Debug, Clone, Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Video60Entry {
++    /// The sensor's mode, which the camera must have.
++    mode: [u32; 2],
++    /// The size to stream of it: a little is lost at the edges.
++    size: [u32; 2],
+ }
+ 
+ #[derive(Debug, Clone, Deserialize)]
+@@ -276,6 +292,14 @@ impl TableSpec {
+                     )));
+                 }
+             }
++            if let Some(v) = &e.video60 {
++                if v.size.contains(&0) || v.size[0] > v.mode[0] || v.size[1] > v.mode[1] {
++                    return Err(TableError::Invalid(format!(
++                        "{}: the 60 fps size must fit its mode",
++                        e.id
++                    )));
++                }
++            }
+             if let Some(r) = e.rotation {
+                 if r % 90 != 0 || r >= 360 {
+                     return Err(TableError::Invalid(format!(
+@@ -362,6 +386,11 @@ impl TableSpec {
+                         };
+                         cam.raw_sizes.contains(&size).then_some((size, spec))
+                     }),
++                    video60: e.video60.as_ref().and_then(|v| {
++                        cam.raw_sizes
++                            .contains(&Size::new(v.mode[0], v.mode[1]))
++                            .then_some(Size::new(v.size[0], v.size[1]))
++                    }),
+                 });
+             }
+         }
+@@ -399,6 +428,7 @@ impl TableSpec {
+                 true_framing: false,
+                 short_still: None,
+                 full: None,
++                video60: None,
+             });
+         }
+         LensTable {
+@@ -688,4 +718,20 @@ mod tests {
+         );
+         assert!(TableSpec::parse(&text.replace("12032", "12030")).is_err());
+     }
++
++    #[test]
++    fn the_60_fps_mode_needs_a_camera_that_has_it() {
++        let text = "[[lens]]\nrole = \"main\"\nid = \"main\"\nzoom = 1.0\n\
++                    video60 = { mode = [1920, 1080], size = [1912, 1080] }\n";
++        let spec = TableSpec::parse(text).unwrap();
++        let mut cam = CameraInfo {
++            id: "main".into(),
++            ..CameraInfo::default()
++        };
++        assert!(spec.resolve(&[cam.clone()]).get(0).video60.is_none());
++        cam.raw_sizes = vec![Size::new(1920, 1080)];
++        let size = spec.resolve(&[cam]).get(0).video60;
++        assert_eq!(size, Some(Size::new(1912, 1080)));
++        assert!(TableSpec::parse(&text.replace("1912", "1928")).is_err());
++    }
+ }
+diff --git a/crates/omacam-core/src/switch.rs b/crates/omacam-core/src/switch.rs
+index 54f3543..2129f0b 100644
+--- a/crates/omacam-core/src/switch.rs
++++ b/crates/omacam-core/src/switch.rs
+@@ -24,6 +24,9 @@ pub struct Target {
+     /// lens table's indices change when cameras come and go.
+     pub camera: String,
+     pub purpose: Purpose,
++    /// The camera's own mode for 60 fps video (`video60` in the lens table),
++    /// not its usual preview.
++    pub video60: bool,
+     /// Start values (exposure hints, autofocus mode). Not part of identity.
+     pub controls: Controls,
+ }
+@@ -34,12 +37,15 @@ impl Target {
+             lens,
+             camera: format!("lens{lens}"),
+             purpose,
++            video60: false,
+             controls: Controls::default(),
+         }
+     }
+ 
+     fn same_stream(&self, other: &Target) -> bool {
+-        self.camera == other.camera && self.purpose == other.purpose
++        self.camera == other.camera
++            && self.purpose == other.purpose
++            && self.video60 == other.video60
+     }
+ }
+ 
+diff --git a/crates/omacam/src/app.rs b/crates/omacam/src/app.rs
+index 09996f9..3b85d0a 100644
+--- a/crates/omacam/src/app.rs
++++ b/crates/omacam/src/app.rs
+@@ -350,7 +350,10 @@ impl RecLink {
+             );
+             shift = omacam_core::framing::upright_to_frame_vector(up, lens.rotation, lens.mirror);
+         }
+-        if let Err(e) = self.tap.push_shifted(pixels, shift, frame.meta.timestamp_ns) {
++        if let Err(e) = self
++            .tap
++            .push_shifted(pixels, shift, frame.meta.timestamp_ns)
++        {
+             tracing::warn!(error = %e, "frame not recorded");
+         }
+     }
+@@ -814,7 +817,7 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+                 a.error(&format!("Settings not saved: {e}"));
+             }
+             *a.settings.borrow_mut() = s;
+-            if let Some(out) = a.with_controller(|c| c.set_video_fps(fps)) {
++            if let Some(out) = a.with_controller(|c| c.set_video_fps(fps, Instant::now())) {
+                 a.apply(out);
+             }
+         });
+@@ -2042,7 +2045,7 @@ impl App {
+             } else {
+                 omacam_core::controller::Mode::Photo
+             };
+-            if let Some(out) = a.with_controller(|c| c.set_mode(mode)) {
++            if let Some(out) = a.with_controller(|c| c.set_mode(mode, Instant::now())) {
+                 a.apply(out);
+             }
+             a.refresh();
+@@ -2796,7 +2799,7 @@ impl App {
+             let now = Instant::now();
+             let out = a.with_controller(|c| {
+                 let mut out = c.set_low_light(s.low_light, now);
+-                out.extend(c.set_video_fps(s.video_fps));
++                out.extend(c.set_video_fps(s.video_fps, now));
+                 out
+             });
+             if let Some(out) = out {

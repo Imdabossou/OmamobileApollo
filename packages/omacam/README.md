@@ -21,6 +21,7 @@ It lives in its own repository, [github.com/omamobile/omacam](https://github.com
   camera's button, `0003` a sensor's full mode (108 MP on the Mi 10T Pro)
   behind a button, developed by the app, and lens shading in raw merges, `0004`
   video by a V4L2 encoder and frames at the camera's own pace, `0005` a lamp
-  for photos (off, auto, on).
+  for photos (off, auto, on), `0006` a lens's own sensor mode for 60 fps video
+  (`video60` in the lens table).
   `cargo run --release -p omacam-merge --example tetra_bench 2048 1536` times
   the developing.

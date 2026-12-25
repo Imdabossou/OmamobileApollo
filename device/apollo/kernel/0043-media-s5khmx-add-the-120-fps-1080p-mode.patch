@@ -1,0 +1,308 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 18:00:00 +0000
+Subject: [PATCH] media: i2c: s5khmx: add the 120 fps 1080p mode
+
+The 4:3 preview mode stops at 30 fps, so 1080p60 video had no mode to come
+from. Add the stock software's 1080p one: 6x6 binned, 16:9, up to 120 fps,
+96 % of the picture's width. It comes with extra_modes, and only where the
+device tree lists its C-PHY rate, 748.8 MHz.
+
+Its default is 30 fps: software that asks for 1080p and nothing more gets the
+light of the other modes, and the shorter frames are there through VBLANK.
+
+Measured on the Mi 10T Pro: 120.06 fps.
+
+---
+--- a/drivers/media/i2c/s5khmx.c
++++ b/drivers/media/i2c/s5khmx.c
+@@ -39,7 +39,7 @@
+ #define S5KHMX_NATIVE_WIDTH		12048
+ #define S5KHMX_NATIVE_HEIGHT		9040
+ 
+-#define S5KHMX_NUM_MODES		5
++#define S5KHMX_NUM_MODES		6
+ 
+ /* Register map follows MIPI CCS, as on the other Samsung parts. */
+ #define S5KHMX_REG_CHIP_ID		CCI_REG16(0x0000)
+@@ -82,6 +82,7 @@
+  */
+ enum {
+ 	S5KHMX_LINK_FREQ_603MHZ,
++	S5KHMX_LINK_FREQ_749MHZ,
+ 	S5KHMX_LINK_FREQ_880MHZ,
+ 	S5KHMX_LINK_FREQ_1792MHZ,
+ 	S5KHMX_LINK_FREQ_1798MHZ,
+@@ -94,6 +95,7 @@
+  */
+ static const s64 s5khmx_link_freq_menu[] = {
+ 	[S5KHMX_LINK_FREQ_603MHZ] = 603114035,
++	[S5KHMX_LINK_FREQ_749MHZ] = 748800000,
+ 	[S5KHMX_LINK_FREQ_880MHZ] = 880000000,
+ 	[S5KHMX_LINK_FREQ_1792MHZ] = 1792000000,
+ 	[S5KHMX_LINK_FREQ_1798MHZ] = 1798400000,
+@@ -123,6 +125,7 @@
+ 	u32 height;
+ 	u32 hts;			/* Line length in pixels */
+ 	u32 vts;			/* Default frame length in lines */
++	u32 vts_min;			/* Shortest one, if not the default */
+ 	u64 pixel_rate;			/* Pixel array rate, in hts units */
+ 	u32 link_freq_idx;
+ 	bool extra;			/* Offered only with extra_modes=1 */
+@@ -1165,6 +1168,192 @@
+ 	{ CCI_REG16(0xf472), 0x0015 },
+ };
+ 
++/* 6x6 binned 16:9 window, up to 120 fps: the vendor's 1080p video mode. */
++static const struct cci_reg_sequence s5khmx_1920x1080_regs[] = {
++	{ CCI_REG16(0x6028), 0x2000 },
++	{ CCI_REG16(0x0136), 0x1300 },
++	{ CCI_REG16(0x013e), 0x00c8 },
++	{ CCI_REG16(0x0304), 0x0003 },
++	{ CCI_REG16(0x0306), 0x00dc },
++	{ CCI_REG16(0x030c), 0x0000 },
++	{ CCI_REG16(0x0302), 0x0003 },
++	{ CCI_REG16(0x0300), 0x0002 },
++	{ CCI_REG16(0x030e), 0x0002 },
++	{ CCI_REG16(0x0310), 0x009c },
++	{ CCI_REG16(0x0312), 0x0002 },
++	{ CCI_REG16(0x0308), 0x0008 },
++	{ CCI_REG16(0x030a), 0x0002 },
++	{ CCI_REG16(0x602a), 0x23be },
++	{ CCI_REG16(0x6f12), 0x0096 },
++	{ CCI_REG16(0x0344), 0x0108 },
++	{ CCI_REG16(0x0346), 0x04b8 },
++	{ CCI_REG16(0x0348), 0x2e07 },
++	{ CCI_REG16(0x034a), 0x1e97 },
++	{ CCI_REG16(0x0350), 0x0000 },
++	{ CCI_REG16(0x0352), 0x000c },
++	{ CCI_REG16(0x034c), 0x0780 },
++	{ CCI_REG16(0x034e), 0x0438 },
++	{ CCI_REG16(0x0900), 0x0126 },
++	{ CCI_REG16(0x0400), 0x1010 },
++	{ CCI_REG16(0x0404), 0x3000 },
++	{ CCI_REG16(0x0380), 0x0002 },
++	{ CCI_REG16(0x0382), 0x0002 },
++	{ CCI_REG16(0x0384), 0x0006 },
++	{ CCI_REG16(0x0386), 0x0006 },
++	{ CCI_REG16(0x602a), 0x38e6 },
++	{ CCI_REG16(0x6f12), 0x0108 },
++	{ CCI_REG16(0x6f12), 0x0200 },
++	{ CCI_REG16(0x602a), 0x120e },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x602a), 0x1216 },
++	{ CCI_REG16(0x6f12), 0x0040 },
++	{ CCI_REG16(0x602a), 0x4630 },
++	{ CCI_REG16(0x6f12), 0x0100 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x0342), 0x1908 },
++	{ CCI_REG16(0x0340), 0x04c4 },
++	{ CCI_REG16(0x0114), 0x0200 },
++	{ CCI_REG16(0x0118), 0x0001 },
++	{ CCI_REG16(0x011c), 0x0101 },
++	{ CCI_REG16(0x081c), 0x000c },
++	{ CCI_REG16(0x081e), 0x0c00 },
++	{ CCI_REG16(0x602a), 0x127a },
++	{ CCI_REG16(0x6f12), 0x0300 },
++	{ CCI_REG16(0x602a), 0x1f2e },
++	{ CCI_REG16(0x6f12), 0x0020 },
++	{ CCI_REG16(0x6f12), 0x0101 },
++	{ CCI_REG16(0x602a), 0x39a2 },
++	{ CCI_REG16(0x6f12), 0x0002 },
++	{ CCI_REG16(0x602a), 0x3902 },
++	{ CCI_REG16(0x6f12), 0x0101 },
++	{ CCI_REG16(0x0d00), 0x0001 },
++	{ CCI_REG16(0x0d02), 0x0001 },
++	{ CCI_REG16(0x0d04), 0x0102 },
++	{ CCI_REG16(0x602a), 0x4afe },
++	{ CCI_REG16(0x6f12), 0x0001 },
++	{ CCI_REG16(0x602a), 0x4310 },
++	{ CCI_REG16(0x6f12), 0x0004 },
++	{ CCI_REG16(0x6f12), 0x1004 },
++	{ CCI_REG16(0x6f12), 0x0100 },
++	{ CCI_REG16(0x602a), 0x4318 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x602a), 0x4396 },
++	{ CCI_REG16(0x6f12), 0x0007 },
++	{ CCI_REG16(0x602a), 0x43c0 },
++	{ CCI_REG16(0x6f12), 0x0108 },
++	{ CCI_REG16(0x602a), 0x434e },
++	{ CCI_REG16(0x6f12), 0x0202 },
++	{ CCI_REG16(0x6f12), 0x0302 },
++	{ CCI_REG16(0x602a), 0x2920 },
++	{ CCI_REG16(0x6f12), 0x03c0 },
++	{ CCI_REG16(0x6f12), 0x03c8 },
++	{ CCI_REG16(0x6f12), 0x06d0 },
++	{ CCI_REG16(0x6f12), 0x06d8 },
++	{ CCI_REG16(0x6f12), 0x03e0 },
++	{ CCI_REG16(0x6f12), 0x03e8 },
++	{ CCI_REG16(0x6f12), 0x06f0 },
++	{ CCI_REG16(0x6f12), 0x06f8 },
++	{ CCI_REG16(0x602a), 0x23ce },
++	{ CCI_REG16(0x6f12), 0x0094 },
++	{ CCI_REG16(0x602a), 0x275a },
++	{ CCI_REG16(0x6f12), 0x0900 },
++	{ CCI_REG16(0x602a), 0x44ec },
++	{ CCI_REG16(0x6f12), 0x0100 },
++	{ CCI_REG16(0x602a), 0x3e36 },
++	{ CCI_REG16(0x6f12), 0x0100 },
++	{ CCI_REG16(0x602a), 0x5dd0 },
++	{ CCI_REG16(0x6f12), 0x8318 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x831c },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x839e },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x83a2 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x8418 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x841c },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x602a), 0x5f60 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x602a), 0x5f66 },
++	{ CCI_REG16(0x6f12), 0x0006 },
++	{ CCI_REG16(0x602a), 0x44b2 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x602a), 0x44e4 },
++	{ CCI_REG16(0x6f12), 0x0400 },
++	{ CCI_REG16(0x6f12), 0x0400 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x602a), 0x44dc },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x602a), 0x43f2 },
++	{ CCI_REG16(0x6f12), 0x0123 },
++	{ CCI_REG16(0x602a), 0x43fa },
++	{ CCI_REG16(0x6f12), 0x3210 },
++	{ CCI_REG16(0x602a), 0x4412 },
++	{ CCI_REG16(0x6f12), 0x0123 },
++	{ CCI_REG16(0x602a), 0x441a },
++	{ CCI_REG16(0x6f12), 0x3210 },
++	{ CCI_REG16(0x602a), 0x3f82 },
++	{ CCI_REG16(0x6f12), 0x0100 },
++	{ CCI_REG16(0x602a), 0x3af0 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x3fff },
++	{ CCI_REG16(0x6f12), 0x3fff },
++	{ CCI_REG16(0x602a), 0x3972 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x3fff },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x6f12), 0x3fff },
++	{ CCI_REG16(0x0b08), 0x0101 },
++	{ CCI_REG16(0x602a), 0x3954 },
++	{ CCI_REG16(0x6f12), 0x0780 },
++	{ CCI_REG16(0x602a), 0x3958 },
++	{ CCI_REG16(0x6f12), 0x0438 },
++	{ CCI_REG16(0x602a), 0xba2c },
++	{ CCI_REG16(0x6f12), 0x0100 },
++	{ CCI_REG16(0x602a), 0xba42 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0x602a), 0xba30 },
++	{ CCI_REG16(0x6f12), 0xf880 },
++	{ CCI_REG16(0x6f12), 0xfd80 },
++	{ CCI_REG16(0x6028), 0x2001 },
++	{ CCI_REG16(0x602a), 0xe664 },
++	{ CCI_REG16(0x6f12), 0x0000 },
++	{ CCI_REG16(0xf472), 0x0010 },
++	{ CCI_REG16(0x6028), 0x2000 },
++	{ CCI_REG16(0x602a), 0x38e0 },
++	{ CCI_REG16(0x6f12), 0x0001 },
++};
++
+ static const struct cci_reg_sequence s5khmx_12032x9024_regs[] = {
+ 	{ CCI_REG16(0x6028), 0x2000 },
+ 	{ CCI_REG16(0x0136), 0x1300 },
+@@ -1412,6 +1601,23 @@
+ 		},
+ 	},
+ 	{
++		/* 6x6 binned 16:9 window, 30.02 fps; up to 120.07 on request */
++		.width = 1920,
++		.height = 1080,
++		.hts = 6408,
++		.vts = 4880,
++		.vts_min = 1220,
++		.pixel_rate = S5KHMX_PIXEL_RATE(220),
++		.link_freq_idx = S5KHMX_LINK_FREQ_749MHZ,
++		.extra = true,
++		/* x 0x0108-0x2e07, y 0x04b8-0x1e97, less 12 lines at each end */
++		.crop = { .left = 264, .top = 1280, .width = 11520, .height = 6480 },
++		.reg_list = {
++			.regs = s5khmx_1920x1080_regs,
++			.num_regs = ARRAY_SIZE(s5khmx_1920x1080_regs),
++		},
++	},
++	{
+ 		/* Every pixel of the array, 10.04 fps */
+ 		.width = 12032,
+ 		.height = 9024,
+@@ -1438,7 +1644,7 @@
+ static bool extra_modes;
+ module_param(extra_modes, bool, 0444);
+ MODULE_PARM_DESC(extra_modes,
+-		 "Offer the 27 Mpixel, 4K and 24 Mpixel crop modes (default: off)");
++		 "Offer the 27 Mpixel, 4K, 1080p and 24 Mpixel crop modes (default: off)");
+ 
+ /*
+  * A frame of the 108 Mpixel mode takes 136 MB as packed raw, and the colour
+@@ -1532,6 +1738,12 @@
+ 	.s_ctrl = s5khmx_set_ctrl,
+ };
+ 
++/* The least vertical blanking: the default, but for modes that go faster */
++static s64 s5khmx_vblank_min(const struct s5khmx_mode *mode)
++{
++	return (mode->vts_min ?: mode->vts) - mode->height;
++}
++
+ static int s5khmx_init_controls(struct s5khmx *s5khmx)
+ {
+ 	const struct s5khmx_mode *mode = s5khmx->mode;
+@@ -1575,7 +1787,8 @@
+ 
+ 	vblank = mode->vts - mode->height;
+ 	s5khmx->vblank = v4l2_ctrl_new_std(ctrl_hdlr, &s5khmx_ctrl_ops,
+-					   V4L2_CID_VBLANK, vblank,
++					   V4L2_CID_VBLANK,
++					   s5khmx_vblank_min(mode),
+ 					   S5KHMX_VTS_MAX - mode->height, 1,
+ 					   vblank);
+ 
+@@ -1746,7 +1959,7 @@
+ 	__v4l2_ctrl_modify_range(s5khmx->hblank, hblank, hblank, 1, hblank);
+ 
+ 	vblank = mode->vts - mode->height;
+-	__v4l2_ctrl_modify_range(s5khmx->vblank, vblank,
++	__v4l2_ctrl_modify_range(s5khmx->vblank, s5khmx_vblank_min(mode),
+ 				 S5KHMX_VTS_MAX - mode->height, 1, vblank);
+ 	__v4l2_ctrl_s_ctrl(s5khmx->vblank, vblank);
+ 

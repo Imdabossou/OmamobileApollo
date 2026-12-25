@@ -22,6 +22,9 @@ still_max_gain = 16.0
 # The button beside HDR: all 108 megapixels. A pixel there gives half the level
 # of the preview's at the same exposure (measured), so it gets twice the light.
 full = { size = [12032, 9024], light = 2.0, max_gain = 16.0 }
+# 60 fps video: the preview's mode stops at 30, this one makes 120. 16:9, a
+# twentieth narrower; the last 8 columns are for the GPU's neighbours.
+video60 = { mode = [1920, 1080], size = [1912, 1080] }
 autofocus = true
 
 [[lens]]

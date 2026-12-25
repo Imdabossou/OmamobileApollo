@@ -1,0 +1,47 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] avcodec/v4l2_m2m: 10-bit video as P010
+
+A decoder's driver reports P010 as its capture format once it has read the
+headers of a 10-bit video (HEVC Main 10, VP9 profile 2). The format was
+missing from the table, so the decoder went on without a pixel format and
+every frame it returned was refused. Its one buffer holds the two planes
+one after the other, as with NV12; frames also come out as DMA-BUFs.
+
+--- a/libavcodec/v4l2_buffers.c
++++ b/libavcodec/v4l2_buffers.c
+@@ -46,6 +46,7 @@
+  * which is libdrm's */
+ #define V4L2_DRM_FORMAT_NV12   MKTAG('N', 'V', '1', '2')
+ #define V4L2_DRM_FORMAT_NV21   MKTAG('N', 'V', '2', '1')
++#define V4L2_DRM_FORMAT_P010   MKTAG('P', '0', '1', '0')
+ #define V4L2_DRM_FORMAT_YUV420 MKTAG('Y', 'U', '1', '2')
+ #define V4L2_DRM_MOD_LINEAR    0
+ 
+@@ -356,6 +357,7 @@
+     switch (avbuf->context->av_pix_fmt) {
+     case AV_PIX_FMT_NV12:
+     case AV_PIX_FMT_NV21:
++    case AV_PIX_FMT_P010:
+         if (avbuf->num_planes > 1)
+             break;
+         frame->linesize[1] = avbuf->plane_info[0].bytesperline;
+@@ -383,6 +385,7 @@
+     switch (pix_fmt) {
+     case AV_PIX_FMT_NV12:    return V4L2_DRM_FORMAT_NV12;
+     case AV_PIX_FMT_NV21:    return V4L2_DRM_FORMAT_NV21;
++    case AV_PIX_FMT_P010:    return V4L2_DRM_FORMAT_P010;
+     case AV_PIX_FMT_YUV420P: return V4L2_DRM_FORMAT_YUV420;
+     default:                 return 0;
+     }
+--- a/libavcodec/v4l2_fmt.c
++++ b/libavcodec/v4l2_fmt.c
+@@ -62,6 +62,9 @@
+ #ifdef V4L2_PIX_FMT_Y16
+     { AV_FMT(GRAY16LE),    AV_CODEC(RAWVIDEO),    V4L2_FMT(Y16) },
+ #endif
++#ifdef V4L2_PIX_FMT_P010
++    { AV_FMT(P010),        AV_CODEC(RAWVIDEO),    V4L2_FMT(P010) },
++#endif
+ #ifdef V4L2_PIX_FMT_NV12M
+     { AV_FMT(NV12),        AV_CODEC(RAWVIDEO),    V4L2_FMT(NV12M) },
+ #endif

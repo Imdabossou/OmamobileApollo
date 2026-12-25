@@ -1,0 +1,148 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] avcodec/v4l2_m2m_dec: say that DMA-BUF frames are there
+
+mpv lists a decoder's outputs from its hw_configs and learns the software
+format of a DRM_PRIME frame from its hw_frames_ctx. The decoders had
+neither, so mpv only offered to copy each frame through uncached memory:
+4K stuttered. Give them both, as rkmppdec does.
+
+--- a/libavcodec/v4l2_buffers.c
++++ b/libavcodec/v4l2_buffers.c
+@@ -30,6 +30,7 @@
+ #include <poll.h>
+ #include "libavcodec/avcodec.h"
+ #include "libavutil/attributes.h"
++#include "libavutil/hwcontext.h"
+ #include "libavutil/imgutils.h"
+ #include "libavutil/pixdesc.h"
+ #include "libavutil/refstruct.h"
+@@ -464,16 +465,74 @@
+     return 0;
+ }
+ 
++/* a player learns the software format of a DMA-BUF from its frames context */
++static int v4l2_update_frames_ctx(V4L2m2mContext *s)
++{
++    V4L2Context *capture = &s->capture;
++    AVHWFramesContext *hwframes;
++    int ret;
++
++    if (s->frames_ref) {
++        hwframes = (AVHWFramesContext *)s->frames_ref->data;
++        if (hwframes->sw_format == capture->av_pix_fmt &&
++            hwframes->width == capture->width && hwframes->height == capture->height)
++            return 0;
++        av_buffer_unref(&s->frames_ref);
++    }
++
++    if (!s->device_ref) {
++        s->device_ref = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_DRM);
++        if (!s->device_ref)     /* built without libdrm: do without */
++            return 0;
++        /* there is no DRM device behind it, as in rkmppdec */
++        ((AVDRMDeviceContext *)((AVHWDeviceContext *)s->device_ref->data)->hwctx)->fd = -1;
++        ret = av_hwdevice_ctx_init(s->device_ref);
++        if (ret < 0) {
++            av_buffer_unref(&s->device_ref);
++            return ret;
++        }
++    }
++
++    s->frames_ref = av_hwframe_ctx_alloc(s->device_ref);
++    if (!s->frames_ref)
++        return AVERROR(ENOMEM);
++
++    hwframes = (AVHWFramesContext *)s->frames_ref->data;
++    hwframes->format    = AV_PIX_FMT_DRM_PRIME;
++    hwframes->sw_format = capture->av_pix_fmt;
++    hwframes->width     = capture->width;
++    hwframes->height    = capture->height;
++
++    ret = av_hwframe_ctx_init(s->frames_ref);
++    if (ret < 0)
++        av_buffer_unref(&s->frames_ref);
++
++    return ret;
++}
++
+ static int v4l2_buffer_buf_to_drmframe(AVFrame *frame, V4L2Buffer *avbuf)
+ {
++    V4L2m2mContext *s = buf_to_m2mctx(avbuf);
++    int ret;
++
+     frame->format = AV_PIX_FMT_DRM_PRIME;
+ 
+     for (int i = 0; i < avbuf->num_planes; i++) {
+-        int ret = v4l2_buf_to_bufref(avbuf, i, &frame->buf[i]);
++        ret = v4l2_buf_to_bufref(avbuf, i, &frame->buf[i]);
+         if (ret)
+             return ret;
+     }
+ 
++    /* the buffer goes back to the driver with the frame if this fails */
++    ret = v4l2_update_frames_ctx(s);
++    if (ret < 0)
++        return ret;
++    if (s->frames_ref) {
++        frame->hw_frames_ctx = av_buffer_ref(s->frames_ref);
++        if (!frame->hw_frames_ctx)
++            return AVERROR(ENOMEM);
++    }
++
+     frame->data[0] = (uint8_t *)&avbuf->drm_frame;
+ 
+     return 0;
+--- a/libavcodec/v4l2_m2m.c
++++ b/libavcodec/v4l2_m2m.c
+@@ -286,6 +286,8 @@
+ 
+     if (s->fd >= 0)
+         close(s->fd);
++    av_buffer_unref(&s->frames_ref);
++    av_buffer_unref(&s->device_ref);
+     av_frame_free(&s->frame);
+     av_packet_unref(&s->buf_pkt);
+ }
+--- a/libavcodec/v4l2_m2m.h
++++ b/libavcodec/v4l2_m2m.h
+@@ -61,6 +61,10 @@
+     /* the decoder hands out AV_PIX_FMT_DRM_PRIME frames */
+     int drm_prime;
+ 
++    /* what those frames say of themselves: the software format and the size */
++    AVBufferRef *device_ref;
++    AVBufferRef *frames_ref;
++
+     /* null frame/packet received */
+     int draining;
+     AVPacket buf_pkt;
+--- a/libavcodec/v4l2_m2m_dec.c
++++ b/libavcodec/v4l2_m2m_dec.c
+@@ -31,6 +31,7 @@
+ #include "libavcodec/avcodec.h"
+ #include "codec_internal.h"
+ #include "libavcodec/decode.h"
++#include "libavcodec/hwconfig.h"
+ 
+ #include "v4l2_context.h"
+ #include "v4l2_m2m.h"
+@@ -287,6 +288,11 @@
+     { NULL},
+ };
+ 
++static const AVCodecHWConfigInternal *const v4l2_m2m_hw_configs[] = {
++    HW_CONFIG_INTERNAL(DRM_PRIME),
++    NULL
++};
++
+ #define M2MDEC_CLASS(NAME) \
+     static const AVClass v4l2_m2m_ ## NAME ## _dec_class = { \
+         .class_name = #NAME "_v4l2m2m_decoder", \
+@@ -313,6 +319,7 @@
+         .caps_internal  = FF_CODEC_CAP_NOT_INIT_THREADSAFE | \
+                           FF_CODEC_CAP_INIT_CLEANUP, \
+         .p.wrapper_name = "v4l2m2m", \
++        .hw_configs     = v4l2_m2m_hw_configs, \
+     }
+ 
+ M2MDEC(h264,  "H.264", AV_CODEC_ID_H264,       "h264_mp4toannexb");

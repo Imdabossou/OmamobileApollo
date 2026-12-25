@@ -8,15 +8,22 @@ run on a real Mi 10T Pro since 24 December 2026.
 > **Don't rely on it for emergency calls.** None has been tried. Keep another
 > phone for that.
 
+> [!CAUTION]
+> **Versions up to 0.7.0 overcharge the battery.** Their kernel sets the charge
+> limit to 4.93 V instead of 4.48 V, and their images have been removed. If you
+> run one, stop charging the phone, switch it off, and check it for swelling.
+> Don't charge it again before the kernel has patch 0037
+> ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)).
+
 ## Where it stands
 
-**21 of 30 parts work** on the phone; the others say what is missing. Each row
+**20 of 30 parts work** on the phone; the others say what is missing. Each row
 links to the notes behind it. Parts with a command in the last column ship
 switched off: run it as root, one per boot, so a fault points at one thing.
 
 | Part | Status | Notes | Switch on |
 | --- | --- | --- | --- |
-| Boot | ✅ Works | Kernel 7.2, a community SM8250 tree with the apollo device tree and 36 patches. The phone has one set of boot partitions, so it replaces Android ([notes](device/apollo/NOTES.md#first-time-on-the-phone)) | |
+| Boot | ✅ Works | Kernel 7.2, a community SM8250 tree with the apollo device tree and 38 patches. The phone has one set of boot partitions, so it replaces Android ([notes](device/apollo/NOTES.md#first-time-on-the-phone)) | |
 | Storage | ✅ Works | UFS, behind the read-only partition guard; the Arch root on `userdata` ([notes](device/apollo/NOTES.md#storage-guard)) | |
 | Display | ✅ Works | 1080x2400 at 144 Hz, brightness, the bar laid out around the camera hole ([notes](device/apollo/NOTES.md#screen-scale)) | |
 | GPU | ✅ Works | Adreno 650, with Arch Linux ARM's Mesa | |
@@ -27,7 +34,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Wi-Fi hotspot | ❌ Not yet | It starts and guests join, but most get no address ([notes](device/apollo/NOTES.md#wi-fi-hotspot-starts-but-doesnt-work-yet-2026-12-25)) | |
 | Bluetooth | ✅ Works | Low Energy, aptX HD sound and headset calls' LC3-SWB, mSBC and CVSD, measured against a computer; not yet with real headphones ([notes](device/apollo/NOTES.md#bluetooth-on-the-phone-2026-12-25)) | |
 | Battery | ✅ Works | Level, a charge limit in Settings; set to power off cleanly at 3 % (not reached yet) ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
-| Charging | ✅ Works | About 1 A at 5 V ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
+| Charging | 🟡 Partly | About 1 A at 5 V. Up to 0.7.0 it went past the battery's limit; fixed in the source, not yet checked on the phone ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
 | Fast charging | 🧪 Not tested | 33 W through the charge pump, with a USB-PD PPS charger; never run ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | `apollo-fastcharge enable` |
 | Vibration | ✅ Works | AW8697, for typing and alerts ([notes](device/apollo/NOTES.md#vibration)) | `apollo-vibration enable` |
 | Torch | ✅ Works | The quick settings tile ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-camera enable` |

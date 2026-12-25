@@ -1,0 +1,259 @@
+# SPDX-License-Identifier: 0BSD
+#
+# Omamobile build of FFmpeg for phones whose video codec is a V4L2 stateful
+# decoder (the Xiaomi Mi 10T Pro's venus).
+#
+# Derived from Arch Linux ARM's ffmpeg PKGBUILD, 2:9.1-4, itself Arch Linux's
+# (https://gitlab.archlinux.org/archlinux/packaging/packages/ffmpeg, 0BSD).
+# Omamobile changes:
+#  - 0003-avcodec-v4l2_m2m_dec-*.patch: the V4L2 decoders hand out DMA-BUFs,
+#    can seek, lose no packets at the start, and keep the timestamps of a
+#    caller without a time base. Firefox needs all four (README.md). Drop it
+#    once FFmpeg ships the same.
+#  - 0004-avcodec-v4l2_buffers-*.patch: the V4L2 encoders take pictures the
+#    driver rounds up (3840x2160 crashed), and give them their own size.
+#  - the release tarball instead of a clone; aarch64 only.
+#  - pkgrel 4.1, above Arch Linux ARM's 4 and below its 5.
+#
+# Maintainer of the original: Maxime Gauduin <alucryd@archlinux.org>;
+# contributors Bartłomiej Piotrowski, Ionut Biru, Tom Newsom, Paul Mattal,
+# Caleb Maclennan; Arch Linux ARM: Kevin Mihelich.
+
+pkgname=ffmpeg
+pkgver=9.1
+pkgrel=4.1
+epoch=2
+pkgdesc='Complete solution to record, convert and stream audio and video'
+arch=(aarch64)
+url=https://ffmpeg.org
+license=(GPL-3.0-only)
+depends=(
+  alsa-lib
+  aom
+  bzip2
+  cairo
+  dav1d
+  fontconfig
+  freetype2
+  fribidi
+  glib2
+  glibc
+  gmp
+  gnutls
+  gsm
+  harfbuzz
+  jack
+  lame
+  lcms2
+  libass
+  libavc1394
+  libbluray
+  libbs2b
+  libdrm
+  libdvdnav
+  libdvdread
+  libgcc
+  libgl
+  libiec61883
+  libjxl
+  libmodplug
+  libopenmpt
+  libplacebo
+  libpulse
+  libraw1394
+  librist
+  librsvg
+  libsoxr
+  libssh
+  libtheora
+  libva
+  libvdpau
+  libvorbis
+  libvpx
+  libwebp
+  libx11
+  libxcb
+  libxext
+  libxml2
+  libxv
+  ocl-icd
+  opencore-amr
+  openjpeg2
+  opus
+  rubberband
+  sdl2
+  snappy
+  sndio
+  speex
+  srt
+  v4l-utils
+  vapoursynth
+  vid.stab
+  vulkan-icd-loader
+  x264
+  x265
+  xvidcore
+  xz
+  zeromq
+  zimg
+  zlib
+)
+makedepends=(
+  amf-headers
+  avisynthplus
+  clang
+  ffnvcodec-headers
+  frei0r-plugins
+  git
+  ladspa
+  mesa
+  nasm
+  opencl-headers
+  spirv-headers
+  vulkan-headers
+)
+optdepends=(
+  'avisynthplus: AviSynthPlus support'
+  'frei0r-plugins: Frei0r video effects support'
+  'ladspa: LADSPA filters'
+  'nvidia-utils: Nvidia NVDEC/NVENC support'
+)
+provides=(
+  libavcodec.so
+  libavdevice.so
+  libavfilter.so
+  libavformat.so
+  libavutil.so
+  libswresample.so
+  libswscale.so
+)
+source=(
+  https://ffmpeg.org/releases/ffmpeg-${pkgver}.tar.xz
+  0001-Add-av_stream_get_first_dts-for-Chromium.patch
+  0002-fix-build-with-vulkan-headers-1.4.370.patch
+  0003-avcodec-v4l2_m2m_dec-DMA-BUF-output-seeking-and-no-lost.patch
+  0004-avcodec-v4l2_buffers-lay-frames-out-as-the-driver-asks.patch
+)
+sha256sums=('1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433'
+            'f865d677f8ad39c79dde69186629cb6468c2b289c4156dbb8dec8e68b0131b40'
+            '4fd5c5fb31905ae78d1c0928ec7243e83afe9e4ceeb79979d8cde64e70c67853'
+            '6d1eae1a2852731dadcac1d07d6a0cca4374b229253e49826fc38d913b0010f4'
+            'f239bfea73c4ff4091e74152f1a5cdd557029eef817570cadbdff2a68ab07ce3')
+
+prepare() {
+  cd ffmpeg-${pkgver}
+  local p
+  for p in "${srcdir}"/000*.patch; do patch -Np1 -i "$p"; done
+}
+
+build() {
+  export PKG_CONFIG_PATH='/usr/lib/mbedtls2/pkgconfig'
+  # pod2man, for the manual pages: the build container's PATH lacks it
+  export PATH="$PATH:/usr/bin/core_perl"
+  cd ffmpeg-${pkgver}
+  ./configure \
+    --prefix=/usr \
+    --disable-debug \
+    --disable-static \
+    --disable-stripping \
+    --enable-amf \
+    --enable-avisynth \
+    --enable-cuda-llvm \
+    --enable-fontconfig \
+    --enable-frei0r \
+    --enable-gmp \
+    --enable-gnutls \
+    --enable-gpl \
+    --enable-ladspa \
+    --enable-libaom \
+    --enable-libass \
+    --enable-libbluray \
+    --enable-libbs2b \
+    --enable-libdav1d \
+    --enable-libdrm \
+    --enable-libdvdnav \
+    --enable-libdvdread \
+    --enable-libfreetype \
+    --enable-lcms2 \
+    --enable-libfribidi \
+    --enable-libgsm \
+    --enable-libharfbuzz \
+    --enable-libiec61883 \
+    --enable-libjack \
+    --enable-libjxl \
+    --enable-libmodplug \
+    --enable-libmp3lame \
+    --enable-libopencore_amrnb \
+    --enable-libopencore_amrwb \
+    --enable-libopenjpeg \
+    --enable-libopenmpt \
+    --enable-libopus \
+    --enable-libplacebo \
+    --enable-libpulse \
+    --enable-librsvg \
+    --enable-librubberband \
+    --enable-libsnappy \
+    --enable-libsoxr \
+    --enable-libspeex \
+    --enable-libsrt \
+    --enable-libssh \
+    --enable-libtheora \
+    --enable-librist \
+    --enable-libv4l2 \
+    --enable-libvidstab \
+    --enable-libvorbis \
+    --enable-libvpx \
+    --enable-libwebp \
+    --enable-libx264 \
+    --enable-libx265 \
+    --enable-libxcb \
+    --enable-libxml2 \
+    --enable-libxvid \
+    --enable-libzimg \
+    --enable-libzmq \
+    $([[ $CARCH == aarch64 ]] && echo "--enable-nvdec --enable-nvenc") \
+    --enable-opencl \
+    --enable-shared \
+    --enable-vapoursynth \
+    --enable-version3 \
+    --enable-vulkan \
+    --disable-decoder=magicyuv # pixelsmash
+  make
+  make tools/qt-faststart
+  make doc/ff{mpeg,play}.1
+}
+
+package() {
+  depends+=(
+    libass.so
+#   libbluray.so
+    libbs2b.so
+    libdav1d.so
+    libfreetype.so
+    libharfbuzz.so
+#   libjxl.so
+    libopenmpt.so
+#    libplacebo.so
+    librsvg-2.so
+    librubberband.so
+    libva.so
+    libva-drm.so
+    libva-x11.so
+    libvidstab.so
+    libvorbisenc.so
+    libvorbis.so
+    libvpx.so
+    libx264.so
+#   libx265.so
+    libxvidcore.so
+    libzimg.so
+#   librist.so
+    libzmq.so
+  )
+
+  export PATH="$PATH:/usr/bin/core_perl"
+  make DESTDIR="${pkgdir}" -C ffmpeg-${pkgver} install install-man
+  install -Dm 755 ffmpeg-${pkgver}/tools/qt-faststart "${pkgdir}"/usr/bin/
+}
+
+# vim: ts=2 sw=2 et:

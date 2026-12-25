@@ -1,0 +1,120 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] avcodec/v4l2: encode pictures the driver rounds up
+
+A V4L2 encoder may round the picture up to whole blocks: Qualcomm's venus
+makes 3840x2160 3840x2176, and 1280x720 1280x736. The copy of a frame into
+its buffer took that height for the frame's own, read 16 lines past its end
+and crashed at 3840x2160. It also took the frame's line size for the driver's,
+which skews a picture whose width is rounded. And the stream had the rounded
+size.
+
+Place the planes by the driver's bytesperline and height, copy only the lines
+and columns the frame has, and set the crop rectangle to the real picture.
+
+--- a/libavcodec/v4l2_buffers.c
++++ b/libavcodec/v4l2_buffers.c
+@@ -30,6 +30,7 @@
+ #include <poll.h>
+ #include "libavcodec/avcodec.h"
+ #include "libavutil/attributes.h"
++#include "libavutil/imgutils.h"
+ #include "libavutil/pixdesc.h"
+ #include "libavutil/refstruct.h"
+ #include "libavutil/thread.h"
+@@ -511,22 +512,43 @@
+ 
+     if (!is_planar_format) {
+         const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(frame->format);
++        int stride = V4L2_TYPE_IS_MULTIPLANAR(fmt.type) ?
++                     fmt.fmt.pix_mp.plane_fmt[0].bytesperline :
++                     fmt.fmt.pix.bytesperline;
+         int planes_nb = 0;
+         int offset = 0;
+ 
+         for (i = 0; i < desc->nb_components; i++)
+             planes_nb = FFMAX(planes_nb, desc->comp[i].plane + 1);
+ 
++        /* The driver may ask for longer lines and more of them than the
++         * frame has: lay the planes out its way, copy only what is there. */
+         for (i = 0; i < planes_nb; i++) {
+-            int size, h = height;
+-            if (i == 1 || i == 2) {
+-                h = AV_CEIL_RSHIFT(h, desc->log2_chroma_h);
+-            }
+-            size = frame->linesize[i] * h;
+-            ret = v4l2_bufref_to_buf(out, 0, frame->data[i], size, offset);
+-            if (ret)
+-                return ret;
+-            offset += size;
++            int chroma = i == 1 || i == 2;
++            int h      = chroma ? AV_CEIL_RSHIFT(height, desc->log2_chroma_h) : height;
++            int rows   = chroma ? AV_CEIL_RSHIFT(frame->height, desc->log2_chroma_h) : frame->height;
++            int width  = av_image_get_linesize(frame->format, frame->width, i);
++            int line   = stride ? av_image_get_linesize(frame->format,
++                                                        stride / desc->comp[0].step, i)
++                                : frame->linesize[i];
++
++            if (width < 0 || line < 0)
++                return AVERROR(EINVAL);
++            rows  = FFMIN(rows, h);
++            width = FFMIN(width, line);
++            if (rows > 0 && offset + (int64_t)line * (rows - 1) + width > out->plane_info[0].length)
++                return AVERROR(EINVAL);
++            av_image_copy_plane((uint8_t *)out->plane_info[0].mm_addr + offset, line,
++                                frame->data[i], frame->linesize[i], width, rows);
++            offset += line * h;
++        }
++        offset = FFMIN(offset, out->plane_info[0].length);
++        if (V4L2_TYPE_IS_MULTIPLANAR(out->buf.type)) {
++            out->planes[0].bytesused = offset;
++            out->planes[0].length    = out->plane_info[0].length;
++        } else {
++            out->buf.bytesused = offset;
++            out->buf.length    = out->plane_info[0].length;
+         }
+         return 0;
+     }
+--- a/libavcodec/v4l2_m2m.c
++++ b/libavcodec/v4l2_m2m.c
+@@ -134,6 +134,30 @@
+     return ret;
+ }
+ 
++/* The driver may round the picture up to whole blocks: tell an encoder which
++ * part of it is the picture, or the stream has the rounded size. */
++static av_cold void v4l2_crop_encoder_input(V4L2m2mContext *s)
++{
++    struct v4l2_format *fmt = &s->output.format;
++    int mplane = V4L2_TYPE_IS_MULTIPLANAR(fmt->type);
++    int width  = mplane ? fmt->fmt.pix_mp.width  : fmt->fmt.pix.width;
++    int height = mplane ? fmt->fmt.pix_mp.height : fmt->fmt.pix.height;
++    struct v4l2_selection sel = {
++        .type     = V4L2_BUF_TYPE_VIDEO_OUTPUT,
++        .target   = V4L2_SEL_TGT_CROP,
++        .r.width  = s->output.width,
++        .r.height = s->output.height,
++    };
++
++    if (width == s->output.width && height == s->output.height)
++        return;
++
++    if (ioctl(s->fd, VIDIOC_S_SELECTION, &sel) < 0)
++        av_log(s->avctx, AV_LOG_WARNING,
++               "can't crop %dx%d to %dx%d: %s\n", width, height,
++               s->output.width, s->output.height, av_err2str(AVERROR(errno)));
++}
++
+ static av_cold int v4l2_configure_contexts(V4L2m2mContext *s)
+ {
+     void *log_ctx = s->avctx;
+@@ -172,6 +196,10 @@
+         goto error;
+     }
+ 
++    /* before the buffers: some drivers fix the size when they are made */
++    if (s->avctx && !av_codec_is_decoder(s->avctx->codec))
++        v4l2_crop_encoder_input(s);
++
+     ret = ff_v4l2_context_init(&s->output);
+     if (ret) {
+         av_log(log_ctx, AV_LOG_ERROR, "no v4l2 output context's buffers\n");

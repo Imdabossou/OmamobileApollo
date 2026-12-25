@@ -110,6 +110,12 @@ python3 -c 'import json; assert json.load(open("bar-cutout.json")) == {"left": 6
 # Thunderbird drawn smaller, as a default the owner can change
 python3 -c 'import json; p = json.load(open("thunderbird/policies.json"))["policies"]["Preferences"]["layout.css.devPixelsPerPx"]; assert p == {"Value": "1.8", "Status": "default"}'
 grep -q 'thunderbird/policies.json" "$pkgdir/etc/thunderbird/policies/policies.json"' PKGBUILD
+# Firefox: H.264 for sites that offer a choice; defaults, never locked
+for w in media.mediasource.vp9.enabled media.av1.enabled; do
+  grep -qxF "pref(\"$w\", false);" firefox/omamobile-apollo.js
+done
+[[ $(grep -vc '^//' firefox/omamobile-apollo.js) == 2 ]]
+grep -q 'firefox/omamobile-apollo.js" "$pkgdir/etc/firefox/defaults/pref/omamobile-apollo.js"' PKGBUILD
 grep -q 'bar-cutout.json" "$pkgdir/usr/share/omamobile/shell/bar-cutout.json"' PKGBUILD
 grep -q 'wireplumber.conf.d.*wireplumber/\*.conf' PKGBUILD
 # the cameras: one main, one ultra-wide, one front, and room for their buffers

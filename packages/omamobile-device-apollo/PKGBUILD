@@ -27,7 +27,8 @@ conflicts=(omamobile-device omamobile-gnss)
 install=omamobile-device-apollo.install
 backup=(etc/pacman.d/omamobile-mirrorlist etc/geoclue/conf.d/90-omamobile-apollo.conf
         etc/omamobile-apollo/gnss.conf etc/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf
-        etc/thunderbird/policies/policies.json)
+        etc/thunderbird/policies/policies.json
+        etc/firefox/defaults/pref/omamobile-apollo.js)
 
 build() {
   gcc -nostdlib -static -ffreestanding -fno-stack-protector \
@@ -70,6 +71,8 @@ package() {
   install -Dm644 "$s/bar-cutout.json" "$pkgdir/usr/share/omamobile/shell/bar-cutout.json"
   # Thunderbird at 600 px wide, so its windows fit
   install -Dm644 "$s/thunderbird/policies.json" "$pkgdir/etc/thunderbird/policies/policies.json"
+  # Firefox asks sites for H.264, which the video chip decodes
+  install -Dm644 "$s/firefox/omamobile-apollo.js" "$pkgdir/etc/firefox/defaults/pref/omamobile-apollo.js"
   # the Settings app's charge limit (kernel patch 0013; helper and units are omamobile-settings')
   install -Dm644 "$s/charge-limit.conf" "$pkgdir/usr/share/omamobile/charge-limit.conf"
   # The fingerprint bridge and preload, built against the phone's own bionic

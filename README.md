@@ -17,7 +17,7 @@ run on a real Mi 10T Pro since 24 December 2026.
 
 ## Where it stands
 
-**20 of 30 parts work** on the phone; the others say what is missing. Each row
+**20 of 32 parts work** on the phone; the others say what is missing. Each row
 links to the notes behind it. Parts with a command in the last column ship
 switched off: run it as root, one per boot, so a fault points at one thing.
 
@@ -43,7 +43,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Proximity in calls | 🟡 Partly | There is no chip: ultrasound in the audio DSP. The sensor reports on the phone; not yet tried at the ear in a call ([notes](device/apollo/NOTES.md#proximity-ultrasound-in-the-adsp)) | `apollo-proximity enable` |
 | Fingerprint | ✅ Works | The reader in the power key, with Xiaomi's own software in a small chroot; unlocks the lock screen. Saving a print writes to the storage chip's protected area for good, so it asks first ([notes](device/apollo/NOTES.md#fingerprint-fpc-in-the-power-key-matched-in-the-secure-world)) | `apollo-fingerprint enable` |
 | Cameras | ✅ Works | Wide (autofocus), ultrawide, macro and front, processed on the GPU with colour from the stock tuning. Photos are below stock's; the 108 MP mode isn't used; the camera app has no macro ([notes](device/apollo/NOTES.md#cameras-four-sensors-through-camss)) | `apollo-camera enable` |
-| Video codec | ✅ Works | H.264, HEVC, VP8 and VP9 decoding, H.264 and HEVC encoding; 4K60 HEVC plays. Firefox still decodes in software ([notes](device/apollo/NOTES.md#the-video-codec-2026-12-25)) | |
+| Video codec | ✅ Works | H.264, HEVC, VP8 and VP9 decoding, H.264 and HEVC encoding; 4K60 HEVC plays. Firefox plays H.264 on the chip and asks sites for it ([notes](device/apollo/NOTES.md#the-video-codec-2026-12-25)) | |
 | Mobile data | ✅ Works | LTE on Three UK, set up from the SIM ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
 | Calls and texts | 🟡 Partly | A call to voicemail over VoLTE works on the earpiece. Still to test: a call with a person, calls in, the loudspeaker and texts ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
 | GPS | 🧪 Not tested | In the modem, with predicted orbits; no outdoor fix yet ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | the Location tile |
@@ -53,6 +53,8 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Sleep | 🟡 Partly | Sleeps and wakes, also with the modem on and data back after it. The battery's use asleep isn't measured, the chip's deepest states are never reached, and a call waking it isn't tested ([notes](device/apollo/NOTES.md#sleep-on-the-phone-2026-12-24)) | `omarchy-toggle omamobile-sleep on` |
 | Clock | ✅ Works | Kept across restarts | |
 | Restart on a hang | ✅ Works | The hardware watchdog, with the crash log kept ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-watchdog enable` |
+| Camera stabiliser | ❌ Not yet | The wide camera's OIS has no driver ([notes](device/apollo/NOTES.md#hardware-not-used-yet-2026-12-25)) | |
+| Notification light | ❌ Not yet | A white light; the driver is off in the kernel ([notes](device/apollo/NOTES.md#hardware-not-used-yet-2026-12-25)) | |
 
 What each piece is, where it came from and what is still unknown:
 [`device/apollo/NOTES.md`](device/apollo/NOTES.md); the device package:
@@ -82,7 +84,7 @@ phones without A/B slots, now that it runs on the phone (NOTES, "Before offering
 this to Omamobile"). Omamobile's changes are merged before every image build.
 Everything outside `device/apollo/`, `packages/omamobile-device-apollo/` and
 our packages (`modemmanager`, `msm-modem-uim-selection`, `81voltd`,
-`q6voiced`, `libcamera`'s apollo patches) is Omamobile's own, and
+`q6voiced`, `ffmpeg`, `libcamera`'s apollo patches) is Omamobile's own, and
 Omamobile's README follows.
 
 ---

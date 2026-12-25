@@ -869,12 +869,51 @@ Measured with test modules in the running kernel, before the image was flashed:
 decoder, bit for bit, every time; 4K60 costs 0.45 s of processor time for 4 s of
 video against 8.9 s in software. Two streams at once, six rounds of sleep and
 powering down when idle work. mpv uses it by itself (Omarchy's `hwdec`).
-ffmpeg's own `*_v4l2m2m` loses a few last frames in about one H.264 run of 20;
-GStreamer never did. Encoding 3840x2160 crashes ffmpeg itself (a `memcpy` in
-libavcodec: the codec rounds the height up to 2176); GStreamer's `v4l2h264enc`
-records it. Firefox opens the decoder, but wants its frames as
-DMA-BUFs, which ffmpeg's V4L2 decoders don't hand out: after the first frame it
-goes back to software. An ffmpeg that does would be the next step.
+GStreamer has no trouble with the codec; ffmpeg's own `*_v4l2m2m` had, and
+`packages/ffmpeg` fixes it (0003 and 0004 there):
+
+- Its decoders didn't hand out DMA-BUFs, which Firefox wants: after the first
+  frame it went back to software. Nor could they seek.
+- About one H.264 run in 20 lost frames (more with few input buffers): packets
+  sent before the decoder knew the picture's format were dropped once every
+  input buffer was in use.
+- Firefox sets no time base, and every frame then had the time 0: a black
+  picture, though its log says the hardware decodes.
+- Encoding 3840x2160 crashed: the codec rounds the height up to 2176 and
+  ffmpeg read that many lines from the frame. 1280x720 came out as 1280x736.
+  Now 4K, 1080p, 720p and 1000x562 have their own size and the right picture.
+
+Firefox 162 then plays 1080p H.264 with a quarter of one core instead of more
+than a whole one, no frame dropped, the same picture as in software. VP9 it
+always decodes itself (its own ffvpx comes first, no setting changes that),
+and the chip has no AV1. So `/etc/firefox/defaults/pref/omamobile-apollo.js`
+makes sites that offer a choice, as YouTube does, send H.264: more data, less
+battery. `media.mediasource.vp9.enabled` and `media.av1.enabled` in
+about:config bring the others back.
+
+Don't unload `venus` and load it again in one session: the second load crashes
+in `venus_add_dynamic_nodes` with a lock held, after which nothing hears from
+the battery and the phone doesn't shut down by itself. Try a changed module
+from `/usr/lib/modules/*/updates` with a restart.
+
+## Hardware not used yet (2026-12-25)
+
+Found by comparing Xiaomi's device tree (V14.0.1.0 `dtbo`, the J3S entry) with
+ours. None of it has been tried on the phone:
+
+- Optical stabilisation of the wide camera: `qcom,ois` on the first CCI bus,
+  with the wide camera's rails and the motor's `L6P`. It needs a driver and
+  the chip's own firmware and calibration from the vendor image.
+- A white notification light: `qcom,tri-led` at 0xd000 in the PM8150L, LPG
+  channel 2 (red and green are disabled there). Mainline has the driver
+  (`leds-qcom-lpg`), off in our kernel config.
+- Backlight saving by picture content (CABC): DCS 0x55 = 1 (interface),
+  2 (still), 3 (video), 0 (off), on page 0x10.
+- Refresh rates: Xiaomi lists 144, 120, 90, 60, 50, 48 and 30 Hz, all by the
+  length of the front porch; we have 144 and 60.
+- HDR10: Xiaomi marks the panel `hdr-enabled`, but the link is 8 bits per
+  colour (DSC), and the primaries and brightness beside it are the same
+  numbers as for an AMOLED panel in the same file, so not this panel's.
 
 ## Wi-Fi hotspot: starts, but doesn't work yet (2026-12-25)
 

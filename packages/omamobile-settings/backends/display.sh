@@ -15,6 +15,8 @@
 #                                  omamobile-autobrightness.service (user) runs, which a phone's own package brings
 #   display.sh set light on|off    the notification light, on by default; left out where no
 #                                  omamobile-notification-light.service (system) runs
+#   display.sh set saver on|off    the panel's own backlight saving, off by default; left out where the panel has
+#                                  no "cabc" attribute. omamobile-autobrightness.service applies it
 # The rates are the monitor's own availableModes at its current width and height. The change is live only: turning the phone
 # (omamobile-sensors' auto-rotate applies the monitor's preferred mode again each time), a restart of the
 # session or a reload of Hyprland's config sets the configured mode again. The monitor is the
@@ -82,6 +84,7 @@ read_all() {
     name=""; refresh=-1; rates=""
   fi
 }
+svfile=$HOME/.local/state/omarchy/toggles/omamobile-backlight-saver
 nlfile=$HOME/.local/state/omarchy/toggles/omamobile-no-notification-light
 abfile=$HOME/.local/state/omarchy/toggles/omamobile-auto-brightness
 dtfile=$HOME/.local/state/omarchy/toggles/omamobile-no-double-tap
@@ -97,12 +100,17 @@ nl_available() {
   if [[ -n $fake ]]; then [[ $(sed -n 5p "$fake") == light ]]
   else timeout 3 systemctl is-active -q omamobile-notification-light.service 2>/dev/null; fi
 }
+sv_available() {
+  if [[ -n $fake ]]; then [[ $(sed -n 6p "$fake") == saver ]]
+  else compgen -G '/sys/bus/mipi-dsi/devices/*/cabc' >/dev/null && ab_available; fi
+}
 out() {
-  local dt='' ab='' nl=''
+  local dt='' ab='' nl='' sv=''
+  if sv_available; then if [[ -e $svfile ]]; then sv=',"saver":true'; else sv=',"saver":false'; fi; fi
   if nl_available; then if [[ -e $nlfile ]]; then nl=',"light":false'; else nl=',"light":true'; fi; fi
   if ab_available; then if [[ -e $abfile ]]; then ab=',"auto":true'; else ab=',"auto":false'; fi; fi
   if dt_available; then if [[ -e $dtfile ]]; then dt=',"doubletap":false'; else dt=',"doubletap":true'; fi; fi
-  printf '{"brightness":%s,"refresh":%s,"rates":[%s]%s%s%s}\n' "$bright" "$refresh" "$rates" "$dt" "$ab" "$nl"
+  printf '{"brightness":%s,"refresh":%s,"rates":[%s]%s%s%s%s}\n' "$bright" "$refresh" "$rates" "$dt" "$ab" "$nl" "$sv"
 }
 
 case $verb in
@@ -137,6 +145,16 @@ set)
       esac
       if [[ -z $fake ]]; then
         systemctl --user kill -s USR1 omamobile-autobrightness.service >/dev/null 2>&1 || fail "automatic brightness is not running"
+      fi ;;
+    saver)
+      sv_available || fail "this display has no backlight saving"
+      case $value in
+        on) mkdir -p "${svfile%/*}" && : > "$svfile" || fail "the setting could not be saved" ;;
+        off) rm -f "$svfile" || fail "the setting could not be saved" ;;
+        *) fail "bad value" ;;
+      esac
+      if [[ -z $fake ]]; then
+        systemctl --user kill -s USR1 omamobile-autobrightness.service >/dev/null 2>&1 || fail "the setting could not be applied"
       fi ;;
     light)
       nl_available || fail "the notification light is not running"

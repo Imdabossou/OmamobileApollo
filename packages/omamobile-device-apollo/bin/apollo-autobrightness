@@ -13,9 +13,13 @@ off: the service bends its curve through your level, most of all for light like
 that at the time, and keeps this in ~/.local/state/omamobile/auto-brightness. With the screen off,
 or the switch off, the sensors are off too.
 
+It also sets the panel's backlight saving (CABC), on while the toggle file
+omamobile-backlight-saver is there.
+
   apollo-autobrightness [--verbose] [--sensors SECONDS]
 """
 import argparse
+import glob
 import math
 import os
 import select
@@ -27,6 +31,7 @@ import time
 
 BACKLIGHT = '/sys/class/backlight/backlight'
 FLASH = '/sys/class/leds/white:flash/brightness'
+CABC = '/sys/bus/mipi-dsi/devices/*/cabc'
 SSC_SERVICE = 400
 CTRL_PORT = 0xfffffffe
 NEW_SERVER, DEL_SERVER, NEW_LOOKUP = 4, 5, 10
@@ -382,7 +387,19 @@ def show_sensors(seconds):
     return 0 if seen and seen[FRONT] is not None else 1
 
 
+def set_saver(on):
+    """The panel's own backlight saving, in its mildest form; the driver keeps it."""
+    for path in glob.glob(CABC):
+        try:
+            with open(path, 'w') as f:
+                f.write('1' if on else '0')
+        except OSError as e:
+            print(f'{path}: {e}', file=sys.stderr, flush=True)
+
+
 def run(verbose):
+    saver = None
+    saver_toggle = os.path.join(state_dir(), 'omarchy', 'toggles', 'omamobile-backlight-saver')
     toggle = os.path.join(state_dir(), 'omarchy', 'toggles', 'omamobile-auto-brightness')
     taste_file = os.path.join(state_dir(), 'omamobile', 'auto-brightness')
     level = os.path.join(BACKLIGHT, 'brightness')
@@ -401,6 +418,9 @@ def run(verbose):
     hub, control = Hub(), Controller(maximum, *load_taste(taste_file))
     flash_until = save_at = 0.0
     while not ended:
+        if saver != (wanted := os.path.exists(saver_toggle)):
+            saver = wanted
+            set_saver(saver)
         enabled = os.path.exists(toggle)
         active = enabled and read_int(os.path.join(BACKLIGHT, 'bl_power'), 4) == 0
         now = time.monotonic()

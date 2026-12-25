@@ -75,4 +75,13 @@ eq "$(run set light off)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":
 eq "$(run set light maybe)" '{"error":"bad value"}'
 eq "$(run set light on)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":true,"auto":false,"light":true}'
 [[ ! -e $n ]] || { echo "FAIL: the toggle file is still there" >&2; exit 1; }
+# backlight saving: shown only where the panel has it, off until the toggle file is made
+eq "$(run set saver on)" '{"error":"this display has no backlight saving"}'
+echo saver >> "$fake"
+v=$HOME/.local/state/omarchy/toggles/omamobile-backlight-saver
+eq "$(run set saver on)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":true,"auto":false,"light":true,"saver":true}'
+[[ -e $v ]] || { echo "FAIL: no toggle file" >&2; exit 1; }
+eq "$(run set saver maybe)" '{"error":"bad value"}'
+eq "$(run set saver off)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":true,"auto":false,"light":true,"saver":false}'
+[[ ! -e $v ]] || { echo "FAIL: the toggle file is still there" >&2; exit 1; }
 echo "display backend: ok"

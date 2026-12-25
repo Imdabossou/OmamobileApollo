@@ -2,3 +2,5 @@
 # The video group may set the brightness: the automatic brightness ramps it in
 # many small steps, each of which would be a call to logind.
 ACTION=="add", SUBSYSTEM=="backlight", RUN+="/usr/bin/chgrp video /sys%p/brightness", RUN+="/usr/bin/chmod g+w /sys%p/brightness"
+# and switch the panel's own backlight saving, an attribute of its driver
+ACTION=="bind", SUBSYSTEM=="mipi-dsi", TEST=="cabc", RUN+="/usr/bin/chgrp video /sys%p/cabc", RUN+="/usr/bin/chmod g+w /sys%p/cabc"

@@ -463,6 +463,14 @@ near the last position has to find a peak worth having, and a change of the
 scene's light starts one over the whole range. Tried with the torch: on, off and
 a steady view between give one scan each and none.
 
+Two more faults found while turning on the front camera's 20 megapixel mode
+(2026-12-25): every camera's pictures had a tinted first row, as the GPU step
+took the wrong neighbour at the frame's edge (patch 0065; the row went from
+175/109/49 to the 139/147/123 of the ones below), and the white balance could
+start from a black first frame with a red gain of 0.00001, then needed seconds
+(patch 0066). The front camera's photos are 5168x3872 since; the last four
+columns of the sensor's 5184 are black.
+
 ### The 108 megapixel mode (2026-12-25)
 
 The stock full mode (12032x9024) streams: kernel patch 0040 adds it, offered
@@ -998,7 +1006,8 @@ ours. None of it has been tried on the phone:
 
 - A white notification light: `qcom,tri-led` at 0xd000 in the PM8150L, LPG
   channel 3 (red and green are disabled there), below.
-- Backlight saving by picture content (CABC): DCS 0x55 = 1 (interface),
+- Backlight saving by picture content (CABC), a switch in Settings, Display (off;
+  on is the mildest, 1) once the image with the panel's `cabc` attribute is there: DCS 0x55 = 1 (interface),
   2 (still), 3 (video), 0 (off), on page 0x10.
 - Refresh rates: Xiaomi lists 144, 120, 90, 60, 50, 48 and 30 Hz, all by the
   length of the front porch. Tried on the phone with modelines in Hyprland

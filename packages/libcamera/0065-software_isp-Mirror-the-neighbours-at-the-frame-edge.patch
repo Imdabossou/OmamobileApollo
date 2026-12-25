@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 17:00:00 +0000
+Subject: [PATCH] software_isp: Mirror the neighbours at the frame's edge
+
+The GPU debayer for packed formats let the texture clamp past the frame's
+edge, where the pixel itself stands in for its neighbour. That one has another
+colour in the Bayer pattern, so the outermost rows and columns came out tinted:
+175/109/49 (blue/green/red) in the first row beside 144/148/116 in the second
+on the Mi 10T Pro's front camera, and cropping the output left the first row in.
+
+Take the neighbour on the other side instead, which has the missing one's
+colour.
+---
+diff --git a/src/libcamera/shaders/bayer_1x_packed.frag b/src/libcamera/shaders/bayer_1x_packed.frag
+index 1c2a987..d488ea7 100644
+--- a/src/libcamera/shaders/bayer_1x_packed.frag
++++ b/src/libcamera/shaders/bayer_1x_packed.frag
+@@ -226,6 +226,21 @@ void main(void)
+ 	 */
+ 	xcoords[1] += (fract_x > THRESHOLD_H) ? tex_step.x : 0.0;
+ 
++	/*
++	 * Past the frame's edge, take the neighbour on the other side: it has
++	 * the colour the missing one would have had. The pixel itself, which
++	 * the texture clamps to, has another one and tints the outermost row
++	 * and column.
++	 */
++	if (center_pixel.x < 0.5)
++		xcoords[0] = xcoords[1];
++	else if (center_pixel.x > tex_size.x - 1.5)
++		xcoords[1] = xcoords[0];
++	if (center_pixel.y < 0.5)
++		ycoords[0] = ycoords[1];
++	else if (center_pixel.y > tex_size.y - 1.5)
++		ycoords[1] = ycoords[0];
++
+ 	vec2 alternate = mod(center_pixel.xy + tex_bayer_first_red, 2.0);
+ 	bool even_col = alternate.x < 1.0;
+ 	bool even_row = alternate.y < 1.0;

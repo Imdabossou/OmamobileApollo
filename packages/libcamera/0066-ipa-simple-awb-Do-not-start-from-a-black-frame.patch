@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 17:00:00 +0000
+Subject: [PATCH] ipa: simple: awb: Do not start from a black frame
+
+The first frame is often black but for the rounding of the black level. When
+green came out as nothing beside a little red, the red gain jumped to 0.00001,
+and the smoothing took seconds to bring red back.
+
+Leave the gains alone for a frame that is less than one level above black on
+average, and clamp them to 0.25 at the bottom as they are to 4 at the top.
+---
+diff --git a/src/ipa/simple/algorithms/awb.cpp b/src/ipa/simple/algorithms/awb.cpp
+index 453ccd8..f0224f9 100644
+--- a/src/ipa/simple/algorithms/awb.cpp
++++ b/src/ipa/simple/algorithms/awb.cpp
+@@ -228,15 +228,26 @@ void Awb::process(IPAContext &context,
+ 	 */
+ 	const RGB<uint64_t> sum = sums.max(offset + minValid) - offset;
+ 
++	/*
++	 * A black frame, as the first one often is, has no colour to go by, only
++	 * the rounding of the black level: green came out as nothing beside some
++	 * red once, for a red gain of 0.00001, and a picture without red for
++	 * the seconds the steps below took to bring it back.
++	 */
++	if (sum.r() + sum.g() + sum.b() < count) {
++		metadata.set(controls::ColourTemperature,
++			     context.activeState.awb.temperatureK);
++		return;
++	}
++
+ 	/*
+ 	 * Calculate red and blue gains for AWB.
+-	 * Clamp max gain at 4.0, this also avoids 0 division.
++	 * Clamp the gains to 0.25 to 4.0, this also avoids 0 division.
+ 	 */
+-	const RGB<float> target = { {
+-		sum.r() <= sum.g() / 4 ? 4.0f : static_cast<float>(sum.g()) / sum.r(),
+-		1.0,
+-		sum.b() <= sum.g() / 4 ? 4.0f : static_cast<float>(sum.g()) / sum.b(),
+-	} };
++	const auto gain = [&sum](uint64_t channel) {
++		return std::clamp(static_cast<float>(sum.g()) / channel, 0.25f, 4.0f);
++	};
++	const RGB<float> target = { { gain(sum.r()), 1.0, gain(sum.b()) } };
+ 
+ 	/*
+ 	 * Move part of the way each time, in proportion (a geometric step),

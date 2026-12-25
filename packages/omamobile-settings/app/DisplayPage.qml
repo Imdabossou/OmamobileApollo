@@ -10,6 +10,7 @@ ColumnLayout {
     property var rates: []
     property string doubleTap: ""     // "on", "off", or "" where the phone can't do it
     property string auto: ""          // the same, for automatic brightness
+    property string light: ""         // and for the notification light
     property string status: qsTr("Reading the display...")
     property bool busy: true
     property int reqId: -1
@@ -21,6 +22,7 @@ ColumnLayout {
         brightness = r.brightness; refresh = r.refresh; rates = r.rates || []
         doubleTap = typeof r.doubletap === "boolean" ? (r.doubletap ? "on" : "off") : ""
         auto = typeof r.auto === "boolean" ? (r.auto ? "on" : "off") : ""
+        light = typeof r.light === "boolean" ? (r.light ? "on" : "off") : ""
         status = rates.length > 1 ? qsTr("Tap a value; it applies at once. The refresh rate lasts until the phone is turned or the session restarts.")
                                   : qsTr("Tap a value; it applies at once.")
     }
@@ -88,6 +90,22 @@ ColumnLayout {
                 required property var modelData
                 text: modelData.t; highlighted: page.doubleTap === modelData.v; enabled: !page.busy
                 onClicked: if (page.doubleTap !== modelData.v) { page.busy = true; page.reqId = actions.run("display", ["set", "doubletap", modelData.v]) }
+            }
+        }
+    }
+    SettingsLabel {
+        visible: page.light !== ""
+        text: qsTr("Notification light"); font.weight: Font.DemiBold; color: backend.foreground; Layout.fillWidth: true; Layout.topMargin: 8
+    }
+    Flow {
+        visible: page.light !== ""
+        Layout.fillWidth: true; spacing: 8
+        Repeater {
+            model: [{ v: "on", t: qsTr("On") }, { v: "off", t: qsTr("Off") }]
+            delegate: SettingsButton {
+                required property var modelData
+                text: modelData.t; highlighted: page.light === modelData.v; enabled: !page.busy
+                onClicked: if (page.light !== modelData.v) { page.busy = true; page.reqId = actions.run("display", ["set", "light", modelData.v]) }
             }
         }
     }

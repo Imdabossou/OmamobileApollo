@@ -65,4 +65,14 @@ eq "$(run set auto on)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":tr
 eq "$(run set auto maybe)" '{"error":"bad value"}'
 eq "$(run set auto off)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":true,"auto":false}'
 [[ ! -e $a ]] || { echo "FAIL: the toggle file is still there" >&2; exit 1; }
+# the notification light: shown only where its service runs, on until the toggle file is made
+eq "$(run set light off)" '{"error":"the notification light is not running"}'
+echo light >> "$fake"
+n=$HOME/.local/state/omarchy/toggles/omamobile-no-notification-light
+eq "$(run get)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":true,"auto":false,"light":true}'
+eq "$(run set light off)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":true,"auto":false,"light":false}'
+[[ -e $n ]] || { echo "FAIL: no toggle file" >&2; exit 1; }
+eq "$(run set light maybe)" '{"error":"bad value"}'
+eq "$(run set light on)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":true,"auto":false,"light":true}'
+[[ ! -e $n ]] || { echo "FAIL: the toggle file is still there" >&2; exit 1; }
 echo "display backend: ok"

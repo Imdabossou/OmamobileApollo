@@ -13,6 +13,8 @@
 #   display.sh set doubletap on|off
 #   display.sh set auto on|off     automatic brightness; "auto" is left out where no
 #                                  omamobile-autobrightness.service (user) runs, which a phone's own package brings
+#   display.sh set light on|off    the notification light, on by default; left out where no
+#                                  omamobile-notification-light.service (system) runs
 # The rates are the monitor's own availableModes at its current width and height. The change is live only: turning the phone
 # (omamobile-sensors' auto-rotate applies the monitor's preferred mode again each time), a restart of the
 # session or a reload of Hyprland's config sets the configured mode again. The monitor is the
@@ -80,6 +82,7 @@ read_all() {
     name=""; refresh=-1; rates=""
   fi
 }
+nlfile=$HOME/.local/state/omarchy/toggles/omamobile-no-notification-light
 abfile=$HOME/.local/state/omarchy/toggles/omamobile-auto-brightness
 dtfile=$HOME/.local/state/omarchy/toggles/omamobile-no-double-tap
 dt_available() {
@@ -90,11 +93,16 @@ ab_available() {
   if [[ -n $fake ]]; then [[ $(sed -n 4p "$fake") == auto ]]
   else timeout 3 systemctl --user is-active -q omamobile-autobrightness.service 2>/dev/null; fi
 }
+nl_available() {
+  if [[ -n $fake ]]; then [[ $(sed -n 5p "$fake") == light ]]
+  else timeout 3 systemctl is-active -q omamobile-notification-light.service 2>/dev/null; fi
+}
 out() {
-  local dt='' ab=''
+  local dt='' ab='' nl=''
+  if nl_available; then if [[ -e $nlfile ]]; then nl=',"light":false'; else nl=',"light":true'; fi; fi
   if ab_available; then if [[ -e $abfile ]]; then ab=',"auto":true'; else ab=',"auto":false'; fi; fi
   if dt_available; then if [[ -e $dtfile ]]; then dt=',"doubletap":false'; else dt=',"doubletap":true'; fi; fi
-  printf '{"brightness":%s,"refresh":%s,"rates":[%s]%s%s}\n' "$bright" "$refresh" "$rates" "$dt" "$ab"
+  printf '{"brightness":%s,"refresh":%s,"rates":[%s]%s%s%s}\n' "$bright" "$refresh" "$rates" "$dt" "$ab" "$nl"
 }
 
 case $verb in
@@ -130,6 +138,13 @@ set)
       if [[ -z $fake ]]; then
         systemctl --user kill -s USR1 omamobile-autobrightness.service >/dev/null 2>&1 || fail "automatic brightness is not running"
       fi ;;
+    light)
+      nl_available || fail "the notification light is not running"
+      case $value in
+        on) rm -f "$nlfile" || fail "the setting could not be saved" ;;
+        off) mkdir -p "${nlfile%/*}" && : > "$nlfile" || fail "the setting could not be saved" ;;
+        *) fail "bad value" ;;
+      esac ;;
     doubletap)
       dt_available || fail "double tap to wake is not running"
       case $value in

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Started by udev (72-apollo-indicator.rules) once the light is there.
+[Unit]
+Description=Omamobile notification light
+ConditionPathExists=/sys/class/leds/white:indicator
+
+[Service]
+ExecStartPre=-/usr/bin/modprobe ledtrig-pattern
+ExecStart=/usr/lib/omamobile-apollo/apollo-notification-light
+Restart=on-failure
+RestartSec=30
+# root, for the light; it reads the user's list of notifications and no more
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateNetwork=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

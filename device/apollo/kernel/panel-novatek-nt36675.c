@@ -84,10 +84,19 @@ static void nt36675_power_off(struct nt36675 *ctx)
 		.type = DRM_MODE_TYPE_DRIVER,					\
 	}
 
+/* vtotal(hz) = vtotal(144) * 144 / hz, to the nearest line */
+#define NT36675_VFP(hz)		((NT36675_VTOTAL_144 * 144 + (hz) / 2) / (hz) -	\
+				 NT36675_VDISPLAY - NT36675_VPW - NT36675_VBP)
+
+/* The rates of the vendor's panel node; the first is the preferred one */
 static const struct drm_display_mode nt36675_modes[] = {
 	NT36675_MODE(144, 28),
-	/* vtotal(60) = vtotal(144) * 144 / 60 */
-	NT36675_MODE(60, NT36675_VTOTAL_144 * 144 / 60 - NT36675_VDISPLAY - NT36675_VPW - NT36675_VBP),
+	NT36675_MODE(120, NT36675_VFP(120)),
+	NT36675_MODE(90, NT36675_VFP(90)),
+	NT36675_MODE(60, NT36675_VFP(60)),
+	NT36675_MODE(50, NT36675_VFP(50)),
+	NT36675_MODE(48, NT36675_VFP(48)),
+	NT36675_MODE(30, NT36675_VFP(30)),
 };
 
 static void nt36675_reset(struct nt36675 *ctx)

@@ -1,0 +1,160 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Pulse the notification light for what arrived while the screen was off.
+
+The PMIC plays the pulse by itself, so it goes on while the phone sleeps. It
+stops when the screen comes on. Nothing in do not disturb, and nothing while
+~/.local/state/omarchy/toggles/omamobile-no-notification-light exists.
+
+  apollo-notification-light          the service (root; udev starts it with the light)
+  apollo-notification-light test     pulse for 10 seconds
+  apollo-notification-light off
+"""
+import json
+import math
+import os
+import pwd
+import signal
+import sys
+import time
+
+LED = '/sys/class/leds/white:indicator'
+BL_POWER = '/sys/class/backlight/backlight/bl_power'
+# brightness, milliseconds. Only the first and the last step may have a length
+# of their own (leds-qcom-lpg), and none may fade.
+PULSE = [(0, 3000)] + [(b, 60) for b in (15, 45, 100, 180, 255, 255, 180, 100, 45, 15)]
+
+
+def pattern(steps):
+    return ' '.join(f'{b} {ms} {b} 0' for b, ms in steps)
+
+
+def write(name, value):
+    with open(os.path.join(LED, name), 'w') as f:
+        f.write(value)
+
+
+def pulse(on):
+    try:
+        if on:
+            write('trigger', 'pattern')
+            write('repeat', '-1')      # reads as -1 already, but counts as 0 until written
+            write('hw_pattern', pattern(PULSE))
+        else:
+            write('trigger', 'none')
+            write('brightness', '0')
+        return True
+    except OSError as e:
+        print(f'{LED}: {e}', file=sys.stderr, flush=True)
+        return False
+
+
+def text(path):
+    try:
+        with open(path) as f:
+            return f.read(1 << 20)
+    except (OSError, ValueError):
+        return ''
+
+
+def stored(raw):
+    try:
+        return json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+
+
+def newest(state):
+    """When the newest notification came, in seconds since 1970; 0 for none.
+
+    Omarchy keeps them in history.json and live.json, or, before 4.5, in files
+    called <milliseconds>-<id>.json."""
+    base = os.path.join(state, 'omarchy', 'notifications')
+    best = 0.0
+    for name in ('history.json', 'live.json'):
+        rows = stored(text(os.path.join(base, name)))
+        for row in rows if isinstance(rows, list) else ():
+            ts = row.get('ts') if isinstance(row, dict) else None
+            if isinstance(ts, (int, float)) and math.isfinite(ts):
+                best = max(best, float(ts))
+    for folder in (base, os.path.join(base, 'history')):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for name in names:
+            head = name.split('-')[0]
+            if name.endswith('.json') and head.isascii() and head.isdigit() and len(head) < 16:
+                best = max(best, int(head) / 1000)
+    return best
+
+
+def quiet(state):
+    if os.path.exists(os.path.join(state, 'omarchy', 'toggles', 'omamobile-no-notification-light')):
+        return True
+    q = stored(text(os.path.join(state, 'omarchy', 'notifications', 'quiet.json')))
+    return isinstance(q, dict) and q.get('dnd') is True
+
+
+def seen(state):
+    try:
+        return int(text(os.path.join(state, 'omamobile', 'notifications-seen'))) / 1000
+    except ValueError:
+        return 0.0
+
+
+class Light:
+    """Whether to pulse; the caller switches the light."""
+
+    def __init__(self):
+        self.dark_since = None
+
+    def step(self, now, screen_on, state):
+        if screen_on:
+            self.dark_since = None
+            return False
+        if self.dark_since is None:
+            self.dark_since = now
+        if quiet(state):
+            return False
+        return newest(state) > max(self.dark_since, seen(state))
+
+
+def run():
+    try:
+        state = os.path.join(pwd.getpwuid(1000).pw_dir, '.local', 'state')
+    except KeyError:
+        print('no user yet', file=sys.stderr)
+        return 1
+    ended = []
+    for s in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(s, lambda *a: ended.append(1))
+    light, on = Light(), False
+    pulse(False)
+    while not ended:
+        want = light.step(time.time(), text(BL_POWER).strip() == '0', state)
+        if want != on:
+            if not pulse(want):
+                return 1
+            on = want
+        time.sleep(1)
+    pulse(False)
+    return 0
+
+
+def main():
+    what = sys.argv[1:]
+    if not what:
+        return run()
+    if what == ['test']:
+        ok = pulse(True)
+        time.sleep(10)
+        return 0 if pulse(False) and ok else 1
+    if what == ['off']:
+        return 0 if pulse(False) else 1
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())

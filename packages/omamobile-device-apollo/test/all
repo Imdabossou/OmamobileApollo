@@ -552,7 +552,9 @@ T=$t PATH=$t/bin:$PATH APOLLO_PROX_SYS=$t/sys APOLLO_PROX_PROC=$t/asound \
   APOLLO_PROX_STATE=$t/state APOLLO_PROX_PERIOD=0.05 bash bin/apollo-proximityd run 2>"$t/err" &
 pd=$!
 trap 'kill "$pd" 2>/dev/null' EXIT   # a failed check would leave it running
-w() { sleep 0.4; }
+# the daemon needs a round to notice; longer on a busy computer
+pause=$(awk -v n="$(nproc)" '{ print ($1 > n / 2) ? 1.2 : 0.4 }' /proc/loadavg)
+w() { sleep "$pause"; }
 w; [[ $(cat "$d/enable") == 0 ]]                              # no call: nothing on
 [[ ! -e $t/log ]]
 echo "state: RUNNING" >"$t/asound/X10T/pcm2p/sub0/status"; w   # call audio up
@@ -831,3 +833,37 @@ for n in range(len(ind)):                                       # cut short anyw
 PY
 grep -q 'omamobile-auto-brightness' bin/apollo-autobrightness ../omamobile-settings/backends/display.sh 2>/dev/null || [[ ! -d ../omamobile-settings ]]
 echo ok automatic brightness
+
+# the notification light: when it pulses, and a pattern the driver takes
+python3 - <<'PY'
+import importlib.machinery, importlib.util, json, os, sys, tempfile
+sys.dont_write_bytecode = True
+l = importlib.machinery.SourceFileLoader('nl', 'bin/apollo-notification-light')
+nl = importlib.util.module_from_spec(importlib.util.spec_from_loader('nl', l)); l.exec_module(nl)
+n = [int(x) for x in nl.pattern(nl.PULSE).split()]
+b, ms = n[0::4], n[1::4]
+assert n[2::4] == b and set(n[3::4]) == {0} and len(set(ms[1:-1])) == 1 and ms[1] < 512
+assert b != b[::-1] and max(b) <= 511 and len(b) <= 48
+with tempfile.TemporaryDirectory() as d:
+    def put(path, value):
+        path = os.path.join(d, path); os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w') as f: f.write(value)
+    N = 'omarchy/notifications/'
+    x = nl.Light()
+    assert not x.step(100, False, d)                            # nothing there at all
+    put(N + 'history.json', json.dumps([{'ts': 90}, 5, {'ts': 'x'}, {'ts': None}]))
+    assert not x.step(101, False, d)                            # from before the screen went off
+    put(N + 'live.json', json.dumps([{'ts': 102}]))
+    assert x.step(103, False, d)
+    put(N + 'quiet.json', '{"dnd":true}'); assert not x.step(104, False, d)
+    put(N + 'quiet.json', ''); assert x.step(104, False, d)
+    off = 'omarchy/toggles/omamobile-no-notification-light'
+    put(off, ''); assert not x.step(105, False, d)
+    os.remove(os.path.join(d, off)); assert x.step(105, False, d)
+    put('omamobile/notifications-seen', '102500\n'); assert not x.step(106, False, d)
+    put(N + 'history/107000-3.json', '{}'); assert x.step(108, False, d)
+    assert not x.step(109, True, d) and not x.step(110, False, d)   # looked at the phone
+    for junk in ('[' * 100000, '{}', 'null', '[1e999]', '[{"ts":true}]'):
+        put(N + 'history.json', junk); assert not x.step(111, False, d)
+PY
+echo ok notification light

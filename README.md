@@ -25,7 +25,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | --- | --- | --- | --- |
 | Boot | ✅ Works | Kernel 7.2, a community SM8250 tree with the apollo device tree and 38 patches. The phone has one set of boot partitions, so it replaces Android ([notes](device/apollo/NOTES.md#first-time-on-the-phone)) | |
 | Storage | ✅ Works | UFS, behind the read-only partition guard; the Arch root on `userdata` ([notes](device/apollo/NOTES.md#storage-guard)) | |
-| Display | ✅ Works | 1080x2400 at 144 Hz, brightness, the bar laid out around the camera hole ([notes](device/apollo/NOTES.md#screen-scale)) | |
+| Display | ✅ Works | 1080x2400 at 144 Hz (120, 90, 60, 50, 48 and 30 with the next image), brightness, the bar laid out around the camera hole ([notes](device/apollo/NOTES.md#screen-scale)) | |
 | GPU | ✅ Works | Adreno 650, with Arch Linux ARM's Mesa | |
 | Touch | ✅ Works | Novatek chip in the panel; double tap wakes a dark screen (from sleep: not tried) ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | |
 | Buttons | ✅ Works | Power; the volume keys are set up, not checked yet | |
@@ -55,7 +55,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Clock | ✅ Works | Kept across restarts | |
 | Restart on a hang | ✅ Works | The hardware watchdog, with the crash log kept ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-watchdog enable` |
 | Camera stabiliser | 🟡 Next image | The wide camera's OIS starts and stops with the camera on the phone; how much it steadies isn't measured yet ([notes](device/apollo/NOTES.md#the-wide-cameras-stabiliser-2026-12-25)) | |
-| Notification light | ❌ Not yet | A white light; the driver is off in the kernel ([notes](device/apollo/NOTES.md#hardware-not-used-yet-2026-12-25)) | |
+| Notification light | 🟡 Next image | Pulses for what arrived while the screen was off; its driver comes with the next image ([notes](device/apollo/NOTES.md#the-notification-light-2026-12-25)) | |
 
 What each piece is, where it came from and what is still unknown:
 [`device/apollo/NOTES.md`](device/apollo/NOTES.md); the device package:

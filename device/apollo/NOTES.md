@@ -997,12 +997,15 @@ Found by comparing Xiaomi's device tree (V14.0.1.0 `dtbo`, the J3S entry) with
 ours. None of it has been tried on the phone:
 
 - A white notification light: `qcom,tri-led` at 0xd000 in the PM8150L, LPG
-  channel 2 (red and green are disabled there). Mainline has the driver
-  (`leds-qcom-lpg`), off in our kernel config.
+  channel 3 (red and green are disabled there), below.
 - Backlight saving by picture content (CABC): DCS 0x55 = 1 (interface),
   2 (still), 3 (video), 0 (off), on page 0x10.
 - Refresh rates: Xiaomi lists 144, 120, 90, 60, 50, 48 and 30 Hz, all by the
-  length of the front porch; we have 144 and 60.
+  length of the front porch. Tried on the phone with modelines in Hyprland
+  (415.555 MHz, 1080 1120 1132 1175, 2400 and a longer front porch) and measured
+  at the vblanks: 119.85, 89.87, 59.92, 49.93, 47.94 and 29.96 Hz. The next image
+  has them as modes of the panel; 144 stays the default. After a modeline only
+  the mode `preferred` brings 144 back.
 - HDR10: Xiaomi marks the panel `hdr-enabled`, but the link is 8 bits per
   colour (DSC), and the primaries and brightness beside it are the same
   numbers as for an AMOLED panel in the same file, so not this panel's.
@@ -1010,6 +1013,25 @@ ours. None of it has been tried on the phone:
 - No barometer (BMP285) and no body sensor (ADUX1050): the stock sensor list
   names them for other models, and the sensor hub here offers neither
   (`pressure`, `sar`).
+
+## The notification light (2026-12-25)
+
+`leds-qcom-lpg` drives it as `white:indicator` (max 511). Tried on the phone
+before the image that has it, by adding the node at run time: the pattern is in
+the lookup table, the channel runs and the output stage is on (0xd046 = 0x20).
+Whether it is well seen is still to be looked at.
+
+`apollo-notification-light` (a system service, started by udev when the light is
+there) pulses it for notifications that came while the screen was off, until the
+screen comes on; not in do not disturb. The PMIC plays the pulse itself
+(`hw_pattern`), so it needs no CPU in sleep. Two things about that file:
+
+- only the first and the last step may have a length of their own, and each
+  step is followed by one of length 0 with the same brightness;
+- `repeat` has to be written first, though it already reads -1: until then the
+  trigger hands 0 to the driver, which refuses every pattern with EINVAL.
+
+`/usr/lib/omamobile-apollo/apollo-notification-light test` pulses for 10 s.
 
 ## Automatic brightness (2026-12-25)
 

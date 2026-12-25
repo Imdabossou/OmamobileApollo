@@ -1,0 +1,2 @@
+# SPDX-License-Identifier: MIT
+ACTION=="add", SUBSYSTEM=="leds", KERNEL=="white:indicator", TAG+="systemd", ENV{SYSTEMD_WANTS}+="omamobile-notification-light.service"

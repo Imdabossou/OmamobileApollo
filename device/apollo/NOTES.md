@@ -465,10 +465,20 @@ loaded profiles and the active one; if Three UK's isn't active,
   reports both working). The charger's float voltage comes from the DT
   battery, 4.48 V (the stock battery profile's maximum). Without fast
   charging, expect the PMIC's own rate at 5 V.
+  **Never charge with a kernel older than patch 0037** (0.7.0 and before):
+  the driver used the PMI8998's voltage scale, so the limit was 4.93 V. On
+  2026-12-24 and 25 the battery spent about 93 minutes over 4.48 V and
+  reached 4.62 V. Check: register 0x1070 of the PM8150B (USID 2) must read
+  0x58 (3.6 V + 88 * 10 mV).
   On the phone (2026-12-24) a plain charger gave 0.9 to 1.15 A at 4.7 V, and
   the battery took about 0.2 to 0.5 A with the screen on. Kernel patch 0022
   corrects the status, which read "Discharging" meanwhile, the input current
   (it read a fifth) and the charger's burst of events every 3 s.
+- **Battery percentage**: the gauge itself counts, from its own memory. The
+  PM8150B here is revision 2 (0x103 of USID 2 reads 02), whose words are not
+  revision 1's: BATT_SOC 455, FULL_SOC 461, MONOTONIC_SOC 469 (the _v2 ones in
+  qpnp-fg-gen4.c). The percentage is BATT_SOC over FULL_SOC. Before patch 0038
+  a full battery showed 99 %.
 - **Fast charging (33 W)**: off until `apollo-usbc enable` (a restart) and
   then `apollo-fastcharge enable`. One TI
   BQ25970 charge pump (I2C 15 at 0x66, IRQ on GPIO 68; the stock DT's SMB1390

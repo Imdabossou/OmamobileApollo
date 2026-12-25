@@ -19,8 +19,21 @@ _camera_lenses_unedited() {
   if cmp -s "$src" "$home/.config/omacam/lenses.toml"; then rm -f "$home/.config/omacam/lenses.toml"; fi
 }
 
+# Omarchy's own line for mpv copies every frame out of the video chip, 4K at
+# nearly ten times the processor time. Only that very line is changed.
+_mpv_direct() {
+  local home conf
+  home=$(getent passwd 1000 | cut -d: -f6)
+  conf=$home/.config/mpv/mpv.conf
+  [[ -n $home && -f $conf && ! -L $conf ]] || return 0
+  grep -qx 'hwdec=auto-safe,v4l2m2m-copy' "$conf" || return 0
+  sed -i 's/^hwdec=auto-safe,v4l2m2m-copy$/hwdec=auto-safe,v4l2m2m,v4l2m2m-copy/' "$conf"
+  chown 1000:1000 "$conf"
+}
+
 post_install() {
   _camera_lenses
+  _mpv_direct
 }
 
 pre_upgrade() {
@@ -29,4 +42,5 @@ pre_upgrade() {
 
 post_upgrade() {
   _camera_lenses
+  _mpv_direct
 }

@@ -173,7 +173,15 @@ grep -q 'etc/skel/.config/omacam/lenses.toml' PKGBUILD
   echo old >"$t/home/.config/omacam/lenses.toml"
   _camera_lenses_unedited "$t/old"; _camera_lenses omacam/lenses.toml
   cmp omacam/lenses.toml "$t/home/.config/omacam/lenses.toml"
+  # mpv: Omarchy's own line gets the direct mode, anything else is the owner's
+  chown() { :; }
+  c=$t/home/.config/mpv/mpv.conf; _mpv_direct; [[ ! -e $c ]]; mkdir -p "${c%/*}"
+  printf '# Omarchy\nhwdec=auto-safe,v4l2m2m-copy\nvolume=50\n' >"$c"; _mpv_direct; _mpv_direct
+  diff "$c" <(printf '# Omarchy\nhwdec=auto-safe,v4l2m2m,v4l2m2m-copy\nvolume=50\n')
+  echo 'hwdec=no' >"$c"; _mpv_direct; grep -qx 'hwdec=no' "$c"
 )
+grep -qx 'hwdec=auto-safe,v4l2m2m,v4l2m2m-copy' mpv/mpv.conf
+grep -q 'etc/skel/.config/mpv/mpv.conf' PKGBUILD
 grep -q 'size_limit_mb - - - - 128' apollo-udmabuf.conf
 # the time: kept across restarts, and asked for with the USB cable out
 grep -qx 'RequiredForOnline=no' 20-usb-gadget.network

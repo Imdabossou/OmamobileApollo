@@ -116,6 +116,8 @@ package() {
   # install script gives it to the user of a phone already set up
   install -Dm644 "$s/omacam/lenses.toml" "$pkgdir/etc/skel/.config/omacam/lenses.toml"
   install -Dm644 "$s/omacam/lenses.toml" "$pkgdir/usr/share/omamobile/device/apollo/omacam-lenses.toml"
+  # before Omarchy writes its own first line there, which copies every frame
+  install -Dm644 "$s/mpv/mpv.conf" "$pkgdir/etc/skel/.config/mpv/mpv.conf"
   install -Dm644 "$s/apollo-udmabuf.conf" "$pkgdir/usr/lib/tmpfiles.d/apollo-udmabuf.conf"
   install -Dm644 "$s/q6voiced/q6voiced.conf" "$pkgdir/usr/share/q6voiced/q6voiced.conf"
   install -Dm644 "$s/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"

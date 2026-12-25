@@ -1013,7 +1013,7 @@ decoder, bit for bit, every time; 4K60 costs 0.45 s of processor time for 4 s of
 video against 8.9 s in software. Two streams at once, six rounds of sleep and
 powering down when idle work. mpv uses it by itself (Omarchy's `hwdec`).
 GStreamer has no trouble with the codec; ffmpeg's own `*_v4l2m2m` had, and
-`packages/ffmpeg` fixes it (0003 and 0004 there):
+`packages/ffmpeg` fixes it (0003 to 0006 there):
 
 - Its decoders didn't hand out DMA-BUFs, which Firefox wants: after the first
   frame it went back to software. Nor could they seek.
@@ -1025,6 +1025,14 @@ GStreamer has no trouble with the codec; ffmpeg's own `*_v4l2m2m` had, and
 - Encoding 3840x2160 crashed: the codec rounds the height up to 2176 and
   ffmpeg read that many lines from the frame. 1280x720 came out as 1280x736.
   Now 4K, 1080p, 720p and 1000x562 have their own size and the right picture.
+- 10-bit video (HEVC Main 10, so HDR) always fell back to the processor: the
+  driver's P010 wasn't in ffmpeg's table (0005). Now it has the software
+  decoder's frames, bit for bit, and a noisy 4K clip decodes at 102 frames a
+  second against 32.
+- mpv could only copy the frames, out of uncached memory. With 0006 and
+  `hwdec=v4l2m2m` it shows them as they are: 4K30 HDR takes 10 % of a core
+  instead of 89 %. The device package puts that in a new user's `mpv.conf` and
+  into Omarchy's own line for a user who has it.
 
 Firefox 162 then plays 1080p H.264 with a quarter of one core instead of more
 than a whole one, no frame dropped, the same picture as in software. VP9 it

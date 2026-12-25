@@ -25,6 +25,8 @@ full = { size = [12032, 9024], light = 2.0, max_gain = 16.0 }
 # 60 fps video: the preview's mode stops at 30, this one makes 120. 16:9, a
 # twentieth narrower; the last 8 columns are for the GPU's neighbours.
 video60 = { mode = [1920, 1080], size = [1912, 1080] }
+# 4K, 30 fps: the mode stock films 4K with, four fifths of the width.
+video4k = { mode = [4864, 2736], size = [3840, 2160] }
 autofocus = true
 
 [[lens]]
@@ -35,6 +37,7 @@ zoom = 0.6
 f_number = 2.4
 preview = [2096, 1560]
 still = [4200, 3120]
+video4k = { mode = [4208, 3120], size = [3840, 2160] }
 autofocus = false
 
 [[lens]]

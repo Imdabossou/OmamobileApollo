@@ -522,8 +522,19 @@ Patch 0063 to libcamera keeps the mode from applications that name no size.
   apart. The driver's default for it is 30 fps, so that other software asking
   for 1080p doesn't get short, dark frames. It needs its C-PHY rate, 748.8 MHz,
   in the device tree: the next boot image.
-- 4K (4864x2736 at 60 fps in the sensor) is not used yet: it is too much for
-  frames copied by the processor on their way to the encoder.
+- 4K is 3840x2160 at 30 fps, about 45 Mb/s, on the wide camera (its 4864x2736
+  mode, scaled on the GPU) and the ultrawide (omacam 0007, `video4k`). The frames
+  are still copied by the processor, four of its cores' worth: the ultrawide
+  missed 5 frames of 150, the wide camera 23 of 209. Handing the GPU's buffers to
+  the encoder is what's left to do; 4K at 60 fps would need it.
+- Without a rate asked for, our libcamera now keeps to 30 fps (patch 0067). A
+  program that wanted 720p, as for a video call, got the sensors' small modes at
+  120 fps, no frame exposed for longer than 8 ms.
+- The front and macro sensors' drivers stated the link's rate as the pixel rate
+  (patch 0044): the front camera's frames were stated 2.7 times too long, so were
+  its exposure times, and the anti-flicker steps missed the lamps' period.
+  Stated and measured rates of a mode are quick to compare: `cam` prints the
+  frame rate, and libcamera's log the frame durations.
 - The flash is the lamp's steady light (`white:flash`, through logind), on for
   about 1.5 s until exposure has settled, then the photo. The rear light sensor
   read 6500 lux beside it. logind refuses callers without a seat, so over SSH

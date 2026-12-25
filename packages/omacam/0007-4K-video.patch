@@ -1,0 +1,645 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] 4K video
+
+A lens's 4K mode (`video4k` in the lens table) with a button beside 60 FPS and
+an entry in the settings: 3840x2160 at 30 fps, about 47 Mb/s, H.264 level 5.1.
+The two buttons exclude each other. 4K is only for the phone's own encoder:
+with another one, or on a lens without the mode, video is 1080p.
+
+diff --git a/crates/omacam-core/src/controller.rs b/crates/omacam-core/src/controller.rs
+index 0b57e34..cae2897 100644
+--- a/crates/omacam-core/src/controller.rs
++++ b/crates/omacam-core/src/controller.rs
+@@ -13,7 +13,7 @@ use crate::framing;
+ pub use crate::framing::Transform;
+ use crate::lens::{Facing, Lens, LensTable, Role, TableSpec};
+ use crate::lowlight::{self, LowLight};
+-use crate::switch::{Action, FrameKind, SwitchController, Target};
++use crate::switch::{Action, FrameKind, SwitchController, Target, VideoMode};
+ use crate::zoom::{Ladder, ZoomPlanner, ZoomSource};
+ 
+ /// How long to wait before trying a camera again after it failed to start
+@@ -40,6 +40,8 @@ pub struct Options {
+     /// Frames per second asked of a camera in video mode, where its mode
+     /// allows it (30 or 60).
+     pub video_fps: u32,
++    /// 4K video, on the lenses that have a mode for it.
++    pub video_4k: bool,
+     /// Merge Night and HDR bursts from the raw frames, where the camera
+     /// gives them; otherwise from the processed ones.
+     pub raw_merge: bool,
+@@ -59,6 +61,7 @@ impl Default for Options {
+             tap_to_focus: true,
+             low_light: true,
+             video_fps: 30,
++            video_4k: false,
+             raw_merge: true,
+             fast_shutter: true,
+             full_res: false,
+@@ -159,6 +162,12 @@ pub struct ViewState {
+     pub can_60fps: bool,
+     /// The frame rate video mode asks for now (30 or 60).
+     pub video_fps: u32,
++    /// The streaming lens has a mode for 4K video.
++    pub can_4k: bool,
++    /// The 4K setting.
++    pub video_4k: bool,
++    /// The preview runs in the 4K mode.
++    pub streams_4k: bool,
+ }
+ 
+ struct Side {
+@@ -400,6 +409,16 @@ impl Controller {
+             low_light: side.is_some_and(|s| s.falls_back()),
+             can_60fps: self.can_60fps(),
+             video_fps: self.opts.video_fps,
++            can_4k: self
++                .switch
++                .streaming()
++                .and_then(|(_, t)| self.table.lenses().get(t.lens))
++                .is_some_and(|l| l.video4k.is_some()),
++            video_4k: self.opts.video_4k,
++            streams_4k: self
++                .switch
++                .streaming()
++                .is_some_and(|(_, t)| t.video == Some(VideoMode::Uhd)),
+         }
+     }
+ 
+@@ -415,9 +434,18 @@ impl Controller {
+         })
+     }
+ 
+-    /// The preview of `lens` runs in its own mode for 60 fps video.
+-    fn wants_video60(&self, lens: &crate::lens::Lens) -> bool {
+-        self.mode == Mode::Video && self.opts.video_fps >= 60 && lens.video60.is_some()
++    /// The mode for video that the preview of `lens` should run in. 4K goes
++    /// before 60 fps: there is no mode for both.
++    fn wants_video(&self, lens: &crate::lens::Lens) -> Option<VideoMode> {
++        if self.mode != Mode::Video {
++            None
++        } else if self.opts.video_4k && lens.video4k.is_some() {
++            Some(VideoMode::Uhd)
++        } else if self.opts.video_fps >= 60 && lens.video60.is_some() {
++            Some(VideoMode::Fps60)
++        } else {
++            None
++        }
+     }
+ 
+     /// The frame duration to ask of a stream of `camera`, microseconds:
+@@ -515,12 +543,15 @@ impl Controller {
+         let settings = self.exposure.effective(&lens.caps);
+         target.controls.af_continuous = lens.autofocus && settings.lens.is_auto();
+         target.controls.settings = Some(settings);
+-        target.video60 = purpose == Purpose::Preview && self.wants_video60(lens);
+-        target.controls.frame_duration_us = if target.video60 {
+-            // Known without the mode's report, which the last mode left.
+-            Some(16_667)
+-        } else {
+-            self.frame_duration_for(&lens.id, purpose)
++        target.video = self
++            .wants_video(lens)
++            .filter(|_| purpose == Purpose::Preview);
++        // A video mode's is known without its report: what's there is the
++        // last mode's.
++        target.controls.frame_duration_us = match target.video {
++            Some(VideoMode::Fps60) => Some(16_667),
++            Some(VideoMode::Uhd) => Some(33_333),
++            None => self.frame_duration_for(&lens.id, purpose),
+         };
+         if self.opts.transfer_exposure {
+             if let Some((from, meta)) = &self.last_meta {
+@@ -553,7 +584,12 @@ impl Controller {
+                 let stream = match target.purpose {
+                     Purpose::Preview => StreamRequest {
+                         purpose: Purpose::Preview,
+-                        size: lens.video60.filter(|_| target.video60).or(lens.preview),
++                        size: match target.video {
++                            Some(VideoMode::Fps60) => lens.video60,
++                            Some(VideoMode::Uhd) => lens.video4k,
++                            None => None,
++                        }
++                        .or(lens.preview),
+                         buffers: self.opts.preview_buffers,
+                         fallbacks: Vec::new(),
+                         raw: false,
+@@ -712,20 +748,31 @@ impl Controller {
+         out
+     }
+ 
++    /// 4K video (a setting). Ignored while recording.
++    pub fn set_video_4k(&mut self, on: bool, now: Instant) -> Vec<Output> {
++        let mut out = Vec::new();
++        if !self.recording && self.opts.video_4k != on {
++            self.opts.video_4k = on;
++            self.push_frame_rate(now, &mut out);
++        }
++        out
++    }
++
+     /// Bring the preview to the wanted frame rate: in another mode of the
+     /// camera where it has one for that, else by its frame duration.
+     fn push_frame_rate(&mut self, now: Instant, out: &mut Vec<Output>) {
+-        let other_mode = self.switch.wanted().is_some_and(|t| {
+-            t.purpose == Purpose::Preview
+-                && self
+-                    .table
+-                    .lenses()
+-                    .get(t.lens)
+-                    .is_some_and(|l| t.video60 != self.wants_video60(l))
+-        });
+-        if other_mode {
+-            self.request_preview(now, out);
+-            return;
++        let modes = self
++            .switch
++            .wanted()
++            .filter(|t| t.purpose == Purpose::Preview)
++            .and_then(|t| Some((t.video, self.wants_video(self.table.lenses().get(t.lens)?))));
++        if let Some((now_in, wanted)) = modes {
++            if now_in != wanted {
++                self.request_preview(now, out);
++            }
++            if now_in != wanted || wanted.is_some() {
++                return; // the start sets the rate
++            }
+         }
+         let Some((generation, lens)) = self.preview_lens() else {
+             return;
+@@ -1927,12 +1974,13 @@ mirror = true
+         let now = Instant::now();
+         let spec = TableSpec::parse(
+             "[[lens]]\nrole = \"main\"\nid = \"main\"\nzoom = 1.0\npreview = [2992, 2244]\n\
+-             video60 = { mode = [1920, 1080], size = [1912, 1080] }\n",
++             video60 = { mode = [1920, 1080], size = [1912, 1080] }\n\
++             video4k = { mode = [4864, 2736], size = [3840, 2160] }\n",
+         )
+         .unwrap();
+         let cams = vec![CameraInfo {
+             id: "main".into(),
+-            raw_sizes: vec![Size::new(1920, 1080)],
++            raw_sizes: vec![Size::new(1920, 1080), Size::new(4864, 2736)],
+             ..CameraInfo::default()
+         }];
+         let mut c = Controller::new(&spec, &cams, Options::default());
+@@ -1962,6 +2010,18 @@ mirror = true
+         }
+         c.on_event(e, now);
+         c.on_event(frame(g, "main", 10_000), now);
++        // 4K has a mode of its own, which goes before 60 fps.
++        assert!(c.view().can_4k && !c.view().streams_4k);
++        let (g, size, d) = start(&c.set_video_4k(true, now));
++        assert_eq!((size, d), (Some(Size::new(3840, 2160)), Some(33_333)));
++        let mut e = started(g, "main");
++        if let Event::Started { max_fps, .. } = &mut e {
++            *max_fps = Some(60.0);
++        }
++        c.on_event(e, now);
++        c.on_event(frame(g, "main", 10_000), now);
++        assert!(c.view().streams_4k);
++        assert!(commands(&c.set_video_fps(30, now)).is_empty());
+         // Photos have the whole picture back.
+         let (_, size, d) = start(&c.set_mode(Mode::Photo, now));
+         assert_eq!((size, d), (Some(Size::new(2992, 2244)), Some(33_333)));
+diff --git a/crates/omacam-core/src/lens.rs b/crates/omacam-core/src/lens.rs
+index ff15a4d..cb0ecf2 100644
+--- a/crates/omacam-core/src/lens.rs
++++ b/crates/omacam-core/src/lens.rs
+@@ -96,6 +96,8 @@ pub struct Lens {
+     /// 16:9, as the video is, and fills the view: the picture on the screen
+     /// is then just what is recorded.
+     pub video60: Option<Size>,
++    /// The same for 4K video (`video4k` in the table), at 30 fps.
++    pub video4k: Option<Size>,
+ }
+ 
+ /// The share of a still mode's field of view that a preview mode shows,
+@@ -189,18 +191,33 @@ struct LensEntry {
+     /// The sensor's full mode (see [`Lens::full`]).
+     full: Option<FullEntry>,
+     /// The mode for 60 fps video (see [`Lens::video60`]).
+-    video60: Option<Video60Entry>,
++    video60: Option<VideoEntry>,
++    /// The mode for 4K video.
++    video4k: Option<VideoEntry>,
+ }
+ 
+ #[derive(Debug, Clone, Deserialize)]
+ #[serde(deny_unknown_fields)]
+-struct Video60Entry {
++struct VideoEntry {
+     /// The sensor's mode, which the camera must have.
+     mode: [u32; 2],
+     /// The size to stream of it: a little is lost at the edges.
+     size: [u32; 2],
+ }
+ 
++impl VideoEntry {
++    fn fits(&self) -> bool {
++        !self.size.contains(&0) && self.size[0] <= self.mode[0] && self.size[1] <= self.mode[1]
++    }
++
++    /// The size to stream, where the camera has the mode.
++    fn resolve(&self, cam: &CameraInfo) -> Option<Size> {
++        cam.raw_sizes
++            .contains(&Size::new(self.mode[0], self.mode[1]))
++            .then_some(Size::new(self.size[0], self.size[1]))
++    }
++}
++
+ #[derive(Debug, Clone, Deserialize)]
+ #[serde(deny_unknown_fields)]
+ struct FullEntry {
+@@ -292,13 +309,15 @@ impl TableSpec {
+                     )));
+                 }
+             }
+-            if let Some(v) = &e.video60 {
+-                if v.size.contains(&0) || v.size[0] > v.mode[0] || v.size[1] > v.mode[1] {
+-                    return Err(TableError::Invalid(format!(
+-                        "{}: the 60 fps size must fit its mode",
+-                        e.id
+-                    )));
+-                }
++            if [&e.video60, &e.video4k]
++                .into_iter()
++                .flatten()
++                .any(|v| !v.fits())
++            {
++                return Err(TableError::Invalid(format!(
++                    "{}: a video size must fit its mode",
++                    e.id
++                )));
+             }
+             if let Some(r) = e.rotation {
+                 if r % 90 != 0 || r >= 360 {
+@@ -386,11 +405,8 @@ impl TableSpec {
+                         };
+                         cam.raw_sizes.contains(&size).then_some((size, spec))
+                     }),
+-                    video60: e.video60.as_ref().and_then(|v| {
+-                        cam.raw_sizes
+-                            .contains(&Size::new(v.mode[0], v.mode[1]))
+-                            .then_some(Size::new(v.size[0], v.size[1]))
+-                    }),
++                    video60: e.video60.as_ref().and_then(|v| v.resolve(cam)),
++                    video4k: e.video4k.as_ref().and_then(|v| v.resolve(cam)),
+                 });
+             }
+         }
+@@ -429,6 +445,7 @@ impl TableSpec {
+                 short_still: None,
+                 full: None,
+                 video60: None,
++                video4k: None,
+             });
+         }
+         LensTable {
+diff --git a/crates/omacam-core/src/switch.rs b/crates/omacam-core/src/switch.rs
+index 2129f0b..076d51b 100644
+--- a/crates/omacam-core/src/switch.rs
++++ b/crates/omacam-core/src/switch.rs
+@@ -15,6 +15,15 @@ use std::time::{Duration, Instant};
+ 
+ use crate::backend::{Controls, Purpose};
+ 
++/// A mode of the camera's own for video, in place of its preview's.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum VideoMode {
++    /// `video60` in the lens table.
++    Fps60,
++    /// `video4k`, at 30 fps.
++    Uhd,
++}
++
+ /// What should be streaming.
+ #[derive(Debug, Clone, PartialEq)]
+ pub struct Target {
+@@ -24,9 +33,8 @@ pub struct Target {
+     /// lens table's indices change when cameras come and go.
+     pub camera: String,
+     pub purpose: Purpose,
+-    /// The camera's own mode for 60 fps video (`video60` in the lens table),
+-    /// not its usual preview.
+-    pub video60: bool,
++    /// The preview in a mode for video, not its usual one.
++    pub video: Option<VideoMode>,
+     /// Start values (exposure hints, autofocus mode). Not part of identity.
+     pub controls: Controls,
+ }
+@@ -37,15 +45,13 @@ impl Target {
+             lens,
+             camera: format!("lens{lens}"),
+             purpose,
+-            video60: false,
++            video: None,
+             controls: Controls::default(),
+         }
+     }
+ 
+     fn same_stream(&self, other: &Target) -> bool {
+-        self.camera == other.camera
+-            && self.purpose == other.purpose
+-            && self.video60 == other.video60
++        self.camera == other.camera && self.purpose == other.purpose && self.video == other.video
+     }
+ }
+ 
+diff --git a/crates/omacam-record/src/lib.rs b/crates/omacam-record/src/lib.rs
+index 23858cb..356a15e 100644
+--- a/crates/omacam-record/src/lib.rs
++++ b/crates/omacam-record/src/lib.rs
+@@ -80,8 +80,7 @@ pub enum Codec {
+ }
+ 
+ impl Codec {
+-    pub const PREFERENCE: [Codec; 4] =
+-        [Codec::V4l2H264, Codec::X264, Codec::OpenH264, Codec::Vp8];
++    pub const PREFERENCE: [Codec; 4] = [Codec::V4l2H264, Codec::X264, Codec::OpenH264, Codec::Vp8];
+ 
+     pub fn extension(self) -> &'static str {
+         match self {
+@@ -133,16 +132,18 @@ impl Codec {
+     }
+ 
+     /// The encoder, parser and muxer, as a pipeline fragment.
+-    fn chain(self, bitrate_kbps: u32, fps: u32) -> String {
++    fn chain(self, bitrate_kbps: u32, fps: u32, uhd: bool) -> String {
+         let keyint = fps * 2;
+         match self {
+             // The level is only a ceiling for what the app records (up to
+-            // 1080p60); without one the driver's lowest is negotiated.
++            // 1080p60, or 4K at 30); without one the driver's lowest is
++            // negotiated.
+             Codec::V4l2H264 => format!(
+                 "v4l2h264enc extra-controls=\"controls,video_bitrate={},video_bitrate_mode=0,\
+                  h264_i_frame_period={keyint}\" \
+-                 ! video/x-h264,profile=(string)high,level=(string)4.2 ! h264parse",
+-                bitrate_kbps * 1000
++                 ! video/x-h264,profile=(string)high,level=(string){} ! h264parse",
++                bitrate_kbps * 1000,
++                if uhd { "5.1" } else { "4.2" }
+             ),
+             Codec::X264 => format!(
+                 "x264enc speed-preset=ultrafast tune=zerolatency bitrate={bitrate_kbps} \
+@@ -553,7 +554,8 @@ impl Recorder {
+             color = c.codec.colorimetry(),
+             ow = c.out_width,
+             oh = c.out_height,
+-            chain = c.codec.chain(c.bitrate_kbps(), c.fps),
++            chain = c.codec
++                .chain(c.bitrate_kbps(), c.fps, c.out_width > 1920),
+             tags = tags(c),
+             muxer = c.codec.muxer(),
+         );
+diff --git a/crates/omacam/src/app.rs b/crates/omacam/src/app.rs
+index 3b85d0a..1b9ba79 100644
+--- a/crates/omacam/src/app.rs
++++ b/crates/omacam/src/app.rs
+@@ -21,7 +21,7 @@ use omacam_core::{capture, Controller};
+ 
+ use crate::exif;
+ use crate::photo;
+-use crate::settings::Settings;
++use crate::settings::{Settings, VideoResolution};
+ use crate::viewfinder::{Decor, Placement, Ring, Viewfinder};
+ use crate::{CaptureMode, Cli};
+ 
+@@ -210,6 +210,8 @@ struct App {
+     lock_chip: gtk::Label,
+     low_light_chip: gtk::Box,
+     fps_toggle: gtk::ToggleButton,
++    /// Video: 4K, instead of 60 fps.
++    uhd_toggle: gtk::ToggleButton,
+     setting_fps: Cell<bool>,
+     /// Photo: HDR bursts on or off.
+     hdr_toggle: gtk::ToggleButton,
+@@ -608,6 +610,15 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+     fps_toggle.set_margin_end(64);
+     fps_toggle.set_visible(false);
+     overlay.add_overlay(&fps_toggle);
++    let uhd_toggle = gtk::ToggleButton::with_label("4K");
++    uhd_toggle.add_css_class("fps-toggle");
++    uhd_toggle.set_tooltip_text(Some("Record in 4K, at 30 frames per second"));
++    uhd_toggle.set_halign(gtk::Align::End);
++    uhd_toggle.set_valign(gtk::Align::Start);
++    uhd_toggle.set_margin_top(16);
++    uhd_toggle.set_margin_end(152);
++    uhd_toggle.set_visible(false);
++    overlay.add_overlay(&uhd_toggle);
+     // Photo: HDR, in the same place (the two never show together).
+     let hdr_toggle = gtk::ToggleButton::with_label("HDR");
+     hdr_toggle.add_css_class("fps-toggle");
+@@ -755,6 +766,7 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+         lock_chip,
+         low_light_chip,
+         fps_toggle: fps_toggle.clone(),
++        uhd_toggle: uhd_toggle.clone(),
+         setting_fps: Cell::new(false),
+         hdr_toggle: hdr_toggle.clone(),
+         flash_toggle: flash_toggle.clone(),
+@@ -813,13 +825,35 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+             let fps = if b.is_active() { 60 } else { 30 };
+             let mut s = a.settings.borrow().clone();
+             s.video_fps = fps;
++            if fps == 60 && s.video_resolution == VideoResolution::Uhd {
++                s.video_resolution = VideoResolution::FullHd;
++            }
+             if let Err(e) = s.save(&a.settings_path) {
+                 a.error(&format!("Settings not saved: {e}"));
+             }
+             *a.settings.borrow_mut() = s;
+-            if let Some(out) = a.with_controller(|c| c.set_video_fps(fps, Instant::now())) {
+-                a.apply(out);
++            a.push_video_settings();
++        });
++    }
++    {
++        let a = Rc::downgrade(&app);
++        uhd_toggle.connect_toggled(move |b| {
++            let Some(a) = a.upgrade() else { return };
++            if a.setting_fps.get() {
++                return;
++            }
++            let mut s = a.settings.borrow().clone();
++            if b.is_active() {
++                s.video_resolution = VideoResolution::Uhd;
++                s.video_fps = 30;
++            } else {
++                s.video_resolution = VideoResolution::FullHd;
++            }
++            if let Err(e) = s.save(&a.settings_path) {
++                a.error(&format!("Settings not saved: {e}"));
+             }
++            *a.settings.borrow_mut() = s;
++            a.push_video_settings();
+         });
+     }
+     {
+@@ -878,6 +912,7 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+         app.lock_chip.upcast_ref(),
+         app.low_light_chip.upcast_ref(),
+         app.fps_toggle.upcast_ref(),
++        app.uhd_toggle.upcast_ref(),
+         app.hdr_toggle.upcast_ref(),
+         app.full_toggle.upcast_ref(),
+         app.flash_toggle.upcast_ref(),
+@@ -970,6 +1005,7 @@ async fn run_script(app: Rc<App>, steps: Vec<crate::script::Step>) {
+             Step::Hdr(on) => app.hdr_toggle.set_active(on),
+             Step::Flash(mode) => app.set_flash(mode),
+             Step::FullRes(on) => app.full_toggle.set_active(on),
++            Step::Uhd(on) => app.uhd_toggle.set_active(on),
+             Step::Tap(u, v) => app.tap_at(u, v),
+             Step::Pro(on) => app.pro_toggle.set_active(on),
+             Step::ProEdit(which) => {
+@@ -1244,6 +1280,7 @@ impl App {
+                     full_res: self.settings.borrow().full_res,
+                     low_light: self.settings.borrow().low_light,
+                     video_fps: self.settings.borrow().video_fps,
++                    video_4k: self.settings.borrow().video_resolution == VideoResolution::Uhd,
+                     raw_merge: !self.cli.no_raw_merge,
+                     ..Options::default()
+                 };
+@@ -1749,11 +1786,18 @@ impl App {
+         let video_mode = view.mode == omacam_core::controller::Mode::Video;
+         self.fps_toggle
+             .set_visible(video_mode && view.can_60fps && !view.recording);
+-        if self.fps_toggle.is_active() != (view.video_fps >= 60) {
+-            self.setting_fps.set(true);
+-            self.fps_toggle.set_active(view.video_fps >= 60);
+-            self.setting_fps.set(false);
+-        }
++        self.uhd_toggle
++            .set_visible(video_mode && view.can_4k && !view.recording);
++        // 4K goes before 60 fps, and only on a lens that has it.
++        let fps60 = view.video_fps >= 60 && !(view.video_4k && view.can_4k);
++        self.setting_fps.set(true);
++        if self.fps_toggle.is_active() != fps60 {
++            self.fps_toggle.set_active(fps60);
++        }
++        if self.uhd_toggle.is_active() != view.video_4k {
++            self.uhd_toggle.set_active(view.video_4k);
++        }
++        self.setting_fps.set(false);
+         self.hdr_toggle.set_visible(
+             !video_mode && !self.mode_night.is_active() && !self.pro_toggle.is_active(),
+         );
+@@ -2405,7 +2449,8 @@ impl App {
+         // it; else 30.
+         let view = self.controller.borrow().as_ref().map(|c| c.view());
+         let measured = self.fps.borrow().value;
+-        let want60 = settings.video_fps >= 60 && view.as_ref().is_some_and(|v| v.can_60fps);
++        let uhd = view.as_ref().is_some_and(|v| v.streams_4k);
++        let want60 = settings.video_fps >= 60 && !uhd && view.as_ref().is_some_and(|v| v.can_60fps);
+         let fps = if want60 && measured >= 50.0 { 60 } else { 30 };
+         if want60 && fps == 30 {
+             self.error(&format!(
+@@ -2421,7 +2466,13 @@ impl App {
+                 longitude: f.longitude,
+                 altitude: f.altitude,
+             });
+-        let (out_w, out_h) = settings.video_resolution.size();
++        let (out_w, out_h) = match settings.video_resolution {
++            // Only from a 4K mode, and only by the phone's own encoder.
++            VideoResolution::Uhd if !uhd || codec != omacam_record::Codec::V4l2H264 => {
++                VideoResolution::FullHd.size()
++            }
++            r => r.size(),
++        };
+         let config = omacam_record::Config {
+             path: omacam_record::next_path(&dir, &stamp, codec.extension()),
+             codec,
+@@ -2474,6 +2525,24 @@ impl App {
+         self.refresh();
+     }
+ 
++    /// The frame rate and the 4K setting, to the camera.
++    fn push_video_settings(self: &Rc<Self>) {
++        let (fps, uhd) = {
++            let s = self.settings.borrow();
++            (s.video_fps, s.video_resolution == VideoResolution::Uhd)
++        };
++        let now = Instant::now();
++        let out = self.with_controller(|c| {
++            let mut out = c.set_video_4k(uhd, now);
++            out.extend(c.set_video_fps(fps, now));
++            out
++        });
++        if let Some(out) = out {
++            self.apply(out);
++        }
++        self.refresh();
++    }
++
+     /// Stabilization for video from `camera`: asked for, a gyroscope, and
+     /// a back camera (the selfie camera's frames are mirrored and it is
+     /// usually held still at arm's length).
+@@ -2800,6 +2869,7 @@ impl App {
+             let out = a.with_controller(|c| {
+                 let mut out = c.set_low_light(s.low_light, now);
+                 out.extend(c.set_video_fps(s.video_fps, now));
++                out.extend(c.set_video_4k(s.video_resolution == VideoResolution::Uhd, now));
+                 out
+             });
+             if let Some(out) = out {
+diff --git a/crates/omacam/src/script.rs b/crates/omacam/src/script.rs
+index 9da06d3..1e3ed2b 100644
+--- a/crates/omacam/src/script.rs
++++ b/crates/omacam/src/script.rs
+@@ -33,6 +33,8 @@ pub enum Step {
+     /// The lamp for photos: off, auto or on.
+     Flash(crate::flash::FlashMode),
+     FullRes(bool),
++    /// The 4K button.
++    Uhd(bool),
+     /// Show or hide the Pro panel.
+     Pro(bool),
+     /// Open a Pro editor: shutter, iso, wb or focus.
+@@ -86,6 +88,7 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
+             "flash" if arg == "on" => Step::Flash(crate::flash::FlashMode::On),
+             "hdr" if arg == "on" || arg == "off" => Step::Hdr(arg == "on"),
+             "full" if arg == "on" || arg == "off" => Step::FullRes(arg == "on"),
++            "4k" if arg == "on" || arg == "off" => Step::Uhd(arg == "on"),
+             "pro" if arg == "on" || arg == "off" => Step::Pro(arg == "on"),
+             "pro-edit" if ["shutter", "iso", "wb", "focus"].contains(&arg) => {
+                 Step::ProEdit(arg.into())
+diff --git a/crates/omacam/src/settings.rs b/crates/omacam/src/settings.rs
+index d7ee39a..7abf5b9 100644
+--- a/crates/omacam/src/settings.rs
++++ b/crates/omacam/src/settings.rs
+@@ -137,6 +137,8 @@ impl Grid {
+ 
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+ pub enum VideoResolution {
++    #[serde(rename = "2160p")]
++    Uhd,
+     #[default]
+     #[serde(rename = "1080p")]
+     FullHd,
+@@ -145,11 +147,16 @@ pub enum VideoResolution {
+ }
+ 
+ impl VideoResolution {
+-    pub const ALL: [VideoResolution; 2] = [VideoResolution::FullHd, VideoResolution::Hd];
++    pub const ALL: [VideoResolution; 3] = [
++        VideoResolution::Uhd,
++        VideoResolution::FullHd,
++        VideoResolution::Hd,
++    ];
+ 
+     /// Landscape width and height of the encoded frames.
+     pub fn size(self) -> (u32, u32) {
+         match self {
++            VideoResolution::Uhd => (3840, 2160),
+             VideoResolution::FullHd => (1920, 1080),
+             VideoResolution::Hd => (1280, 720),
+         }
+@@ -157,6 +164,7 @@ impl VideoResolution {
+ 
+     pub fn label(self) -> &'static str {
+         match self {
++            VideoResolution::Uhd => "4K where the lens has it, 30 fps",
+             VideoResolution::FullHd => "1080p",
+             VideoResolution::Hd => "720p (lighter on the battery)",
+         }

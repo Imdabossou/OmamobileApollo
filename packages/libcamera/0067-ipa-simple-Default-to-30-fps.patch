@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 19:00:00 +0000
+Subject: [PATCH] ipa: simple: Default to 30 fps
+
+Without FrameDurationLimits the sensor kept its driver's default frame
+length, which is often a mode's shortest. An application that asked for 720p
+and nothing else, as for a video call, got 120 frames a second, none exposed
+for longer than 8 ms.
+
+Take 30 fps as the default where the driver's is faster. FrameDurationLimits
+still goes up to what the mode allows.
+---
+diff --git a/src/ipa/simple/soft_simple.cpp b/src/ipa/simple/soft_simple.cpp
+index 0b5376d..732f6f6 100644
+--- a/src/ipa/simple/soft_simple.cpp
++++ b/src/ipa/simple/soft_simple.cpp
+@@ -41,6 +41,10 @@ using namespace std::literals::chrono_literals;
+ 
+ namespace ipa::soft {
+ 
++/* The frame rate without FrameDurationLimits; a mode near it keeps its own */
++static constexpr utils::Duration kDefaultFrameDuration = std::chrono::microseconds(33333);
++static constexpr utils::Duration kDefaultFrameDurationMin = std::chrono::microseconds(32000);
++
+ /* Maximum number of frame contexts to be held */
+ static constexpr uint32_t kMaxFrameContexts = 16;
+ 
+@@ -432,6 +436,19 @@ int IPASoftSimple::configure(const IPAConfigInfo &configInfo,
+ 		frame.vblankDefault = vblank->second.def().get<int32_t>();
+ 		frame.exposureMargin = std::max(0, frame.height + frame.vblankDefault -
+ 						      context_.configuration.agc.exposureMax);
++
++		/*
++		 * Not faster than 30 fps unless the application asks for it:
++		 * many sensors default to a mode's top speed, and a video call
++		 * got 120 short, dark frames a second from a small mode.
++		 */
++		const utils::Duration line = context_.configuration.agc.lineDuration;
++		if (line.get<std::nano>() > 0 &&
++		    line * (frame.height + frame.vblankDefault) < kDefaultFrameDurationMin)
++			frame.vblankDefault =
++				std::clamp(static_cast<int32_t>(kDefaultFrameDuration / line) -
++						   frame.height,
++					   frame.vblankMin, frame.vblankMax);
+ 	}
+ 	context_.activeState.frameDuration = previousFrameDuration;
+ 	updateFrameLimits();

@@ -1,0 +1,128 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 19:00:00 +0000
+Subject: [PATCH] media: i2c: s5k3t2, s5k5e9: give the array's pixel rate
+
+PIXEL_RATE is for working out line and frame times, together with HTS and
+VTS. Both drivers gave what the link can carry, which is another clock. The
+S5K3T2's frames took a 2.7th of the time stated (11.06 fps stated, 30.13
+measured), the S5K5E9's 92 % of it (27.73, 30.05), so exposure times were off
+by as much: too short for what was asked, and out of step with lamps.
+
+Give the rates that the PLL settings of the modes make. With them the stated
+rates are 30.13, 30.36 and 120.42 fps on the S5K3T2, and 30.05 on the S5K5E9,
+as measured.
+
+---
+--- a/drivers/media/i2c/s5k3t2.c
++++ b/drivers/media/i2c/s5k3t2.c
+@@ -23,8 +23,12 @@
+ #include <media/v4l2-fwnode.h>
+ 
+ #define S5K3T2_MCLK_FREQ		(19200 * HZ_PER_KHZ)
++/*
++ * The array runs on a clock of its own, the same in every mode, not on the
++ * link's: MCLK / 3 * 185, four pixels at a time, / 7
++ */
++#define S5K3T2_PIXEL_RATE		(19200ULL * HZ_PER_KHZ / 3 * 185 * 4 / 7)
+ #define S5K3T2_DATA_LANES		4
+-#define S5K3T2_BITS_PER_SAMPLE		10
+ 
+ /* Register map follows MIPI CCS, as on the other Samsung parts. */
+ #define S5K3T2_REG_CHIP_ID		CCI_REG16(0x0000)
+@@ -666,12 +670,6 @@
+ 	},
+ };
+ 
+-static u64 s5k3t2_pixel_rate(const struct s5k3t2_mode *mode)
+-{
+-	return div_u64(s5k3t2_link_freq_menu[mode->link_freq_idx] * 2 *
+-		       S5K3T2_DATA_LANES, S5K3T2_BITS_PER_SAMPLE);
+-}
+-
+ static int s5k3t2_set_ctrl(struct v4l2_ctrl *ctrl)
+ {
+ 	struct s5k3t2 *s5k3t2 = container_of(ctrl->handler, struct s5k3t2,
+@@ -735,7 +733,6 @@
+ 	struct v4l2_ctrl_handler *ctrl_hdlr = &s5k3t2->ctrl_handler;
+ 	struct v4l2_fwnode_device_properties props;
+ 	s64 exposure_max, hblank, vblank;
+-	u64 pixel_rate;
+ 	int ret;
+ 
+ 	ret = v4l2_ctrl_handler_init(ctrl_hdlr, 12);
+@@ -750,10 +747,10 @@
+ 	if (s5k3t2->link_freq)
+ 		s5k3t2->link_freq->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+ 
+-	pixel_rate = s5k3t2_pixel_rate(mode);
+ 	s5k3t2->pixel_rate = v4l2_ctrl_new_std(ctrl_hdlr, &s5k3t2_ctrl_ops,
+ 					       V4L2_CID_PIXEL_RATE, 0,
+-					       pixel_rate, 1, pixel_rate);
++					       S5K3T2_PIXEL_RATE, 1,
++					       S5K3T2_PIXEL_RATE);
+ 	if (s5k3t2->pixel_rate)
+ 		s5k3t2->pixel_rate->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+ 
+@@ -929,7 +926,6 @@
+ 	s5k3t2->mode = mode;
+ 
+ 	__v4l2_ctrl_s_ctrl(s5k3t2->link_freq, mode->link_freq_idx);
+-	__v4l2_ctrl_s_ctrl_int64(s5k3t2->pixel_rate, s5k3t2_pixel_rate(mode));
+ 
+ 	hblank = mode->hts - mode->width;
+ 	__v4l2_ctrl_modify_range(s5k3t2->hblank, hblank, hblank, 1, hblank);
+--- a/drivers/media/i2c/s5k5e9.c
++++ b/drivers/media/i2c/s5k5e9.c
+@@ -23,8 +23,9 @@
+ #include <media/v4l2-fwnode.h>
+ 
+ #define S5K5E9_MCLK_FREQ		(19200 * HZ_PER_KHZ)
++/* The array's own clock, not the link's: MCLK / 3 * 89 / 3 */
++#define S5K5E9_PIXEL_RATE		(19200ULL * HZ_PER_KHZ / 3 * 89 / 3)
+ #define S5K5E9_DATA_LANES		2
+-#define S5K5E9_BITS_PER_SAMPLE		10
+ 
+ /* Register map follows MIPI CCS, as on the other Samsung parts. */
+ #define S5K5E9_REG_CHIP_ID		CCI_REG16(0x0000)
+@@ -238,12 +239,6 @@
+ 	},
+ };
+ 
+-static u64 s5k5e9_pixel_rate(const struct s5k5e9_mode *mode)
+-{
+-	return div_u64(s5k5e9_link_freq_menu[mode->link_freq_idx] * 2 *
+-		       S5K5E9_DATA_LANES, S5K5E9_BITS_PER_SAMPLE);
+-}
+-
+ static int s5k5e9_set_ctrl(struct v4l2_ctrl *ctrl)
+ {
+ 	struct s5k5e9 *s5k5e9 = container_of(ctrl->handler, struct s5k5e9,
+@@ -307,7 +302,6 @@
+ 	struct v4l2_ctrl_handler *ctrl_hdlr = &s5k5e9->ctrl_handler;
+ 	struct v4l2_fwnode_device_properties props;
+ 	s64 exposure_max, hblank, vblank;
+-	u64 pixel_rate;
+ 	int ret;
+ 
+ 	ret = v4l2_ctrl_handler_init(ctrl_hdlr, 12);
+@@ -322,10 +316,10 @@
+ 	if (s5k5e9->link_freq)
+ 		s5k5e9->link_freq->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+ 
+-	pixel_rate = s5k5e9_pixel_rate(mode);
+ 	s5k5e9->pixel_rate = v4l2_ctrl_new_std(ctrl_hdlr, &s5k5e9_ctrl_ops,
+ 					       V4L2_CID_PIXEL_RATE, 0,
+-					       pixel_rate, 1, pixel_rate);
++					       S5K5E9_PIXEL_RATE, 1,
++					       S5K5E9_PIXEL_RATE);
+ 	if (s5k5e9->pixel_rate)
+ 		s5k5e9->pixel_rate->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+ 
+@@ -493,7 +487,6 @@
+ 	s5k5e9->mode = mode;
+ 
+ 	__v4l2_ctrl_s_ctrl(s5k5e9->link_freq, mode->link_freq_idx);
+-	__v4l2_ctrl_s_ctrl_int64(s5k5e9->pixel_rate, s5k5e9_pixel_rate(mode));
+ 
+ 	hblank = mode->hts - mode->width;
+ 	__v4l2_ctrl_modify_range(s5k5e9->hblank, hblank, hblank, 1, hblank);

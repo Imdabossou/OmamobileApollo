@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: MIT
+#
+# omaremote: Remote, a universal infrared remote control. Rust, GTK 4 and
+# libadwaita, from its own repository (github.com/Imdabossou/Omaremote).
+# Named only: for phones with an IR transmitter, which list it in their
+# ROOTFS_PACKAGES. Quick settings has a tile for it there (omamobile-shell).
+#
+# Source: a commit's tarball from GitHub, pinned by its sha256, until the
+# first release. Build: cargo fetches the crates in prepare() and builds
+# offline.
+pkgname=omaremote
+pkgver=0.1.0
+_commit=bce6f2153b98caef959ec4540e1b0125a0ae62c9
+pkgrel=1
+pkgdesc="Remote: universal infrared remote control for phones with an IR transmitter"
+arch=(aarch64)
+url="https://github.com/Imdabossou/Omaremote"
+license=('GPL-3.0-or-later' 'MIT' 'CC0-1.0')
+depends=(gcc-libs glib2 glibc 'gtk4>=4.14' 'libadwaita>=1.5' hicolor-icon-theme)
+optdepends=('feedbackd: a short buzz with every button')
+makedepends=(cargo pkgconf gtk4 libadwaita)
+options=('!debug' '!lto')
+source=("omaremote-$_commit.tar.gz::https://github.com/Imdabossou/Omaremote/archive/$_commit.tar.gz")
+sha256sums=('dca549026e871d7956cde5f05bf3d82370bd6368fce4bf58020e05e535ba30df')
+
+prepare() {
+  cd "Omaremote-$_commit"
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "Omaremote-$_commit"
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release --bin omaremote
+}
+
+check() {
+  cd "Omaremote-$_commit"
+  export CARGO_TARGET_DIR=target
+  cargo test --frozen --release
+}
+
+package() {
+  cd "Omaremote-$_commit"
+  local id=io.github.imdabossou.Omaremote
+  install -Dm755 target/release/omaremote "$pkgdir/usr/bin/omaremote"
+  install -Dm644 "data/$id.desktop" "$pkgdir/usr/share/applications/$id.desktop"
+  install -Dm644 "data/$id.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/$id.svg"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE NOTICE
+}

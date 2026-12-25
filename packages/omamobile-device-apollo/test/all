@@ -648,14 +648,26 @@ grep -q '^blacklist q6afe_mius$' modprobe.d/omamobile-apollo-proximity.conf
 ! grep -n 'apollo-proximity' <(sed -n '/for w in/,/done/p' PKGBUILD) || exit 1
 rm -r "$t"
 echo ok proximity
-# The Type-C port (USB host, PD) and the IR blaster: shipped off. Without the
+# The Type-C port (USB host, PD): shipped off. Without the
 # port's driver USB stays the peripheral it was; the port starts only at a
 # restart; after host mode the USB network gadget is bound again.
 k=../../device/apollo/kernel
 diff <(echo qcom_pmic_tcpm) <(sed -n 's/^blacklist //p' modprobe.d/omamobile-apollo-usbc.conf)
-diff <(echo ir_spi) <(sed -n 's/^blacklist //p' modprobe.d/omamobile-apollo-ir.conf)
+# the IR blaster ships on: nothing blacklists it but apollo-ir disable
+! grep -ls '^blacklist ir_spi' modprobe.d/*.conf || exit 1
+t=$(mktemp -d); mkdir "$t/bin" "$t/etc"; printf '#!/bin/sh\n' >"$t/bin/modprobe"; chmod +x "$t/bin/modprobe"
+cp bin/apollo-driver "$t/apollo-ir"; cp bin/apollo-driver "$t/apollo-nfc"
+ad() { APOLLO_MODPROBE_D=$t/etc PATH=$t/bin:$PATH sh "$t/$1" "$2"; }
+state() { [[ $(ad "$1" status | head -1) == "$2" ]]; }
+state apollo-ir "ir: switched on"; state apollo-nfc "nfc: off"
+ad apollo-ir disable >/dev/null; state apollo-ir "ir: off"; grep -qx 'blacklist ir_spi' "$t/etc/omamobile-apollo-ir.conf"
+ad apollo-ir enable >/dev/null; state apollo-ir "ir: switched on"; [[ ! -e $t/etc/omamobile-apollo-ir.conf ]]
+ad apollo-nfc enable >/dev/null; state apollo-nfc "nfc: switched on"
+echo '# Switched on by apollo-ir' >"$t/etc/omamobile-apollo-ir.conf"; state apollo-ir "ir: switched on"   # from before 0.6.13
+ad apollo-nfc disable >/dev/null; state apollo-nfc "nfc: off"; [[ ! -e $t/etc/omamobile-apollo-nfc.conf ]]
+rm -r "$t"
 grep -q 'feature=usbc mod=qcom_pmic_tcpm now=0' bin/apollo-driver
-grep -q 'feature=ir mod=ir_spi' bin/apollo-driver
+grep -q 'feature=ir mod=ir_spi shipped=on' bin/apollo-driver
 grep -qx '	role-switch-default-mode = "peripheral";' $k/sm8250-xiaomi-apollo.dts
 grep -qx '	dr_mode = "otg";' $k/sm8250-xiaomi-apollo.dts
 grep -q 'remote-endpoint = <&usb_1_dwc3_hs_out>;' $k/sm8250-xiaomi-apollo.dts

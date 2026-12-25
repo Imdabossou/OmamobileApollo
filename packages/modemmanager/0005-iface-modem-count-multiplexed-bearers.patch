@@ -1,0 +1,22 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] iface-modem: allow for multiplexed bearers when counting active ones
+
+mm_iface_modem_count_bearers() counts every active bearer for the ACTIVE
+flag, multiplexed ones too, but held the count against the limit for
+bearers without multiplexing, 1 on most modems. With two connected (mobile
+data and IMS on an apollo) the assertion failed whenever the manager cleaned
+up, so ModemManager aborted before every sleep and at every shutdown.
+
+--- a/src/mm-iface-modem.c
++++ b/src/mm-iface-modem.c
+@@ -6773,7 +6773,9 @@
+     if (flags & MM_IFACE_MODEM_COUNT_BEARERS_FLAG_MULTIPLEXED)
+         max = mm_bearer_list_get_max_active_multiplexed (list);
+     else
+-        max = mm_bearer_list_get_max_active (list);
++        /* the count includes multiplexed bearers */
++        max = MAX (mm_bearer_list_get_max_active (list),
++                   mm_bearer_list_get_max_active_multiplexed (list));
+ 
+     mm_bearer_list_foreach (list, (MMBearerListForeachFunc)bearer_count, &ctx);
+     g_assert (max >= ctx.count);

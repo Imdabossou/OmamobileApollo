@@ -4,7 +4,7 @@
 # Xiaomi Mi 10T's SDX55M: QMI over QRTR for control (the qcom-soc plugin),
 # mhi_net for data. Arch Linux's modemmanager 1.24.2-2
 # (https://gitlab.archlinux.org/archlinux/packaging/packages/modemmanager,
-# 0BSD), which Arch Linux ARM also builds, plus four patches: three from
+# 0BSD), which Arch Linux ARM also builds, plus five patches: three from
 # github.com/Clap404/pmos-xiaomi-apollo (GPL-2.0-or-later, like ModemManager):
 #  - 0001: the qcom-soc plugin accepts an mhi_net data port, as for IPA;
 #  - 0002: bind the mux data port for a QRTR PCIe modem even without
@@ -13,15 +13,16 @@
 #    PDNs run at once.
 # Each only changes what happens for an mhi_net port driven over QRTR, so
 # every other modem behaves as with Arch's build. 0004 is a crash fix from
-# ModemManager's main branch, for every modem. Arch's two cherry-picks:
+# ModemManager's main branch, and 0005 stops an abort before each sleep
+# with two bearers connected, both for every modem. Arch's two cherry-picks:
 # the Fibocom fix is in the 1.24.2 tag already, the gtk-doc fix isn't
-# needed with the docs off. pkgrel 2.2 sorts above Arch Linux ARM's 1.24.2-2;
+# needed with the docs off. pkgrel 2.3 sorts above Arch Linux ARM's 1.24.2-2;
 # libmm-glib is built too, since modemmanager wants its exact version.
 
 pkgbase=modemmanager
 pkgname=(modemmanager libmm-glib)
 pkgver=1.24.2
-pkgrel=2.2
+pkgrel=2.3
 pkgdesc="Mobile broadband modem management service (Omamobile: QRTR PCIe modems)"
 url="https://www.freedesktop.org/wiki/Software/ModemManager/"
 arch=(aarch64)
@@ -33,12 +34,14 @@ source=("ModemManager-$pkgver.tar.gz::https://gitlab.freedesktop.org/mobile-broa
         0001-qcom-soc-accept-mhi_net-data-ports.patch
         0002-bearer-qmi-bind-qrtr-pcie-data-port.patch
         0003-bearer-qmi-multiplex-qrtr-mhi_net.patch
-        0004-netlink-use-after-free-in-transaction-complete.patch)
+        0004-netlink-use-after-free-in-transaction-complete.patch
+        0005-iface-modem-count-multiplexed-bearers.patch)
 sha256sums=('fbc75adcc0d7b0565f256e7ff4e8872b0a37c4413ff576665f7470932d9c1b68'
             'cb6350656a44e76564ee276d230abd522bc898bbb5ce9935f4257b440c21a767'
             '836b6fbea4350fa7e4862a7125ad951eda57da20d7a27def1a1df410e338d52a'
             'cc95f52cfb8e138237e89886e8d7c997965bb04a49af437657c681f478da86e6'
-            '548fa1c64d9884f6b68a8e2ed274912ed6e181aa2527aa7fc6ea5213fe10294b')
+            '548fa1c64d9884f6b68a8e2ed274912ed6e181aa2527aa7fc6ea5213fe10294b'
+            'e40fce518d97aa6f0d2c8ca27bfb9224e508388c4aa27139bda9be9154c46daa')
 
 prepare() {
   cd ModemManager-$pkgver

@@ -73,6 +73,7 @@ Item {
       harness.oskOpen = !!state.osk
       harness.fullscreenOnScreen = !!state.fullscreen
       harness.sessionLocked = !!state.locked
+      harness.pageOpen = !!state.page
       return { dock: harness.dockZone, strip: harness.stripZone,
                total: harness.dockZone + harness.stripZone,
                reserving: (harness.dockZone > 0 ? 1 : 0) + (harness.stripZone > 0 ? 1 : 0) }
@@ -166,6 +167,24 @@ Item {
       wait(700)
       compare(voiceCalls("start"), 0, JSON.stringify(Quickshell.executed))
       compare(keyboardCalls("toggleKeyboard"), 1, "the double tap is the keyboard's")
+    }
+
+    function test_a_swipe_over_a_page_closes_it() {
+      compare(zones({ page: true }).strip, harness.stripHeight, "over the home screen the page ends above the pill")
+      compare(zones({ page: true, drawer: true }).strip, harness.stripHeight)
+      var strip = find(harness, "pillStrip")
+      zones({ page: true })
+      harness.pagesClosed = 0
+      swipeUp(strip, strip.width / 2, strip.height / 2)
+      compare(harness.pagesClosed, 1)
+      compare(calls("hl.dsp.focus"), 0, "the home screen is under it already")
+      compare(calls("expand"), 0, "and the drawer stays closed")
+      wait(600)
+      zones({ page: true, app: true })
+      swipeUp(strip, strip.width / 2, strip.height / 2)
+      compare(harness.pagesClosed, 2)
+      compare(calls("hl.dsp.focus"), 1, "over an app it goes home as well")
+      zones({})
     }
 
     function test_the_strip_is_just_the_pill() {

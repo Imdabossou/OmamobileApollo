@@ -11,6 +11,7 @@ import qs.services as OmarchyServices
 import "LauncherModel.js" as LauncherModel
 import "Readable.js" as Readable
 import "DrawerLink.js" as DrawerLink
+import "PageLink.js" as PageLink
 
 // The phone's home surface, after Omalauncher: one bar at the bottom of the
 // screen that is app search, app grid and coding-agent prompt at once.
@@ -690,7 +691,17 @@ Item {
   // While the keyboard is up the strip shows on the home screen too, and
   // over the open drawer (its search field): the keyboard covers the dock
   // there, and with it the swipe up to the drawer.
-  readonly property bool stripShown: (appOnScreen || oskOpen) && (!opened || oskOpen) && !fullscreenOnScreen && !(oskOpen && sessionLocked)
+  // A full-screen page (Wi-Fi, Mobile network...) covers the bottom edge,
+  // the dock too, so it has the strip wherever it opens.
+  property bool pageOpen: false
+  Item {
+    id: pageWatch
+    Component.onCompleted: PageLink.watch(pageWatch, function(open) { root.pageOpen = open })
+    Component.onDestruction: PageLink.unwatch(pageWatch)
+  }
+  function closePages() { return PageLink.closeAll() }
+
+  readonly property bool stripShown: (appOnScreen || oskOpen || pageOpen) && (!opened || oskOpen || pageOpen) && !fullscreenOnScreen && !(oskOpen && sessionLocked)
   readonly property bool keyboardStripShown: stripShown && oskOpen
 
   Process {
@@ -1276,7 +1287,12 @@ Item {
         if (active) { swipeY = 0; recents = false; return }
         hold.stop()
         console.log("omamobile-home-indicator: swipe", Math.round(swipeY), recents ? "recents" : "", "(" + swipeArea.strip + ")")
-        if (!recents && swipeY < -24 && root.opened) {
+        if (!recents && swipeY < -24 && root.closePages()) {
+          // Over a page: it closes, and so does what it was opened over.
+          if (root.oskOpen) root.keyboardCall("hideKeyboard")
+          if (root.opened) root.dismiss(0)
+          if (root.appOnScreen) root.goHome()
+        } else if (!recents && swipeY < -24 && root.opened) {
           // Over the drawer (searching): the keyboard goes and the drawer
           // closes, back to the home screen.
           root.keyboardCall("hideKeyboard")
@@ -1296,6 +1312,7 @@ Item {
       onTriggered: {
         if (!swipe.active || swipe.recents || root.opened) return
         swipe.recents = true
+        root.closePages()
         root.showRecents()
       }
     }

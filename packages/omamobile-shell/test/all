@@ -205,7 +205,7 @@ def vis(w):
         v = re.sub(r"(^|[^.\w])(\w+)", lambda x: x.group(1) + ("root." + x.group(2) if x.group(2) not in ("true", "false") else x.group(2)), d)
     return v
 v = vis(strip)
-for need in ("(root.appOnScreen || root.oskOpen)", "(!root.opened || root.oskOpen)", "!root.fullscreenOnScreen", "!(root.oskOpen && root.sessionLocked)"):
+for need in ("(root.appOnScreen || root.oskOpen || root.pageOpen)", "(!root.opened || root.oskOpen || root.pageOpen)", "!root.fullscreenOnScreen", "!(root.oskOpen && root.sessionLocked)"):
     assert need in v, (need, v)
 assert "!root.oskOpen" not in v, "the keyboard doesn't unmap the strip: " + v
 assert "!root.appOnScreen" in vis(dock), "the dock and the strip never reserve together"
@@ -213,6 +213,12 @@ assert strip.count("HomeSwipe {") == 1 and "HomePill" in strip, "one swipe logic
 assert "HideKeyboardKey" not in strip and "VoiceKey" not in strip and "KeyboardKey" not in strip, "the strip is just the pill, as on Android"
 assert re.search(r"readonly property bool keyboardStripShown: stripShown && oskOpen$", src, re.M)
 PY
+# Every full-screen page over the shell keeps the pill (PageLink.js).
+for p in quicksettings/QuickSettings mobilenetwork/MobileNetwork update/Update; do
+  grep -c 'source: Qt.resolvedUrl("../omamobile.launcher/PageLinkClient.qml")' "plugins/omamobile.$p.qml" >/dev/null || fail "$p has the home pill under it"
+done
+[[ $(grep -c '^  PagePill { page: ' plugins/omamobile.quicksettings/QuickSettings.qml) == 3 ]] || fail "each of quick settings' three pages has the home pill"
+grep -l PageLinkClient plugins/omamobile.quicksettings/*Panel.qml && fail "a page inside a plugin can't reach the launcher's PageLink.js itself"
 # The pill, as on Android: a double tap toggles the keyboard (through
 # omamobile.keyboard's IPC), a hold opens the voice bar with a tick, a hint
 # toast once.
@@ -472,6 +478,7 @@ if command -v node >/dev/null; then
   node test/home-model.js || fail "home screen model"
   node test/back-model.js || fail "back gesture model"
   node test/back-link.js >/dev/null || { node test/back-link.js | grep -v '^ok'; fail "Back's list (BackLink.js)"; }
+  node test/page-link.js >/dev/null || fail "the full-screen pages' list (PageLink.js)"
   node test/switcher-model.js || fail "recent apps' app names"
   # Our OWL runtime's core: probes against the reference runtime's recorded
   # outputs, the resource caps, sh() quoting, and the phone's rules.

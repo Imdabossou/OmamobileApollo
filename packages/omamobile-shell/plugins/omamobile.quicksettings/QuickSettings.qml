@@ -742,6 +742,19 @@ Item {
     onStartRequested: function(audio) { screenRecord.start(audio) }
   }
 
+  // The home pill under each page (omamobile.launcher's PageLink.js). Loaded
+  // here, not in the pages: the shell gives a plugin's other files another
+  // URL than its main one, and with it a PageLink.js of their own that the
+  // launcher never hears.
+  component PagePill: Loader {
+    required property var page
+    source: Qt.resolvedUrl("../omamobile.launcher/PageLinkClient.qml")
+    onLoaded: item.page = page
+  }
+  PagePill { page: wifiPicker }
+  PagePill { page: bluetoothPanelItem }
+  PagePill { page: recordPanelItem }
+
   // A page's back glyph: close it and bring the sheet back.
   function backToSheet(page) {
     page.close()

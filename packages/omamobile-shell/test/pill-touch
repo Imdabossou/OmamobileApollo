@@ -95,6 +95,15 @@ Item {
   readonly property int dockHeight: 96
   property bool appOnScreen: false
   property bool opened: false
+  // A full-screen page, its closing counted (PageLink.js in the shell).
+  property bool pageOpen: false
+  property int pagesClosed: 0
+  function closePages() {
+    if (!pageOpen) return false
+    pageOpen = false
+    pagesClosed++
+    return true
+  }
   property bool oskOpen: false
   property bool fullscreenOnScreen: false
   property bool sessionLocked: false

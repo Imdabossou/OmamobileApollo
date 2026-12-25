@@ -190,6 +190,12 @@ Item {
   property real reveal: opened ? 1 : 0
   Behavior on reveal { NumberAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
 
+  // The home pill under this page (omamobile.launcher's PageLink.js)
+  Loader {
+    source: Qt.resolvedUrl("../omamobile.launcher/PageLinkClient.qml")
+    onLoaded: item.page = root
+  }
+
   PanelWindow {
     id: sheetWindow
 

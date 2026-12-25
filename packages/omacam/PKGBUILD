@@ -16,7 +16,7 @@
 # bin/cross, about 3 minutes cold, seconds after).
 pkgname=omacam
 pkgver=0.3.3
-pkgrel=7
+pkgrel=8
 pkgdesc="Camera: a phone camera with lens switching by zoom, on libcamera"
 arch=(aarch64)
 url="https://github.com/omamobile/omacam"
@@ -50,7 +50,8 @@ source=("omacam-$pkgver.tar.gz::https://github.com/omamobile/omacam/archive/refs
         0004-Video-by-the-phone-s-own-encoder-at-an-even-pace.patch
         0005-A-lamp-for-photos-in-the-dark.patch
         0006-A-lens-s-own-mode-for-60-fps-video.patch
-        0007-4K-video.patch)
+        0007-4K-video.patch
+        0008-No-photo-out-of-turn-and-no-4K-by-the-processor.patch)
 sha256sums=('76d7ac24adbf13b502d4b4ee174c4b48e7b937f036b45561bf4abdd9118f9ff8'
             'b2b7f8723ebc611f015502277f7a4090549f4da463128ead3485319dcad6190a'
             '0b82e186656a60131f02a2109498b63a2a21363fb014465e5b0bed7404d4398d'
@@ -58,7 +59,8 @@ sha256sums=('76d7ac24adbf13b502d4b4ee174c4b48e7b937f036b45561bf4abdd9118f9ff8'
             '465eab4d5972f4deed93083d42ffda8b9ef1a51f87f9e4015c5ebb3ed3165792'
             'f0d1aa4dd4df88d12a6af8164e269aa3e63a472291d46f928840fca11b1efdce'
             '1305421d1eec1cf866c95960158c698bb87b81d8bec7157089d250e53aa358e5'
-            '22e6aa46253b551f0a594a3e649c0ae4c1b6f9534bd0c83799f7e5769062170b')
+            '22e6aa46253b551f0a594a3e649c0ae4c1b6f9534bd0c83799f7e5769062170b'
+            '3ee6a2f5c646fdac2c084665e13766fff80f58cc96871bcc0d4a403f84ea0f27')
 
 prepare() {
   cd "omacam-$pkgver"
@@ -69,6 +71,7 @@ prepare() {
   patch -Np1 -i "$srcdir/0005-A-lamp-for-photos-in-the-dark.patch"
   patch -Np1 -i "$srcdir/0006-A-lens-s-own-mode-for-60-fps-video.patch"
   patch -Np1 -i "$srcdir/0007-4K-video.patch"
+  patch -Np1 -i "$srcdir/0008-No-photo-out-of-turn-and-no-4K-by-the-processor.patch"
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 

@@ -22,6 +22,7 @@ It lives in its own repository, [github.com/omamobile/omacam](https://github.com
   behind a button, developed by the app, and lens shading in raw merges, `0004`
   video by a V4L2 encoder and frames at the camera's own pace, `0005` a lamp
   for photos (off, auto, on), `0006` a lens's own sensor mode for 60 fps video
-  (`video60` in the lens table), `0007` 4K video (`video4k`).
+  (`video60` in the lens table), `0007` 4K video (`video4k`), `0008` fixes to these
+  from a review.
   `cargo run --release -p omacam-merge --example tetra_bench 2048 1536` times
   the developing.

@@ -1,0 +1,88 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] No photo out of turn, and no 4K by the processor
+
+A volume key took a photo while another was being merged or developed, for
+which the shutter button waits: two of 108 megapixels at once take 2 GB. The
+lamp's photo was still taken when the owner had gone to video while the light
+settled. And 4K video whose hardware encoder didn't start went on in 4K with
+x264, which can't keep up: it is 1080p then, as with any other encoder.
+
+diff --git a/crates/omacam-record/src/lib.rs b/crates/omacam-record/src/lib.rs
+index 356a15e..f3dd3e5 100644
+--- a/crates/omacam-record/src/lib.rs
++++ b/crates/omacam-record/src/lib.rs
+@@ -292,6 +292,22 @@ impl Config {
+         let bits = self.out_width as f64 * self.out_height as f64 * self.fps as f64 * 0.19;
+         (bits / 1000.0).round().max(500.0) as u32
+     }
++
++    /// The same recording by x264: 1080p at most, as the processor can't
++    /// keep up with 4K.
++    fn for_the_cpu(self) -> Config {
++        let (out_width, out_height) = if self.out_width > 1920 {
++            (1920, 1080)
++        } else {
++            (self.out_width, self.out_height)
++        };
++        Config {
++            codec: Codec::X264,
++            out_width,
++            out_height,
++            ..self
++        }
++    }
+ }
+ 
+ /// The crop (left, right, top, bottom, in input pixels) that takes the
+@@ -478,10 +494,7 @@ impl Recorder {
+             match Recorder::start_audio(config.clone()) {
+                 Err(e) if Codec::X264.needed().iter().all(|n| have(n)) => {
+                     tracing::warn!(error = %e, "the hardware encoder didn't start");
+-                    return Recorder::start_audio(Config {
+-                        codec: Codec::X264,
+-                        ..config
+-                    });
++                    return Recorder::start_audio(config.for_the_cpu());
+                 }
+                 other => return other,
+             }
+@@ -1227,6 +1240,10 @@ mod tests {
+         };
+         assert!((11_000..13_000).contains(&cfg(1920, 1080).bitrate_kbps()));
+         assert!((5_000..6_000).contains(&cfg(1280, 720).bitrate_kbps()));
++        // Without the phone's own encoder, 4K becomes 1080p; the rest stays.
++        let size = |c: Config| (c.codec, c.out_width, c.out_height);
++        assert_eq!(size(cfg(3840, 2160).for_the_cpu()), (Codec::X264, 1920, 1080));
++        assert_eq!(size(cfg(1280, 720).for_the_cpu()), (Codec::X264, 1280, 720));
+     }
+ 
+     #[test]
+diff --git a/crates/omacam/src/app.rs b/crates/omacam/src/app.rs
+index 1b9ba79..c25b316 100644
+--- a/crates/omacam/src/app.rs
++++ b/crates/omacam/src/app.rs
+@@ -2697,7 +2697,8 @@ impl App {
+ 
+     /// Take a photo, with the lamp where it's asked for.
+     fn take_photo(self: &Rc<Self>) {
+-        if self.lighting.get() {
++        // The button waits for these; a volume key gets here all the same.
++        if self.lighting.get() || self.developing.get() || self.merging.get().is_some() {
+             return;
+         }
+         let busy = self
+@@ -2727,7 +2728,13 @@ impl App {
+                 return glib::ControlFlow::Continue;
+             }
+             a.lighting.set(false);
+-            if !a.suspended.get() {
++            // The owner may have gone to video while the lamp settled.
++            let photo = a
++                .controller
++                .borrow()
++                .as_ref()
++                .is_some_and(|c| c.view().mode == omacam_core::controller::Mode::Photo);
++            if photo && !a.suspended.get() {
+                 tracing::info!(ms = since.elapsed().as_millis() as u64, "lamp settled");
+                 a.expose();
+             }

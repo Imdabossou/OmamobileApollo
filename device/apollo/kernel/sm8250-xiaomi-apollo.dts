@@ -1526,6 +1526,8 @@
 };
 
 &cci0 {
+	/* The pull-ups of both buses; off under a running controller, it jams */
+	vbus-supply = <&vreg_l1c_1p8>;
 	status = "okay";
 };
 
@@ -1629,6 +1631,7 @@
 };
 
 &cci1 {
+	vbus-supply = <&vreg_l1c_1p8>;
 	status = "okay";
 };
 

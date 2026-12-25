@@ -793,12 +793,21 @@ Also:
 
 ## Camera start-up and the way up (2026-12-24)
 
-- At one boot the main sensor (`s5khmx 20-003d`) didn't answer its first I2C
-  transfer (-110), so no camera came up. Binding it again brought all back:
-  `echo 20-003d > /sys/bus/i2c/drivers/s5khmx/bind`. Kernel patch 0024 has the
-  driver power it off and on and try up to three times. The fault came back at
-  the next boot: the driver logged "no answer (-110), trying again" and all
-  four cameras came up.
+- No cameras at some boots ("waiting for cameras"): the camera I2C controller
+  (CCI) jams, the main sensor's first transfer times out, and with one sensor
+  missing CAMSS brings up none. The bus pull-ups are on L1C, the cameras' own
+  I/O rail. When a camera switches it off while the controller runs, the falling
+  lines pass for a START, and the controller waits for the bus for ever: caught
+  with all four lines high and its first command not begun. Trying the sensor
+  again didn't help enough (4 of 26 boots still lost the cameras), as each try
+  switched the rail again. Kernel patch 0024 gives the CCI the rail as
+  `vbus-supply`, held while its clocks run, and sends a timed-out first message
+  once more. A jam at 15 of 47 boots before; with the rail held none in 16
+  (2026-12-25, with the rail taken from a sensor's node, as the phone still had
+  the old device tree). With only the resend one boot in 10 jammed, and all four
+  cameras came up. It can't be provoked after boot: 700 rail cycles and 77
+  re-binds of the controller gave no jam. By hand:
+  `echo 20-003d > /sys/bus/i2c/drivers/s5khmx/bind`.
 - The camera app turned its labels upside down: the accelerometer's X and Y are
   the other way round. `79-apollo-sensors.rules` sets `ACCEL_MOUNT_MATRIX`.
   iio-sensor-proxy still logs "Mount matrix provided by firmware is all 0":

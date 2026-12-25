@@ -255,7 +255,7 @@ Item {
   }
 
   function resetTiles() {
-    saveLayout(TilesModel.defaults())
+    saveLayout(defaultLayout())
     return JSON.stringify(layout)
   }
 
@@ -264,7 +264,7 @@ Item {
   // (related settings) come with openDetails().
   readonly property var backends: ({
     "wifi": wifi, "bluetooth": bluetooth, "mobile-data": mobileData, "airplane": airplane,
-    "hotspot": hotspot, "dnd": dnd, "torch": torch, "rotation-lock": rotationLock,
+    "hotspot": hotspot, "dnd": dnd, "torch": torch, "remote": remote, "rotation-lock": rotationLock,
     "location": location, "nfc": nfc, "battery-saver": batterySaver, "dark-theme": darkTheme,
     "night-light": nightLight, "stay-awake": stayAwake, "mic": mic, "screenshot": screenshot,
     "screen-record": screenRecord, "fingerprint": fingerprint, "keyboard": keyboard,
@@ -275,7 +275,12 @@ Item {
 
   property bool expanded: false
   property bool editing: false
-  property var layout: TilesModel.defaults()
+  // The user's own layout; null until one is saved.
+  property var savedLayout: null
+  readonly property var layout: savedLayout || defaultLayout()
+
+  function defaultLayout() { return TilesModel.defaults(remote.available) }
+
   // Collapsed: the first tiles, in whole rows (four upright at two
   // columns, six on the side at three).
   readonly property var quickTiles: TilesModel.quickRow(layout, Math.ceil(TilesModel.QUICK_COUNT / tileColumns) * tileColumns)
@@ -293,8 +298,8 @@ Item {
     watchChanges: true
     atomicWrites: true
     printErrors: false
-    onLoaded: root.layout = TilesModel.parseConfig(text())
-    onLoadFailed: function(error) { root.layout = TilesModel.defaults() }
+    onLoaded: root.savedLayout = TilesModel.savedLayout(text())
+    onLoadFailed: function(error) { root.savedLayout = null }
     onFileChanged: reload()
   }
 
@@ -311,7 +316,7 @@ Item {
 
   function saveLayout(next) {
     var clean = TilesModel.sanitize(next)
-    if (!TilesModel.sameLayout(clean, layout)) layout = clean
+    if (!savedLayout || !TilesModel.sameLayout(clean, savedLayout)) savedLayout = clean
     pendingLayoutText = TilesModel.serialize(clean)
     if (!configDirMake.running) configDirMake.running = true
   }
@@ -368,7 +373,7 @@ Item {
   }
 
   function resetLayout() {
-    var list = TilesModel.defaults()
+    var list = defaultLayout()
     editModel.clear()
     for (var i = 0; i < list.length; i++) editModel.append({ tileId: list[i] })
     saveLayout(list)
@@ -599,6 +604,22 @@ Item {
     function toggle() {
       root.dismiss()
       Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omarchy.clipboard", "{}"])
+    }
+  }
+
+  // The infrared remote app (Omaremote), which opens with the remote used
+  // last.
+  QtObject {
+    id: remote
+    readonly property string probe: root.probed.remote || "none"
+    readonly property bool available: probe === "ready"
+    readonly property bool enabled: false
+    readonly property string icon: "󰑔"
+    readonly property string status: TilesModel.remoteStatus(probe)
+    function toggle() {
+      if (!available) return
+      root.dismiss()
+      Quickshell.execDetached(["omamobile-launch", "app", "io.github.imdabossou.Omaremote"])
     }
   }
 
@@ -1600,7 +1621,7 @@ Item {
                 label: root.confirmReset ? "Reset?" : "Reset"
                 danger: root.confirmReset
                 foreground: root.foreground
-                enabled: !TilesModel.sameLayout(root.layout, TilesModel.DEFAULT_LAYOUT)
+                enabled: !TilesModel.sameLayout(root.layout, root.defaultLayout())
                 onTapped: root.requestReset()
               }
 

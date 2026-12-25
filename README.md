@@ -50,7 +50,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | GPS | 🧪 Not tested | In the modem, with predicted orbits; no outdoor fix yet ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | the Location tile |
 | NFC | 🧪 Not tested | The driver loads; no tag read yet ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-nfc enable` |
 | USB host, Type-C | 🧪 Not tested | The port's driver runs; no adapter tried yet ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-usbc enable` |
-| IR blaster | 🧪 Not tested | The driver loads; not yet seen to send ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-ir enable` |
+| IR blaster | 🧪 Not tested | It sends codes without errors from the Remote app ([Omaremote](https://github.com/Imdabossou/Omaremote)); not yet tried on a TV ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-ir enable` |
 | Sleep | 🟡 Partly | Sleeps and wakes, also with the modem on and data back after it. The battery's use asleep isn't measured, the chip's deepest states are never reached, and a call waking it isn't tested ([notes](device/apollo/NOTES.md#sleep-on-the-phone-2026-12-24)) | `omarchy-toggle omamobile-sleep on` |
 | Clock | ✅ Works | Kept across restarts | |
 | Restart on a hang | ✅ Works | The hardware watchdog, with the crash log kept ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-watchdog enable` |

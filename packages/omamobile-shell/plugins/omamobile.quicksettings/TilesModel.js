@@ -20,6 +20,7 @@ var CATALOG = [
   { id: "hotspot", label: "Hotspot" },
   { id: "dnd", label: "Do not disturb" },
   { id: "torch", label: "Torch" },
+  { id: "remote", label: "Remote" },
   { id: "rotation-lock", label: "Rotation lock" },
   { id: "location", label: "Location" },
   { id: "nfc", label: "NFC" },
@@ -62,8 +63,12 @@ function label(id) {
   return String(id)
 }
 
-function defaults() {
-  return DEFAULT_LAYOUT.slice()
+// A phone with an infrared transmitter and the Remote app has its tile right
+// after the torch; other phones find it under "Add tiles".
+function defaults(hasRemote) {
+  var list = DEFAULT_LAYOUT.slice()
+  if (hasRemote) list.splice(indexOf(list, "torch") + 1, 0, "remote")
+  return list
 }
 
 // Known ids only, each once, in the given order. Anything that isn't an
@@ -82,11 +87,16 @@ function sanitize(layout) {
   return out
 }
 
-function parseConfig(text) {
+// The layout the user saved, or null.
+function savedLayout(text) {
   var data = null
-  try { data = JSON.parse(String(text || "")) } catch (error) { return defaults() }
-  if (!data || typeof data !== "object" || !Array.isArray(data.tiles)) return defaults()
+  try { data = JSON.parse(String(text || "")) } catch (error) { return null }
+  if (!data || typeof data !== "object" || !Array.isArray(data.tiles)) return null
   return sanitize(data.tiles)
+}
+
+function parseConfig(text) {
+  return savedLayout(text) || defaults()
 }
 
 // A layout from the command line: a JSON array, or ids separated by spaces
@@ -206,6 +216,13 @@ function dictationStatus(state) {
   return "Not installed"
 }
 
+// The Remote tile's status from tile-state.sh's remote key.
+function remoteStatus(state) {
+  if (state === "ready") return "Infrared"
+  if (state === "noapp") return "Not installed"
+  return "No infrared"
+}
+
 function themeName(name) {
   return String(name || "").split("-").filter(function(part) { return part.length > 0 })
     .map(function(part) { return part.charAt(0).toUpperCase() + part.slice(1) }).join(" ")
@@ -258,6 +275,7 @@ if (typeof module !== "undefined") {
     label: label,
     defaults: defaults,
     sanitize: sanitize,
+    savedLayout: savedLayout,
     parseConfig: parseConfig,
     parseList: parseList,
     serialize: serialize,
@@ -273,6 +291,7 @@ if (typeof module !== "undefined") {
     parseProbe: parseProbe,
     powerStatus: powerStatus,
     dictationStatus: dictationStatus,
+    remoteStatus: remoteStatus,
     themeName: themeName,
     dataSignal: dataSignal,
     dataIcon: dataIcon

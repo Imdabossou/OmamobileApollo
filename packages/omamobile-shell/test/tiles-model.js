@@ -45,6 +45,24 @@ test("Clipboard and Dictation close the default's second page, leaving the first
   assert.strictEqual(M.label("dictation"), "Dictation")
 })
 
+test("Remote joins the default after the torch only where it works", () => {
+  assert.ok(!M.defaults().includes("remote"))
+  const list = M.defaults(true)
+  assert.strictEqual(list.indexOf("remote"), list.indexOf("torch") + 1)
+  assert.deepStrictEqual(list.filter((id) => id !== "remote"), M.DEFAULT_LAYOUT)
+  assert.deepStrictEqual(M.quickRow(list), M.quickRow(M.defaults()))
+  assert.strictEqual(M.remoteStatus("ready"), "Infrared")
+  assert.strictEqual(M.remoteStatus("noapp"), "Not installed")
+  assert.strictEqual(M.remoteStatus(undefined), "No infrared")
+})
+
+test("a saved layout is told from none", () => {
+  assert.strictEqual(M.savedLayout(""), null)
+  assert.strictEqual(M.savedLayout('{"tiles": 1}'), null)
+  assert.deepStrictEqual(M.savedLayout('{"tiles": []}'), [])
+  assert.deepStrictEqual(M.savedLayout('{"tiles": ["remote", "x"]}'), ["remote"])
+})
+
 test("defaults() is a copy", () => {
   const list = M.defaults()
   list.push("hotspot")
@@ -86,7 +104,7 @@ test("parseList takes JSON or space- and comma-separated ids", () => {
 
 test("available lists the hidden tiles in catalog order", () => {
   const spare = M.available(M.defaults())
-  assert.deepStrictEqual(spare, ["hotspot", "stay-awake", "mic", "screenshot", "screen-record"])
+  assert.deepStrictEqual(spare, ["hotspot", "remote", "stay-awake", "mic", "screenshot", "screen-record"])
   assert.strictEqual(M.available([]).length, M.CATALOG.length)
   assert.deepStrictEqual(M.available(M.CATALOG.map((t) => t.id)), [])
 })

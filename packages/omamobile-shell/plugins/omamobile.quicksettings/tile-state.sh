@@ -32,6 +32,9 @@
 #                 Mobile network page) has the modem off for this boot: the
 #                 tile stays dimmed but keeps its chevron, so the page that
 #                 turns it back on can be reached; absent otherwise
+#   remote        ready with an infrared transmitter (/dev/lirc*) and the
+#                 Remote app (omaremote), noapp without the app, none
+#                 without a transmitter
 #   dictation     voxtype: on while recording, busy while transcribing, off
 #                 when idle; down when its user service isn't running, none
 #                 without voxtype (in the root image; Remove > Dictation
@@ -94,6 +97,14 @@ if have omamobile-screenrecord && have wf-recorder; then
 else
   echo "record=none"
 fi
+
+# remote
+remote=none
+for lirc in "${OMAMOBILE_DEV:-/dev}"/lirc*; do
+  [ -e "$lirc" ] || continue
+  if have omaremote; then remote=ready; else remote=noapp; fi
+done
+echo "remote=$remote"
 
 # dictation: the daemon writes idle, recording or transcribing to its state
 # file (state_file = "auto" in Omarchy's voxtype config). A stale file

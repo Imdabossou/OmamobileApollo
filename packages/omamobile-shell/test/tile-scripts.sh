@@ -40,7 +40,8 @@ stub omarchy-powerprofiles-set 'echo "powerprofiles $*" >>'"$log"
 stub omamobile-sit 'echo "sit $*" >>'"$log"
 stub pgrep 'exit 1'
 
-run() { env -i HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" PATH="$fake:$basic" sh "$@"; }
+mkdir -p "$tmp/dev"
+run() { env -i HOME="$tmp/home" OMAMOBILE_DEV="$tmp/dev" XDG_RUNTIME_DIR="$tmp/run" PATH="$fake:$basic" sh "$@"; }
 
 printf 'wlan unblocked\nbluetooth blocked\nnfc unblocked\n' >"$tmp/state/rfkill"
 echo dark >"$tmp/state/mode"
@@ -49,10 +50,19 @@ echo '{"enabled":false,"temperature":6500}' >"$tmp/state/night"
 
 out=$(run "$dir/tile-state.sh")
 for line in airplane=off hotspot=off powerprofile=balanced theme_mode=dark theme_name=tokyo-night \
-            nightlight=off stayawake=off record=none data=none dictation=none; do
+            nightlight=off stayawake=off record=none data=none dictation=none remote=none; do
   grep -cx "$line" <<<"$out" >/dev/null || fail "tile-state.sh prints $line (got: $(tr '\n' ' ' <<<"$out"))"
 done
 pass "tile-state.sh reads every probed tile"
+
+# The Remote tile needs both the transmitter and the app.
+: >"$tmp/dev/lirc0"
+grep -cx "remote=noapp" <<<"$(run "$dir/tile-state.sh")" >/dev/null || fail "a transmitter without the app is noapp"
+stub omaremote ':'
+grep -cx "remote=ready" <<<"$(run "$dir/tile-state.sh")" >/dev/null || fail "a transmitter and the app are ready"
+rm "$tmp/dev/lirc0"
+grep -cx "remote=none" <<<"$(run "$dir/tile-state.sh")" >/dev/null || fail "the app without a transmitter is none"
+pass "the Remote tile follows the transmitter and the app"
 
 # Airplane on blocks the radios, remembers which were on, leaves NFC alone;
 # off unblocks only those.

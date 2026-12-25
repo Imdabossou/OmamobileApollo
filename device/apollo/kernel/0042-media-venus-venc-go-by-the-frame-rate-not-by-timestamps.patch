@@ -1,0 +1,38 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 17:30:00 +0000
+Subject: [PATCH] media: venus: venc: go by the frame rate, not by timestamps
+
+The rate control modes the driver sets without frame skipping are those for a
+constant frame rate, but the firmware still takes the frames' distance from
+their timestamps. GStreamer's encoder element puts frame numbers there, as
+whole seconds, so whatever bitrate was asked for, the stream came out about
+twelve times that size: 4 Mb/s asked at 1080p30 gave 48, 12 gave over 130.
+FFmpeg passes real times and got what it asked for.
+
+Tell the firmware to go by the frame rate from VIDIOC_S_PARM in those modes.
+
+---
+--- a/drivers/media/platform/qcom/venus/venc.c
++++ b/drivers/media/platform/qcom/venus/venc.c
+@@ -835,6 +835,21 @@
+ 	if (ret)
+ 		return ret;
+ 
++	/*
++	 * Constant frame rate: the firmware is to go by the rate it was given.
++	 * It would go by the buffers' timestamps, and these needn't be times:
++	 * GStreamer numbers the frames there, a second apart, which made the
++	 * stream twelve times as big as asked for.
++	 */
++	if (rate_control == HFI_RATE_CONTROL_VBR_CFR ||
++	    rate_control == HFI_RATE_CONTROL_CBR_CFR) {
++		ptype = HFI_PROPERTY_PARAM_VENC_DISABLE_RC_TIMESTAMP;
++		en.enable = 1;
++		ret = hfi_session_set_property(inst, ptype, &en);
++		if (ret)
++			return ret;
++	}
++
+ 	if (rate_control == HFI_RATE_CONTROL_CQ && ctr->const_quality) {
+ 		struct hfi_heic_frame_quality quality = {};
+ 

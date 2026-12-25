@@ -998,6 +998,12 @@ makes sites that offer a choice, as YouTube does, send H.264: more data, less
 battery. `media.mediasource.vp9.enabled` and `media.av1.enabled` in
 about:config bring the others back.
 
+- Patch 0042: the encoder paid no heed to the bitrate GStreamer asked for:
+  4 Mb/s at 1080p30 came out as 48, 12 as over 130. GStreamer gives a frame's
+  number for its timestamp, as whole seconds, and the firmware's rate control
+  went by these; ffmpeg gives real times. Now it goes by the frame rate that
+  was set: 4.02 and 12.03 Mb/s on the phone, HEVC 8.02 for 8, ffmpeg as before.
+
 Don't unload `venus` and load it again in one session: the second load crashes
 in `venus_add_dynamic_nodes` with a lock held, after which nothing hears from
 the battery and the phone doesn't shut down by itself. Try a changed module

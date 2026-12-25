@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Pixel 8 Pro (husky) battery, charging and USB-C: bring-up notes and results
 
-Last updated: 2026-12-24. Hands-on tests on one phone by one person (Lef), plus other owners' data where cited and linked, written up in full so that others can check it and reuse it. Everything here is tagged:
+Last updated: 2026-12-25. Hands-on tests on one phone by one person (Lef), plus other owners' data where cited and linked, written up in full so that others can check it and reuse it. Everything here is tagged:
 
 - **Verified** means it was read from a file, a log or the phone and the source is named.
 - **Not verified** means it is an inference, or comes from memory of a datasheet, and says what would settle it.
@@ -194,7 +194,7 @@ Stock's profile (`google,chg-temp-limits`, `google,chg-cv-limits`, `google,chg-c
 
 Adaptive charging by cycle count lowers the 20 to 42 C row from 120 % to 110 % at 300 cycles and 100 % at 1000. The battery defender starts after 21,600 s at 35 C or more and above 4.270 V, drains to 80 %, recharges at 4.250 V and 79 %, and resumes at 29 C or below.
 
-What stock does not do, verified in the source: no JEITA registers are programmed in the charger chip (the hardware thermistor monitor THM2 is off on husky, and it is a USB-connector sensor in any case), and the fast-charge safety timer is disabled. All the bands are software, from the fuel gauge's temperature. Our driver's temperature guard uses the same band edges (0, 10, 20, 42, 46, 48, 55 C). Since linux-omamobile#265 (2026-11-26) it has a table for husky with stock's four voltage tiers and the rows above; before that husky ran on the driver's Pixel 7 era table (4.20, 4.30 and 4.45 V, lower percentages), which boards without a table of their own still use. The log line `band 20-42 C, float 4200 mV, charge 1485000 uA` is from before: 100 % of 4950 mAh, clamped by the device tree's 4.2 V and 1.485 A. By the driver's source, husky's table gives 120 % there and the same clamp, so the same two values.
+What stock does not do, verified in the source: no JEITA registers are programmed in the charger chip (the hardware thermistor monitor THM2 is off on husky, and it is a USB-connector sensor in any case), and the fast-charge safety timer is disabled. All the bands are software, from the fuel gauge's temperature. Our driver's temperature guard uses the same band edges (0, 10, 20, 42, 46, 48, 55 C). Since linux-omamobile#265 (2026-11-26, on the published `omamobile` branch, not in a tagged kernel as of 2026-12-25) it has a table for husky with stock's four voltage tiers and the rows above; before that husky ran on the driver's Pixel 7 era table (4.20, 4.30 and 4.45 V, lower percentages), which boards without a table of their own still use. The log line `band 20-42 C, float 4200 mV, charge 1485000 uA` is from before: 100 % of 4950 mAh, clamped by the device tree's 4.2 V and 1.485 A. By the driver's source, husky's table gives 120 % there and the same clamp, so the same two values.
 
 The PCA9468 (0x57) is a 2:1 direct charger fed by USB-PD PPS (10.5 V maximum, 3 A at the adapter), chosen by stock's power manager between 3.4 and 4.35 V battery voltage; it carries the rows above about 3 A, and wireless DC. Without a driver there is no fast charge; the MAX77759's own buck is what stock itself uses above 4.35 V. Not verified: the part's power-on default and the state of its enable GPIO under Linux, so check that before relying on "unconfigured is safe".
 

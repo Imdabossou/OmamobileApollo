@@ -334,8 +334,11 @@ ultra-wide); this port moves it to the 7.2 tree:
   not measured), while the phone is awake;
 - libcamera patch 0058: sensor helpers, properties and tuning for the four
   sensors (simple pipeline, software ISP, contrast autofocus on the wide and
-  macro); `LIBCAMERA_SOFTISP_MODE=cpu`, because the GPU debayer hung the
-  same Adreno 650 on the S20 FE;
+  macro); `LIBCAMERA_SOFTISP_MODE=gpu`. The GPU debayer hung the
+  same Adreno 650 on the S20 FE, not here (2026-12-25): all four cameras
+  opened three times each and 900 frames at 3000x2256 with the shell drawing,
+  no hang or fault, 42 °C. Against the CPU path: 30 fps where it fell to 15,
+  6 to 9% of the CPU instead of 13 to 18%, and white where it was green;
 - libcamera patch 0059: with a `ctCurve`, the simple IPA reads the colour
   temperature off it (it picks the colour matrix); checked off the phone
   against the real Awb class: each reference light reads back as its own
@@ -388,7 +391,7 @@ in the vendor image (2026-12-19), not measured by us:
   corners by 4.5-4.8x on the wide, 4-4.5x on the macro and ultra-wide and
   about 3x on the front; the fit is within 7% on the wide, 15% on the
   macro and ultra-wide (their falloff isn't radial) and 5% on the front.
-  Only the GPU debayer applies it: with `LIBCAMERA_SOFTISP_MODE=cpu` the
+  Only the GPU debayer applies it (the default): with the CPU's the
   corners stay dark. Stock has a milder set too (about 2x on the wide),
   by its triggers for low light, against corner noise; ours is one
   strength for all light.
@@ -786,7 +789,7 @@ Also:
 - The SoC's own deep states are never reached (`qcom_stats` aosd and cxsd stay
   0), as on r8q. The draw asleep isn't measured yet.
 - `ak7375_vcm_resume I2C failure: -6` on each wake: the main camera's lens has
-  no power then. Focus after a sleep not checked.
+  no power then. Harmless: the lens wakes with the camera (see patch 0032).
 
 ## Camera start-up and the way up (2026-12-24)
 
@@ -804,6 +807,28 @@ Also:
 - One module by itself: name the modules it depends on in the same `make`
   (`drivers/media/v4l2-core/v4l2-cci.ko drivers/media/i2c/s5khmx.ko`), or
   modpost fails and leaves the old `.ko` in place.
+
+## Bluetooth on the phone (2026-12-25)
+
+- The kernel had neither Bluetooth LE nor RFCOMM: no watches, earbuds' own
+  apps or tags, and no headset calls. `BT_LE`, `BT_RFCOMM` and the BNEP
+  filters are on now; a scan finds LE devices.
+- Sound, against a PC standing in for a headset and measured there: stereo
+  over aptX HD with no gap or jump in 4 s. The headset profile carries both
+  ways over LC3-SWB, mSBC and CVSD, 133 voice packets a second each way, with
+  a few 20 ms drop-outs in some 4 s takes; whose they are isn't known. Not
+  tried yet: a real headset, and a phone call over one.
+
+## Kernel options and the module folder (2026-12-25)
+
+Memory that keeps open apps longer (`LRU_GEN`), IPv6 router preferences and
+compressed NTFS and ISO files were in the project's other kernels but not
+here. BBR paced by fq (Omarchy sets both at boot; the kernel
+refused them), IPsec and L2TP for VPNs, USB webcams and a few more USB devices
+weren't built either. `LRU_GEN` changes kernel structures, so older modules don't fit: the
+release is `-omamobile-apollo2`, and its folder goes on the phone before the
+image is flashed (`DEVICE=apollo bin/omamobile modules-push`). The clean-up
+timer keeps both. It starts in QEMU with the root image; not on the phone yet.
 
 ## Modem on the phone (2026-12-24)
 

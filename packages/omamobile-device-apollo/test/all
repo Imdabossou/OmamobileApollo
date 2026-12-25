@@ -172,7 +172,7 @@ mods=$(sed -n 's/^MODS="\(.*\)"$/\1/p' bin/apollo-camera)
 diff <(tr ' ' '\n' <<<"$mods" | sort) <(sed -n 's/^blacklist //p' modprobe.d/omamobile-apollo-camera.conf | sort)
 ! grep -n 'apollo-camera' <(sed -n '/for w in omamobile-apollo-firmware/,/done/p' PKGBUILD) || exit 1
 grep -q 'bin/apollo-camera"' PKGBUILD
-grep -qx 'LIBCAMERA_SOFTISP_MODE=cpu' environment.d/70-apollo-libcamera.conf
+grep -qx 'LIBCAMERA_SOFTISP_MODE=gpu' environment.d/70-apollo-libcamera.conf
 grep -q 'environment.d/70-apollo-libcamera.conf"' PKGBUILD
 k=../../device/apollo/kernel
 for c in VIDEO_S5KHMX VIDEO_S5K3T2 VIDEO_S5K5E9 VIDEO_AK7375 VIDEO_DW9714 LEDS_QCOM_FLASH; do grep -qx "CONFIG_$c=m" $k/apollo.config; done

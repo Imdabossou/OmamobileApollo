@@ -442,8 +442,34 @@ The camera app takes its wide stills from the 6016x4512 mode, on the phone:
   app now takes the still at 1/100 s and makes up the light with gain, up to
   16 (`still_shutter_us`, `still_max_gain` in `lenses.toml`; our patch in
   `packages/omacam`; "Less hand shake" in its settings).
+- Photos came out up to two stops too bright: the exposure was judged before
+  the lens shading correction, which on this lens is 4.5x in the corners and
+  2.2x on average. libcamera now counts it in (patch 0061): the same scene went
+  from a mean of 0.75 to 0.37, with 0.40 the aim.
 - Try captures with `cam` as the user, not root: root gets its buffers from
   the small contiguous heap and fails with "dma-heap allocation failure".
+
+### Focus in a dim room (2026-12-25)
+
+The macro camera swept through focus on a tap and then settled out of focus.
+Not the motor (DW9714) and not a delay: at full gain the sharpness libcamera
+measured, the difference between neighbouring samples, was all grain, within
+10% over the whole range, and the scan ended wherever it read highest (1015 on
+one tap, 0 on the next). Patch 0062 also compares averages of 4x4 samples;
+with it three close-ups in the same room came out in focus. To see a scan:
+`LIBCAMERA_LOG_LEVELS=IPASoftAf:0 LIBCAMERA_LOG_FILE=/tmp/af.log omacam`.
+
+### The 108 megapixel mode (2026-12-25)
+
+The stock full mode (12032x9024) streams: kernel patch 0040 adds it, offered
+with `full_mode=1`, and lifts camss's 8191 pixel limit. About 7 to 10 frames a
+second on the 1798 MHz link, 135.7 MB a frame as packed raw.
+
+The colour filter covers 2x2 pixels (GG RR / GG RR / BB GG / BB GG), seen in a
+frame lit by the torch, and the 5760x4320 full-resolution crop is the same. The
+sensor does not rearrange it in either, so an ordinary Bayer debayer gets the
+colours wrong. It has to be rearranged first, and a frame as RGBA would be
+434 MB: the camera app has to work from the raw frame, in strips.
 
 ### The wide camera's stabiliser (2026-12-25)
 
@@ -958,7 +984,6 @@ ours. None of it has been tried on the phone:
 
 - The light sensor on the back (a second BU27030, on the sensor hub): could
   steady the automatic brightness when the front one is covered or backlit.
-- The macro camera works, but the camera app has no button for it.
 - The stock sensor list also names a barometer (BMP285) and a body sensor
   (ADUX1050); not known yet whether this phone has them.
 

@@ -1,0 +1,188 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 15:50:00 +0000
+Subject: [PATCH] software_isp: Focus through grain
+
+Contrast autofocus measured how much neighbouring green samples differ.
+At a high gain that is mostly grain, and much the same wherever the lens
+is: in a dim room the Mi 10T Pro's macro camera swept through focus and
+then settled wherever the grain happened to read highest.
+
+Add how much the averages of neighbouring boxes of 4x4 samples differ,
+across and down. Averaging takes the grain down sixteen times and leaves
+an edge nearly whole. In a simulated scan of a dim, grainy picture the
+sharpest position is found every time instead of in 44% of the runs; in
+good light the single samples still decide the last bit.
+---
+ .../libcamera/internal/software_isp/swisp_stats.h  |  5 +-
+ .../libcamera/internal/software_isp/swstats_cpu.h  | 30 ++++++++++
+ src/libcamera/software_isp/swstats_cpu.cpp         | 64 +++++++++++++++++++++-
+ 3 files changed, 96 insertions(+), 3 deletions(-)
+
+diff --git a/include/libcamera/internal/software_isp/swisp_stats.h b/include/libcamera/internal/software_isp/swisp_stats.h
+index edcd4c7..a65497f 100644
+--- a/include/libcamera/internal/software_isp/swisp_stats.h
++++ b/include/libcamera/internal/software_isp/swisp_stats.h
+@@ -70,8 +70,9 @@ struct SwIspStats {
+ 	 */
+ 	Histogram peakHistogram;
+ 	/**
+-	 * \brief Exposure-normalized horizontal green-channel edge energy in
+-	 * the centre of the frame, for contrast autofocus
++	 * \brief Exposure-normalized green-channel edge energy in the focus
++	 * window, of single samples and of averaged boxes of them, for contrast
++	 * autofocus
+ 	 */
+ 	uint64_t sharpness;
+ 	/**
+diff --git a/include/libcamera/internal/software_isp/swstats_cpu.h b/include/libcamera/internal/software_isp/swstats_cpu.h
+index 692b177..fac4b59 100644
+--- a/include/libcamera/internal/software_isp/swstats_cpu.h
++++ b/include/libcamera/internal/software_isp/swstats_cpu.h
+@@ -196,6 +196,36 @@ private:
+ 	unsigned int stride_;
+ 	unsigned int sumShift_;
+ 
++	/* Averages of boxes of samples in the focus window, one per stats buffer */
++	struct FocusBoxes {
++		static constexpr unsigned int kBox = 4;
++		static constexpr uint64_t kWeight = 8;
++
++		void configure(unsigned int samples)
++		{
++			line.assign(samples, 0);
++			total.assign(samples, 0);
++			for (unsigned int i = 0; i < kBox; i++) {
++				runs[i].assign(samples, 0);
++				boxes[i].assign(samples, 0);
++			}
++			lines = 0;
++		}
++		void start()
++		{
++			std::fill(total.begin(), total.end(), 0);
++			lines = 0;
++		}
++		uint64_t addLine(unsigned int samples);
++
++		std::vector<uint16_t> line;
++		std::vector<uint32_t> total;
++		std::array<std::vector<uint32_t>, kBox> runs;
++		std::array<std::vector<uint32_t>, kBox> boxes;
++		unsigned int lines = 0;
++	};
++	std::vector<FocusBoxes> focusBoxes_;
++
+ 	std::vector<SwIspStats> stats_;
+ 	SharedMemObject<SwIspStats> sharedStats_;
+ 	Benchmark bench_;
+diff --git a/src/libcamera/software_isp/swstats_cpu.cpp b/src/libcamera/software_isp/swstats_cpu.cpp
+index 4971849..08648dd 100644
+--- a/src/libcamera/software_isp/swstats_cpu.cpp
++++ b/src/libcamera/software_isp/swstats_cpu.cpp
+@@ -205,7 +205,9 @@ static constexpr unsigned int kBlueYMul = 29; /* 0.114 * 256 */
+ 	uint64_t satN = 0;                \
+ 	unsigned int sample = 0;          \
+ 	pixel_t previousG = 0;            \
+-	bool havePreviousG = false;
++	bool havePreviousG = false;       \
++	FocusBoxes &boxes = focusBoxes_[&stats - stats_.data()]; \
++	unsigned int focusSamples = 0;
+ 
+ #define SWSTATS_ACCUMULATE_LINE_STATS(div)                                            \
+ 	sumR += r;                                                                    \
+@@ -239,6 +241,8 @@ static constexpr unsigned int kBlueYMul = 29; /* 0.114 * 256 */
+ 		focusG += g;                                                          \
+ 		previousG = g;                                                        \
+ 		havePreviousG = true;                                                 \
++		if (focusSamples < boxes.line.size())                                 \
++			boxes.line[focusSamples++] = g;                               \
+ 	}                                                                             \
+ 	sample++;
+ 
+@@ -247,6 +251,8 @@ static constexpr unsigned int kBlueYMul = 29; /* 0.114 * 256 */
+ 	stats.sum_.g() += sumG;     \
+ 	stats.sum_.b() += sumB;     \
+ 	stats.sharpness += sharpness; \
++	if (focusLine)                \
++		stats.sharpness += boxes.addLine(focusSamples); \
+ 	stats.focusGreen += focusG;   \
+ 	stats.greySum_.r() += greyR;  \
+ 	stats.greySum_.g() += greyG;  \
+@@ -254,6 +260,57 @@ static constexpr unsigned int kBlueYMul = 29; /* 0.114 * 256 */
+ 	stats.greyCount += greyN;     \
+ 	stats.saturatedCount += satN;
+ 
++/*
++ * Add a line of the focus window's green samples, and return how much the
++ * averages of neighbouring boxes of 4x4 samples differ, across and down.
++ *
++ * Grain makes neighbouring samples differ as much as a sharp edge does: in a
++ * dim room the sharpness of single samples is all grain, much the same
++ * wherever the lens is, and a scan ends at whichever position the grain
++ * favoured. An average of sixteen samples has a sixteenth of the grain's
++ * power, but keeps nearly all of an edge's. The weight of eight makes the
++ * boxes decide in the dark, while in good light the single samples still
++ * find the last bit of sharpness.
++ */
++uint64_t SwStatsCpu::FocusBoxes::addLine(unsigned int samples)
++{
++	if (samples <= 2 * kBox)
++		return 0;
++
++	const unsigned int columns = samples - kBox + 1;
++	std::vector<uint32_t> &run = runs[lines % kBox];
++	const std::vector<uint32_t> &above = boxes[lines % kBox];
++
++	uint32_t sum = 0;
++	for (unsigned int x = 0; x < kBox - 1; x++)
++		sum += line[x];
++	for (unsigned int x = 0; x < columns; x++) {
++		sum += line[x + kBox - 1];
++		/* The sum of the last kBox lines' runs that start here */
++		total[x] += sum - (lines >= kBox ? run[x] : 0);
++		run[x] = sum;
++		sum -= line[x];
++	}
++
++	uint64_t power = 0;
++	if (lines >= kBox - 1) {
++		for (unsigned int x = kBox; x < columns; x++) {
++			const int64_t d = static_cast<int64_t>(total[x]) - total[x - kBox];
++			power += d * d;
++		}
++		if (lines >= 2 * kBox - 1) {
++			for (unsigned int x = 0; x < columns; x++) {
++				const int64_t d = static_cast<int64_t>(total[x]) - above[x];
++				power += d * d;
++			}
++		}
++	}
++	std::copy_n(total.begin(), columns, boxes[lines % kBox].begin());
++	lines++;
++
++	return power * kWeight / (kBox * kBox * kBox * kBox);
++}
++
+ void SwStatsCpu::statsBGGR8Line0(const uint8_t *src[], SwIspStats &stats, bool focusLine)
+ {
+ 	const uint8_t *src0 = src[1] + window_.x;
+@@ -460,6 +517,8 @@ void SwStatsCpu::startFrame(uint32_t frame)
+ 		s.sharpness = 0;
+ 		s.focusGreen = 0;
+ 	}
++	for (auto &boxes : focusBoxes_)
++		boxes.start();
+ }
+ 
+ /**
+@@ -559,6 +618,9 @@ int SwStatsCpu::configure(const StreamConfiguration &inputCfg, unsigned int stat
+ 	stride_ = inputCfg.stride;
+ 	inputSize_ = inputCfg.size;
+ 	stats_.resize(statsBufferCount);
++	focusBoxes_.resize(statsBufferCount);
++	for (auto &boxes : focusBoxes_)
++		boxes.configure(inputCfg.size.width / 4 + 1);
+ 
+ 	BayerFormat bayerFormat =
+ 		BayerFormat::fromPixelFormat(inputCfg.pixelFormat);

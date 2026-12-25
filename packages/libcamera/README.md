@@ -75,6 +75,8 @@ in the table. See `device/cheetah/CAMERA-PLAN.md`, section 5.2.
 | `0058-libcamera-Add-the-Xiaomi-Mi-10T-Pro-s-sensors.patch` | The Mi 10T Pro's four sensors (S5KHMX, S5K5E9, S5K3T2, OV13B10): helpers with the stock tuning's black level (64 at 10 bits) and linear gains, properties, and tuning files with colour starting points read from the stock tuning (a radial lens shading fit, the white balance reference points, the colour matrices), autofocus on the main and macro cameras |
 | `0059-ipa-simple-awb-Read-the-colour-temperature-off-the-c.patch` | With a `ctCurve` in the tuning file, the simple IPA's white balance reads the colour temperature (which picks the colour matrix) off the curve, the nearest point to the grey's colour, rather than off libipa's generic estimate, which reads a sensor's colours as sRGB's; without one nothing changes |
 | `0060-libcamera-Power-the-focus-motor-only-while-a-camera-.patch` | The simple pipeline opens the lens device, and so powers the focus motor, only while the camera is acquired. It was open for as long as a camera manager lived, which with WirePlumber's camera monitor is the whole session |
+| `0061-software_isp-Judge-the-exposure-with-the-lens-shadin.patch` | The luminance histograms count each sample as bright as the lens shading correction makes it. On the Mi 10T Pro's main lens (4.5x in the corners) photos came out a stop or more too bright |
+| `0062-software_isp-Focus-through-grain.patch` | The autofocus also compares averages of 4x4 samples, which grain hardly moves: in a dim room it settled wherever the grain read highest |
 | `libcamera-fix-python3.14-macro-redefinition.patch` | Arch's patch, unchanged (sha512 `8b54cbdf…`) |
 | `.SRCINFO` | `makepkg --printsrcinfo` output |
 

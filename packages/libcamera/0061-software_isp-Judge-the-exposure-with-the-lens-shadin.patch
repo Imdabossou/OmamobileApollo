@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 15:50:00 +0000
+Subject: [PATCH] software_isp: Judge the exposure with the lens shading
+ corrected
+
+The AGC predicts the picture's brightness from the sensor's samples, but
+the GPU debayer then brightens each by the lens shading correction. On the
+Mi 10T Pro's main camera that is a gain of 4.5 in the corners and 2.2 on
+average: a photo aimed at a mean output of 0.40 came out at 0.75.
+
+Count each sample in the luminance histograms as bright as the correction
+will make it. The same scene now comes out at 0.37. The sums for the white
+balance, the peaks and the sharpness stay those of the sensor.
+---
+ .../libcamera/internal/software_isp/swstats_cpu.h  | 29 ++++++++++++++
+ src/libcamera/software_isp/debayer_egl.cpp         |  1 +
+ src/libcamera/software_isp/swstats_cpu.cpp         | 45 ++++++++++++++++++++++
+ 3 files changed, 75 insertions(+)
+
+diff --git a/include/libcamera/internal/software_isp/swstats_cpu.h b/include/libcamera/internal/software_isp/swstats_cpu.h
+index 476f62c..692b177 100644
+--- a/include/libcamera/internal/software_isp/swstats_cpu.h
++++ b/include/libcamera/internal/software_isp/swstats_cpu.h
+@@ -63,6 +63,8 @@ public:
+ 	void setWindow(const Rectangle &window);
+ 	void setFocusWindow(const std::array<float, 4> &window);
+ 	void setWhitePoint(const RGB<float> &gains, float blackLevel);
++	void setLensShading(const RGB<float> &k1, const RGB<float> &k2,
++			    const std::array<float, 2> &scale);
+ 	void startFrame(uint32_t frame);
+ 	void finishFrame(uint32_t frame, uint32_t bufferId);
+ 	void processFrame(uint32_t frame, uint32_t bufferId, MappedFrameBuffer &input);
+@@ -133,6 +135,24 @@ private:
+ 		       bw * 5 > gw * 3 && bw * 3 < gw * 5;
+ 	}
+ 
++	/*
++	 * A sample's luminance (its 8-bit value times 256 and div) as the lens
++	 * shading correction will make it, up to full scale.
++	 */
++	uint64_t shaded(uint64_t y, unsigned int sample, uint64_t div) const
++	{
++		const uint64_t black = greyBlack_ * 256 * div;
++		if (y <= black)
++			return y;
++
++		const unsigned int i = std::min<unsigned int>(sample / kShadingRun,
++							      shadingGains_.size() - 1);
++		return std::min<uint64_t>(black + (((y - black) * shadingGains_[i]) >> 8),
++					  256 * 256 * div - 1);
++	}
++
++	void setShadingLine(unsigned int y);
++
+ 	/* Lines in the focus window, relative to the statistics window. */
+ 	bool isFocusLine(unsigned int y) const
+ 	{
+@@ -159,6 +179,15 @@ private:
+ 	int64_t greyGainB_ = 256;
+ 	int64_t greyBlack_ = 0;
+ 
++	/* Lens shading, and its gains x256 along the line under way */
++	static constexpr unsigned int kShadingRun = 32;
++	bool shading_ = false;
++	float shadingK1_ = 0.0f;
++	float shadingK2_ = 0.0f;
++	std::array<float, 2> shadingScale_ = {};
++	std::array<uint32_t, 128> shadingGains_ = {};
++	Size inputSize_;
++
+ 	Rectangle window_;
+ 
+ 	Size patternSize_;
+diff --git a/src/libcamera/software_isp/debayer_egl.cpp b/src/libcamera/software_isp/debayer_egl.cpp
+index f821d5b..2b54958 100644
+--- a/src/libcamera/software_isp/debayer_egl.cpp
++++ b/src/libcamera/software_isp/debayer_egl.cpp
+@@ -897,6 +897,7 @@ void DebayerEGL::process(uint32_t frame, FrameBuffer *input, FrameBuffer *output
+ 		}
+ 		stats_->setFocusWindow(params.focusWindow);
+ 		stats_->setWhitePoint(params.gains, params.blackLevel[1]);
++		stats_->setLensShading(params.lscK1, params.lscK2, params.lscScale);
+ 		stats_->processFrame(frame, 0, inMapped.value());
+ 	}
+ 	inDmaSyncer.reset();
+diff --git a/src/libcamera/software_isp/swstats_cpu.cpp b/src/libcamera/software_isp/swstats_cpu.cpp
+index 3b6fd13..4971849 100644
+--- a/src/libcamera/software_isp/swstats_cpu.cpp
++++ b/src/libcamera/software_isp/swstats_cpu.cpp
+@@ -215,6 +215,8 @@ static constexpr unsigned int kBlueYMul = 29; /* 0.114 * 256 */
+ 	yVal = r * kRedYMul;                                                          \
+ 	yVal += g * kGreenYMul;                                                       \
+ 	yVal += b * kBlueYMul;                                                        \
++	if (shading_)                                                                 \
++		yVal = shaded(yVal, sample, (div));                                   \
+ 	yBin = yVal * SwIspStats::kYHistogramSize / (256 * 256 * (div));             \
+ 	stats.yHistogram[yBin]++;                                                     \
+ 	if (r >= 243 * (div) || g >= 243 * (div) || b >= 243 * (div))                \
+@@ -555,6 +557,7 @@ int SwStatsCpu::setupStandardBayerOrder(BayerFormat::Order order)
+ int SwStatsCpu::configure(const StreamConfiguration &inputCfg, unsigned int statsBufferCount)
+ {
+ 	stride_ = inputCfg.stride;
++	inputSize_ = inputCfg.size;
+ 	stats_.resize(statsBufferCount);
+ 
+ 	BayerFormat bayerFormat =
+@@ -682,6 +685,46 @@ void SwStatsCpu::setWhitePoint(const RGB<float> &gains, float blackLevel)
+ 	greyBlack_ = static_cast<int64_t>(std::clamp(blackLevel, 0.0f, 0.5f) * 256.0f);
+ }
+ 
++/**
++ * \brief Set the lens shading correction the picture will get
++ * \param[in] k1 The coefficients of r^2, for red, green and blue
++ * \param[in] k2 The coefficients of r^4
++ * \param[in] scale The input's width and height squared, in half diagonals
++ *
++ * The luminance histograms count each sample as bright as the correction
++ * makes it, so the exposure is chosen on what the picture will show: on a
++ * lens whose corners take a gain of four it otherwise comes out a stop too
++ * bright. The sums, the peaks and the sharpness stay those of the sensor.
++ * Only whole frames (processFrame()) take it into account.
++ */
++void SwStatsCpu::setLensShading(const RGB<float> &k1, const RGB<float> &k2,
++				const std::array<float, 2> &scale)
++{
++	shadingK1_ = (k1.r() * kRedYMul + k1.g() * kGreenYMul + k1.b() * kBlueYMul) / 256;
++	shadingK2_ = (k2.r() * kRedYMul + k2.g() * kGreenYMul + k2.b() * kBlueYMul) / 256;
++	shadingScale_ = scale;
++	shading_ = shadingK1_ != 0.0f || shadingK2_ != 0.0f;
++}
++
++/* The shading gains along a line, y lines into the statistics window */
++void SwStatsCpu::setShadingLine(unsigned int y)
++{
++	if (!inputSize_.width || !inputSize_.height)
++		return;
++
++	const float py = (window_.y + y + 1.0f) / inputSize_.height - 0.5f;
++	const float ry = py * py * shadingScale_[1];
++
++	for (unsigned int i = 0; i < shadingGains_.size(); i++) {
++		/* The middle of a run of samples, which are 4 pixels apart */
++		const float px = (window_.x + (i + 0.5f) * 4 * kShadingRun) /
++				 inputSize_.width - 0.5f;
++		const float r2 = px * px * shadingScale_[0] + ry;
++		const float gain = 1.0f + r2 * (shadingK1_ + r2 * shadingK2_);
++		shadingGains_[i] = static_cast<uint32_t>(std::clamp(gain, 0.0f, 16.0f) * 256.0f);
++	}
++}
++
+ /**
+  * \brief Set the window for autofocus and spot metering statistics
+  * \param[in] window The x, y, width and height of the window, in fractions
+@@ -730,6 +773,8 @@ void SwStatsCpu::processBayerFrame2(MappedFrameBuffer &in)
+ 		/* linePointers[0] is not used by any stats0_ functions */
+ 		linePointers[1] = src;
+ 		linePointers[2] = src + stride_;
++		if (shading_)
++			setShadingLine(y);
+ 		(this->*stats0_)(linePointers, stats_[0], isFocusLine(y));
+ 		src += stride_ * 2;
+ 	}

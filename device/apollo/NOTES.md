@@ -331,8 +331,8 @@ ultra-wide); this port moves it to the 7.2 tree:
 - patch 0032 (ours): the wide's focus motor (AK7375) lost autofocus until a
   restart after one unanswered write, stayed powered after each wake from
   sleep, and refused the first position after each start. WirePlumber's
-  camera monitor still keeps both focus motors open, so powered (little:
-  not measured), while the phone is awake;
+  camera monitor kept both focus motors open, so powered, from boot on:
+  libcamera patch 0060 opens them only while their camera is in use;
 - libcamera patch 0058: sensor helpers, properties and tuning for the four
   sensors (simple pipeline, software ISP, contrast autofocus on the wide and
   macro); `LIBCAMERA_SOFTISP_MODE=gpu`. The GPU debayer hung the
@@ -626,7 +626,7 @@ first: Omamobile's Mesa has no Adreno driver, and would win over Arch Linux
 ARM's. Take out Omamobile's `libcamera`, `libcamera-ipa`, `libcamera-tools`,
 `gst-plugin-libcamera` and `python-libcamera` too: `--import` replaces a
 package of the same name whatever its version, so their build (without our
-patches 0058 and 0059) goes over ours (the first 2026-12-20 image went out
+patches 0058 to 0060) goes over ours (the first 2026-12-20 image went out
 with it). The device package asks for `mesa>=1:26.3`, so an image with the wrong one
 doesn't build.
 

@@ -1,0 +1,160 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 12:00:00 +0000
+Subject: [PATCH] libcamera: Power the focus motor only while a camera is
+ acquired
+
+Kernel lens drivers power the focus motor for as long as their subdev is
+open, and CameraLens opens it for good when the camera is enumerated.
+WirePlumber's camera monitor keeps a camera manager for the whole session,
+so on the Mi 10T Pro both focus motors, and the regulators that feed them,
+stayed on from boot.
+
+Let a pipeline handler close and open the lens device, and have the simple
+one close it once the camera is registered, open it when the camera is
+acquired and close it when it is released. The lens drivers move the lens
+back to the last position when they are opened again. The other pipeline
+handlers keep it open as before.
+
+---
+ include/libcamera/internal/camera_lens.h |  5 ++++
+ src/libcamera/camera_lens.cpp            | 42 ++++++++++++++++++++++++++++++++
+ src/libcamera/pipeline/simple/simple.cpp | 33 ++++++++++++++++++++++++-
+ 3 files changed, 79 insertions(+), 1 deletion(-)
+
+diff --git a/include/libcamera/internal/camera_lens.h b/include/libcamera/internal/camera_lens.h
+index f347c5e..e8956fb 100644
+--- a/include/libcamera/internal/camera_lens.h
++++ b/include/libcamera/internal/camera_lens.h
+@@ -27,6 +27,11 @@ public:
+ 	~CameraLens();
+ 
+ 	int init();
++
++	int powerOn();
++	void powerOff();
++	bool isPoweredOn() const;
++
+ 	int setFocusPosition(int32_t position);
+ 
+ 	const std::string &model() const { return model_; }
+diff --git a/src/libcamera/camera_lens.cpp b/src/libcamera/camera_lens.cpp
+index ccc2a6a..6bc2f5c 100644
+--- a/src/libcamera/camera_lens.cpp
++++ b/src/libcamera/camera_lens.cpp
+@@ -76,6 +76,48 @@ int CameraLens::init()
+ 	return 0;
+ }
+ 
++/**
++ * \brief Open the lens device, and with it power the focus motor
++ *
++ * Kernel lens drivers power the motor for as long as the subdev is open, and
++ * move the lens back to the last position set when it is opened again. init()
++ * leaves the lens powered on. Pipeline handlers that call powerOff() once the
++ * camera is registered or released shall call powerOn() when it is acquired.
++ *
++ * \return 0 on success or a negative error code otherwise
++ */
++int CameraLens::powerOn()
++{
++	if (subdev_->isOpen())
++		return 0;
++
++	int ret = subdev_->open();
++	if (ret < 0)
++		subdev_->close();
++
++	return ret;
++}
++
++/**
++ * \brief Close the lens device, and with it power the focus motor off
++ *
++ * The information on the lens' controls stays available, but the focus can't
++ * be set until powerOn() is called.
++ */
++void CameraLens::powerOff()
++{
++	subdev_->close();
++}
++
++/**
++ * \brief Check if the focus motor is powered on
++ * \return True if the lens device is open, false otherwise
++ */
++bool CameraLens::isPoweredOn() const
++{
++	return subdev_->isOpen();
++}
++
+ /**
+  * \brief This function sets the focal point of the lens to a specific position.
+  * \param[in] position The focal point of the lens
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index bfadaf9..2b99f86 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -426,6 +426,9 @@ public:
+ 	int exportFrameBuffers(Camera *camera, Stream *stream,
+ 			       std::vector<std::unique_ptr<FrameBuffer>> *buffers) override;
+ 
++	bool acquireDevice(Camera *camera) override;
++	void releaseDevice(Camera *camera) override;
++
+ 	int start(Camera *camera, const ControlList *controls) override;
+ 	void stopDevice(Camera *camera) override;
+ 
+@@ -1073,7 +1076,8 @@ void SimpleCameraData::setSensorControls(const ControlList &sensorControls,
+ 	}
+ 
+ 	CameraLens *focusLens = sensor_->focusLens();
+-	if (!focusLens || !lensControls.contains(V4L2_CID_FOCUS_ABSOLUTE))
++	if (!focusLens || !focusLens->isPoweredOn() ||
++	    !lensControls.contains(V4L2_CID_FOCUS_ABSOLUTE))
+ 		return;
+ 
+ 	const ControlValue &focus = lensControls.get(V4L2_CID_FOCUS_ABSOLUTE);
+@@ -1686,6 +1690,25 @@ int SimplePipelineHandler::exportFrameBuffers(Camera *camera, Stream *stream,
+ 		return data->video_->exportBuffers(count, buffers);
+ }
+ 
++bool SimplePipelineHandler::acquireDevice(Camera *camera)
++{
++	CameraLens *focusLens = cameraData(camera)->sensor_->focusLens();
++
++	/* A camera whose lens doesn't answer still takes pictures. */
++	if (focusLens && focusLens->powerOn() < 0)
++		LOG(SimplePipeline, Warning)
++			<< "Failed to power the lens on, focus is fixed";
++
++	return true;
++}
++
++void SimplePipelineHandler::releaseDevice(Camera *camera)
++{
++	CameraLens *focusLens = cameraData(camera)->sensor_->focusLens();
++	if (focusLens)
++		focusLens->powerOff();
++}
++
+ int SimplePipelineHandler::start(Camera *camera, const ControlList *controls)
+ {
+ 	SimpleCameraData *data = cameraData(camera);
+@@ -2089,6 +2112,14 @@ bool SimplePipelineHandler::matchDevice(std::shared_ptr<MediaDevice> media,
+ 			       std::inserter(streams, streams.end()),
+ 			       [](Stream &stream) { return &stream; });
+ 
++		/*
++		 * An open lens device keeps the focus motor powered, and the
++		 * camera manager may live as long as the user session. Power
++		 * the motor only while the camera is acquired.
++		 */
++		if (data->sensor_->focusLens())
++			data->sensor_->focusLens()->powerOff();
++
+ 		const std::string &id = data->sensor_->id();
+ 		std::shared_ptr<Camera> camera =
+ 			Camera::create(std::move(data), id, streams);
+-- 
+2.55.0

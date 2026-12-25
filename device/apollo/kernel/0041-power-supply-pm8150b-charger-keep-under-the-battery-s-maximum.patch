@@ -1,0 +1,64 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 17:20:00 +0000
+Subject: [PATCH] power: supply: pm8150b-charger: keep under the battery's maximum
+
+The charger holds the battery higher than it is told, by the fuel gauge's
+measure: with limits of 4.33, 4.36, 4.39 and 4.45 V it held 4.358 V at 0.59 A,
+4.391 V at 0.80 A, 4.424 V at 1.02 A and 4.488 V at 1.46 A. A limit of the
+battery's own 4.48 V would have meant up to 4.54 V. Set it 60 mV under.
+
+The status read "not charging" for the last part of every charge, with more
+than an ampere going in, as soon as the voltage was over the level at which a
+new charge would not begin. The state machine's own state tells charging,
+full and off apart; go by that alone.
+---
+--- a/drivers/power/supply/qcom_pm8150b_charger.c
++++ b/drivers/power/supply/qcom_pm8150b_charger.c
+@@ -269,6 +269,11 @@
+ #define FLOAT_VOLTAGE_MIN_UV			3600000
+ #define FLOAT_VOLTAGE_MAX_UV			4790000
+ #define FLOAT_VOLTAGE_STEP_UV			10000
++/*
++ * How far under the battery's maximum to stay. Measured by the fuel gauge, the
++ * charger holds the battery 22 mV over the setting, and 11 mV more per ampere.
++ */
++#define FLOAT_VOLTAGE_MARGIN_UV			60000
+ /* clang-format on */
+ 
+ enum charger_status {
+@@ -458,11 +463,10 @@
+ 		return rc;
+ 	}
+ 
+-	if (stat[1] & VBATT_GTET_INHIBIT_BIT) {
+-		*val = POWER_SUPPLY_STATUS_NOT_CHARGING;
+-		return 0;
+-	}
+-
++	/*
++	 * Not VBATT_GTET_INHIBIT_BIT: it only says that the voltage is high, as
++	 * it is for the last part of every charge
++	 */
+ 	stat[0] = stat[0] & BATTERY_CHARGER_STATUS_MASK;
+ 
+ 	switch (stat[0]) {
+@@ -1166,15 +1170,16 @@
+ 	if (rc)
+ 		return rc;
+ 
+-	if (chip->batt_info->voltage_max_design_uv < FLOAT_VOLTAGE_MIN_UV ||
++	if (chip->batt_info->voltage_max_design_uv <
++		    FLOAT_VOLTAGE_MIN_UV + FLOAT_VOLTAGE_MARGIN_UV ||
+ 	    chip->batt_info->voltage_max_design_uv > FLOAT_VOLTAGE_MAX_UV)
+ 		return dev_err_probe(chip->dev, -EINVAL,
+ 				     "battery's maximum of %d uV is out of range\n",
+ 				     chip->batt_info->voltage_max_design_uv);
+ 
+ 	/* Rounded down: never above the battery's maximum */
+-	rc = (chip->batt_info->voltage_max_design_uv - FLOAT_VOLTAGE_MIN_UV) /
+-	     FLOAT_VOLTAGE_STEP_UV;
++	rc = (chip->batt_info->voltage_max_design_uv - FLOAT_VOLTAGE_MARGIN_UV -
++	      FLOAT_VOLTAGE_MIN_UV) / FLOAT_VOLTAGE_STEP_UV;
+ 	rc = regmap_update_bits(chip->regmap, chip->base + FLOAT_VOLTAGE_CFG,
+ 				FLOAT_VOLTAGE_SETTING_MASK, rc);
+ 	if (rc < 0)

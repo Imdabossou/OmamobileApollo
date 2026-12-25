@@ -566,13 +566,17 @@ loaded profiles and the active one; if Three UK's isn't active,
 - **Battery and charging**: the PM8150B's own charger and fuel gauge
   (`qcom_pm8150b_charger`, `qcom_fg`, both in the kernel; Clap404's port
   reports both working). The charger's float voltage comes from the DT
-  battery, 4.48 V (the stock battery profile's maximum). Without fast
+  battery's maximum, 4.48 V (the stock battery profile's maximum). Without fast
   charging, expect the PMIC's own rate at 5 V.
   **Never charge with a kernel older than patch 0037** (0.7.0 and before):
   the driver used the PMI8998's voltage scale, so the limit was 4.93 V. On
   2026-12-24 and 25 the battery spent about 93 minutes over 4.48 V and
-  reached 4.62 V. Check: register 0x1070 of the PM8150B (USID 2) must read
-  0x58 (3.6 V + 88 * 10 mV).
+  reached 4.62 V. 0037 alone isn't enough: by the fuel gauge the charger holds
+  the battery 22 mV over the setting and 11 mV more per ampere (set 4.33, 4.36,
+  4.39 and 4.45 V, held 4.358 V at 0.59 A, 4.391 at 0.80, 4.424 at 1.02 and
+  4.488 at 1.46), so patch 0041 sets 60 mV less than the maximum. Check:
+  register 0x1070 of the PM8150B (USID 2) must read 0x52 (3.6 V + 82 * 10 mV).
+  0041 also corrects "Not charging", which the last part of every charge read.
   On the phone (2026-12-24) a plain charger gave 0.9 to 1.15 A at 4.7 V, and
   the battery took about 0.2 to 0.5 A with the screen on. Kernel patch 0022
   corrects the status, which read "Discharging" meanwhile, the input current

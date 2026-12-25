@@ -12,7 +12,7 @@ run on a real Mi 10T Pro since 24 December 2026.
 > **Versions up to 0.7.0 overcharge the battery.** Their kernel sets the charge
 > limit to 4.93 V instead of 4.48 V, and their images have been removed. If you
 > run one, stop charging the phone, switch it off, and check it for swelling.
-> Don't charge it again before the kernel has patch 0037
+> Don't charge it again before the kernel has patches 0037 and 0041
 > ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)).
 
 ## Where it stands

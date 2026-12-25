@@ -5,5 +5,10 @@ source_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 build_dir=${OMAMOBILE_SETTINGS_BUILD_DIR:-"$source_dir/build"}
 mkdir -p "$build_dir"
 cd "$build_dir"
+# make can't tell that objects left here by a build on another machine (a test
+# run on the PC, then the phone's package) don't fit: start again then.
+machine=$(${CXX:-g++} -dumpmachine)
+if [ -f Makefile ] && [ "$(cat .machine 2>/dev/null)" != "$machine" ]; then make clean; fi
+printf '%s\n' "$machine" > .machine
 qmake6 "$source_dir/omamobile-settings.pro"
 make -j1

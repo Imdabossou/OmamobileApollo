@@ -134,8 +134,13 @@ make_vendor() {
     return
   fi
   if [[ $dev == lynx ]]; then
-    # The haptics files, beside a Qualcomm Wi-Fi file, an AoC image and a
-    # sensor registry the tool must not take
+    # The haptics and Wi-Fi files, beside the mmWave model's board data, a
+    # modem Wi-Fi file and a sensor registry the tool must not take
+    printf '\177ELF QC_IMAGE_VERSION_STRING=WLAN.HSP.2.0-%s\n' "$g" > "$v/firmware/amss20.bin"
+    printf '\177ELF m3 %s\n' "$g" > "$v/firmware/m3.bin"
+    echo "regdb $g" > "$v/firmware/regdb.bin"
+    printf '\177ELF board %s\n' "$g" > "$v/firmware/bdwlan.elf"
+    printf '\177ELF mmwave %s\n' "$g" > "$v/firmware/bdwlan.elf_MMW"
     halo "FIRMWARE_CS40L26 BUZZ_EFFECTS2_BUZZ_LEVEL $g" > "$v/firmware/cs40l26.wmfw"
     halo "calib $g" > "$v/firmware/cs40l26-calib.wmfw"
     for f in cs40l26.bin cs40l26-svc.bin cs40l26-dvl.bin; do echo "WMDR $f $g" > "$v/firmware/$f"; done
@@ -694,17 +699,47 @@ refuses "komodo: no buzz generator" "no buzz generator" "$t/bad-komodo" "$t/ext4
 o=$t/lynx-reuse n=$failed
 seed "$o"
 if run "$t/lynx" "$t/ext4.img" -d lynx -o "$o"; then
-  [[ ! -e $o/usr/share/omamobile/sensors ]] || fail "lynx: no sensor registry (no AoC driver yet)"
-  [[ $(listed "$o" | tr '\n' ' ') == "cs40l26-calib.wmfw cs40l26-dvl.bin cs40l26-svc.bin cs40l26.bin cs40l26.wmfw " ]] ||
-    fail "lynx: the checksum list names the five haptics files only"
-  [[ $(find "$o/$FW" -type f | wc -l) == 5 ]] || fail "lynx: no cheetah firmware stays"
+  [[ ! -e $o/usr/share/omamobile/sensors ]] || fail "lynx: no sensor registry (untested)"
+  w=ath11k/WCN6855/hw2.1
+  [[ $(listed "$o" | tr '\n' ' ') == "aoc.bin $w/amss.bin $w/board-2.bin $w/m3.bin $w/regdb.bin cs40l26-calib.wmfw cs40l26-dvl.bin cs40l26-svc.bin cs40l26.bin cs40l26.wmfw " ]] ||
+    fail "lynx: the checksum list names the five haptics files, aoc.bin and the four Wi-Fi files only"
+  [[ $(find "$o/$FW" -type f | wc -l) == 10 ]] || fail "lynx: no cheetah firmware stays"
+  for f in amss20.bin:amss.bin m3.bin:m3.bin regdb.bin:regdb.bin; do
+    cmp -s "$t/lynx/firmware/${f%:*}" "$o/$FW/$w/${f#*:}" || fail "lynx: ${f#*:} is stock's ${f%:*}"
+  done
+  # Read board-2.bin as ath11k does: the board under this name, byte for byte
+  python3 -I - "$o/$FW/$w/board-2.bin" "$t/lynx/firmware/bdwlan.elf" <<'PY' || fail "lynx: ath11k finds stock's board data in board-2.bin"
+import struct, sys
+data, want = (open(p, "rb").read() for p in sys.argv[1:])
+magic = b"QCA-ATH11K-BOARD\0"
+def elements(buf):
+    while buf:
+        ident, size = struct.unpack_from("<II", buf)
+        yield ident, buf[8:8 + size]
+        assert len(buf) >= 8 + (size + 3 & ~3)
+        buf = buf[8 + (size + 3 & ~3):]
+assert data.startswith(magic)
+(ident, board), = elements(data[len(magic) + 3 & ~3:])
+assert ident == 0
+assert list(elements(board)) == [
+    (0, b"bus=pci,vendor=17cb,device=1103,subsystem-vendor=17cb,subsystem-device=0108,"
+        b"qmi-chip-id=2,qmi-board-id=255,variant=google,gs201-lynx"), (1, want)]
+PY
   (cd "$o/$FW" && sha256sum --quiet -c "$o/vendor-firmware.sha256") || fail "lynx: the checksums match"
   grep -qF 'Haptics firmware: cs40l26.wmfw' "$t/log" || fail "lynx: the haptics firmware is reported"
-  grep -qF 'Wi-Fi and Bluetooth: linux-firmware' "$t/log" || fail "lynx: no Broadcom Wi-Fi is expected"
-  pass_since "$n" "lynx: a run over a cheetah generation leaves only lynx's haptics files"
+  grep -qF 'Wi-Fi firmware: WLAN.HSP.2.0-gen7 (Qualcomm WCN6855)' "$t/log" || fail "lynx: the Wi-Fi firmware's version is reported"
+  pass_since "$n" "lynx: a run over a cheetah generation leaves only lynx's own files"
 else
   cat "$t/log"; fail "lynx: a run over a cheetah generation succeeds"
 fi
+
+cp -r "$t/lynx" "$t/bad-lynx"; bad=$t/bad-lynx/firmware
+echo "not an ELF" > "$bad/bdwlan.elf"
+refuses "lynx: board data that is not an ELF file" "the Wi-Fi file for board-2.bin is not an ELF file" "$t/bad-lynx" "$t/ext4.img" -d lynx
+cp "$t/lynx/firmware/bdwlan.elf" "$bad/"; printf '\177ELF modem' > "$bad/amss20.bin"
+refuses "lynx: another chip's firmware" "not a WCN6855 Wi-Fi firmware" "$t/bad-lynx" "$t/ext4.img" -d lynx
+rm "$bad/amss20.bin"
+refuses "lynx: no Wi-Fi firmware" "/vendor/firmware/amss20.bin is missing" "$t/bad-lynx" "$t/ext4.img" -d lynx
 
 o=$t/lynx-wrong n=$failed
 if run "$t/panther" "$t/ext4.img" -d lynx -o "$o"; then

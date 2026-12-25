@@ -849,6 +849,29 @@ GStreamer never did. Firefox opens the decoder, but wants its frames as
 DMA-BUFs, which ffmpeg's V4L2 decoders don't hand out: after the first frame it
 goes back to software. An ffmpeg that does would be the next step.
 
+## Wi-Fi hotspot: starts, but doesn't work yet (2026-12-25)
+
+The tile starts it, others see it and pass its password check, but usually
+get no address. For the first half minute to two minutes, and in spells later,
+the chip doesn't hear a guest that sends little: 12 packets of 12 at one a
+second go unacknowledged after 14 tries each, while the guest hears every
+packet from the phone. At ten a second about nine in ten arrive. With the
+roles swapped (the same two radios, the phone as guest) nothing is lost, and
+as a client the phone moves 100 MB/s each way.
+
+Changed one at a time, without effect: the sleep clock (0033), 2.4 or 5 GHz,
+Bluetooth off, PCIe link power saving, management frame protection, the guest's
+power saving, and in the firmware idle power save, deep sleep, power gating,
+power collapse, low power RF, ANI and packet power save. Xiaomi's own antenna
+file (`bdwlan.elf` on the modem partition, in place of linux-firmware's
+generic one) doesn't help either, and showed a slightly weaker signal. Not tried:
+Xiaomi's Wi-Fi firmware (`amss20.bin` beside it), another guest than an MT7922,
+and removing the Wi-Fi Direct interface (NetworkManager then won't start a
+hotspot). Fast restarts of the hotspot crashed the firmware once; it recovered.
+
+Once that works, look at the firewall: nothing in ufw's rules lets a guest ask
+for an address or a name (UDP 67 and 53).
+
 ## Kernel options and the module folder (2026-12-25)
 
 Memory that keeps open apps longer (`LRU_GEN`), IPv6 router preferences and

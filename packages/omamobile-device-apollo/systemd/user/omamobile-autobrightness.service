@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+# Automatic brightness. Idle until switched on in Settings, Display (the file
+# ~/.local/state/omarchy/toggles/omamobile-auto-brightness, then SIGUSR1).
+[Unit]
+Description=Omamobile automatic brightness
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/lib/omamobile-apollo/apollo-autobrightness
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target

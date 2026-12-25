@@ -17,7 +17,7 @@ run on a real Mi 10T Pro since 24 December 2026.
 
 ## Where it stands
 
-**20 of 32 parts work** on the phone; the others say what is missing. Each row
+**20 of 33 parts work** on the phone; the others say what is missing. Each row
 links to the notes behind it. Parts with a command in the last column ship
 switched off: run it as root, one per boot, so a fault points at one thing.
 
@@ -40,6 +40,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Torch | ✅ Works | The quick settings tile ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-camera enable` |
 | Speakers, microphones | ✅ Works | Both speakers with the phone's own calibration, and the microphones, through PipeWire | |
 | Sensors | ✅ Works | Through the sensor DSP; auto-rotate ([notes](device/apollo/NOTES.md#sleep-on-the-phone-2026-12-24)) | `apollo-sensors enable` |
+| Automatic brightness | 🟡 To be tried | Off until switched on in Settings, Display. It reads the light sensors on the front and the back and learns from the slider ([notes](device/apollo/NOTES.md#automatic-brightness-2026-12-25)) | |
 | Proximity in calls | 🟡 Partly | There is no chip: ultrasound in the audio DSP. The sensor reports on the phone; not yet tried at the ear in a call ([notes](device/apollo/NOTES.md#proximity-ultrasound-in-the-adsp)) | `apollo-proximity enable` |
 | Fingerprint | ✅ Works | The reader in the power key, with Xiaomi's own software in a small chroot; unlocks the lock screen. Saving a print writes to the storage chip's protected area for good, so it asks first ([notes](device/apollo/NOTES.md#fingerprint-fpc-in-the-power-key-matched-in-the-secure-world)) | `apollo-fingerprint enable` |
 | Cameras | ✅ Works | Wide (autofocus), ultrawide, macro and front, processed on the GPU with colour from the stock tuning. The wide takes 27 MP photos, or 108 MP with a button. They are below stock's ([notes](device/apollo/NOTES.md#cameras-four-sensors-through-camss)) | `apollo-camera enable` |

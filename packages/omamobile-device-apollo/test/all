@@ -775,3 +775,59 @@ echo BT=nonsense >"$t/conf"; ad bt hci0; [[ ! -s $t/log ]]; grep -q 'BT is not a
 rm "$t/up"; ! ad bt hci0; grep -q 'never finished' "$t/out"
 rm -r "$t"
 echo ok addresses
+
+# automatic brightness: the curve, learning from the slider, and the hub's messages
+python3 - <<'PY'
+import importlib.machinery, importlib.util, struct, sys
+sys.dont_write_bytecode = True
+l = importlib.machinery.SourceFileLoader('ab', 'bin/apollo-autobrightness')
+ab = importlib.util.module_from_spec(importlib.util.spec_from_loader('ab', l)); l.exec_module(ab)
+xs = [ab.curve(x) for x in (0, 1, 5, 50, 500, 5000, 50000)]
+assert xs == sorted(xs) and xs[0] == 3 and xs[-1] == 100
+assert ab.ambient(300, None) == 300 and ab.ambient(300, 10) == 300 and 300 < ab.ambient(300, 5000) < 5000
+assert ab.ambient(None, None) is None
+
+class Sim:
+    def __init__(self, level=800, ratio=1.0):
+        self.t, self.level, self.c = 0.0, level, ab.Controller(4095, ratio); self.c.wake(0.0, level)
+    def go(self, secs, lux):
+        end = self.t + secs
+        while self.t < end:
+            v = self.c.step(self.t, lux, self.level)
+            if v is not None: self.level = v
+            self.t += min(self.c.wait(), end - self.t + 1e-6)
+        return self.level
+s = Sim()
+assert s.go(0.5, 100) == 800                                    # the first readings are not used
+assert s.go(3, 100) == s.c.want(100) == round(4095 * .25)
+assert s.go(10, 115) == s.c.want(100)                           # small changes: nothing
+s.go(1.5, 2); assert s.level == s.c.want(100)                   # a passing shadow: nothing
+s.go(1, 100); assert s.go(6, 2) == s.c.want(2)
+assert s.go(3, 3000) == s.c.want(3000)
+s.level = 1000; s.go(2, 3000)                                   # the slider
+assert s.level == 1000 and s.c.learned and abs(s.c.ratio - 1000 / 4095 / .82) < .01
+assert s.go(6, 100) == s.c.want(100) < round(4095 * .25)        # and the curve follows it
+r = s.c.ratio; s.c.learned = False
+s.level = 0; s.go(1, 100); assert s.level == 0                  # the power key, before the panel goes off
+s.level = 700; s.go(1, 100); assert s.c.ratio == r and not s.c.learned
+for lv in (1, 4095):
+    s.level = lv; s.go(1, 100); assert .2 <= s.c.ratio <= 5 and 1 <= s.c.want(0) <= s.c.want(1e6) <= 4095
+for r in (.2, .5, 2, 5):                                        # more light, never a darker screen
+    for at in (0, 5, 100, 3000):
+        c = ab.Controller(4095, r, at); w = [c.want(10 ** (i / 10) - 1) for i in range(50)]; assert w == sorted(w), (r, at)
+s.go(5, None)                                                   # no sensors: left alone
+
+q = ab.request(7, (1, 2), 513, b'xy'); assert struct.unpack_from('<BHHH', q)[1:] == (7, 0x20, len(q) - 7)
+m = ab.fields(q[7 + 5:]); assert ab.suid_of(ab.first(m, 1)) == (1, 2)
+ev = ab.field(1, 1025, 'i') + ab.field(3, ab.field(1, struct.pack('<2f', 42.5, 1), 'b'), 'b')
+b = ab.field(1, ab.field(1, 1, 'q') + ab.field(2, 2, 'q'), 'b') + ab.field(2, ev, 'b')
+ind = struct.pack('<BHHH', 4, 0, 0x21, len(b) + 5) + struct.pack('<BHH', 2, len(b) + 2, len(b)) + b
+h = ab.Hub(); h.on = True; h.suids = {ab.REAR: (1, 2)}
+for e in ab.reports(ind): h._event(*e)
+assert h.lux == {ab.FRONT: None, ab.REAR: 42.5}
+for n in range(len(ind)):                                       # cut short anywhere: refused, never a crash
+    try: list(ab.reports(ind[:n]))
+    except (ValueError, TypeError, struct.error): pass
+PY
+grep -q 'omamobile-auto-brightness' bin/apollo-autobrightness ../omamobile-settings/backends/display.sh 2>/dev/null || [[ ! -d ../omamobile-settings ]]
+echo ok automatic brightness

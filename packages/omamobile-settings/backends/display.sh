@@ -11,6 +11,8 @@
 #   display.sh set brightness N    N is 10, 25, 50, 75 or 100 (never below 10, so the screen cannot go black)
 #   display.sh set refresh N       N must be one of the rates the monitor lists at its current size
 #   display.sh set doubletap on|off
+#   display.sh set auto on|off     automatic brightness; "auto" is left out where no
+#                                  omamobile-autobrightness.service (user) runs, which a phone's own package brings
 # The rates are the monitor's own availableModes at its current width and height. The change is live only: turning the phone
 # (omamobile-sensors' auto-rotate applies the monitor's preferred mode again each time), a restart of the
 # session or a reload of Hyprland's config sets the configured mode again. The monitor is the
@@ -78,15 +80,21 @@ read_all() {
     name=""; refresh=-1; rates=""
   fi
 }
+abfile=$HOME/.local/state/omarchy/toggles/omamobile-auto-brightness
 dtfile=$HOME/.local/state/omarchy/toggles/omamobile-no-double-tap
 dt_available() {
   if [[ -n $fake ]]; then [[ $(sed -n 3p "$fake") == doubletap ]]
   else timeout 3 systemctl --user is-active -q omamobile-doubletap.service 2>/dev/null; fi
 }
+ab_available() {
+  if [[ -n $fake ]]; then [[ $(sed -n 4p "$fake") == auto ]]
+  else timeout 3 systemctl --user is-active -q omamobile-autobrightness.service 2>/dev/null; fi
+}
 out() {
-  local dt=''
+  local dt='' ab=''
+  if ab_available; then if [[ -e $abfile ]]; then ab=',"auto":true'; else ab=',"auto":false'; fi; fi
   if dt_available; then if [[ -e $dtfile ]]; then dt=',"doubletap":false'; else dt=',"doubletap":true'; fi; fi
-  printf '{"brightness":%s,"refresh":%s,"rates":[%s]%s}\n' "$bright" "$refresh" "$rates" "$dt"
+  printf '{"brightness":%s,"refresh":%s,"rates":[%s]%s%s}\n' "$bright" "$refresh" "$rates" "$dt" "$ab"
 }
 
 case $verb in
@@ -111,6 +119,16 @@ set)
         read -r name w h x y scale transform refresh rates < <(mon_info) || fail "cannot read the monitor"
       else
         refresh=$value
+      fi ;;
+    auto)
+      ab_available || fail "automatic brightness is not running"
+      case $value in
+        on) mkdir -p "${abfile%/*}" && : > "$abfile" || fail "the setting could not be saved" ;;
+        off) rm -f "$abfile" || fail "the setting could not be saved" ;;
+        *) fail "bad value" ;;
+      esac
+      if [[ -z $fake ]]; then
+        systemctl --user kill -s USR1 omamobile-autobrightness.service >/dev/null 2>&1 || fail "automatic brightness is not running"
       fi ;;
     doubletap)
       dt_available || fail "double tap to wake is not running"

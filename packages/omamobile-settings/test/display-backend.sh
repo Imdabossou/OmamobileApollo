@@ -55,4 +55,14 @@ eq "$(run set doubletap off)" '{"brightness":50,"refresh":-1,"rates":[],"doublet
 eq "$(run set doubletap maybe)" '{"error":"bad value"}'
 eq "$(run set doubletap on)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":true}'
 [[ ! -e $t ]] || { echo "FAIL: the toggle file is still there" >&2; exit 1; }
+# automatic brightness: shown only where its service runs, off until the toggle file is made
+eq "$(run set auto on)" '{"error":"automatic brightness is not running"}'
+echo auto >> "$fake"
+a=$HOME/.local/state/omarchy/toggles/omamobile-auto-brightness
+eq "$(run get)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":true,"auto":false}'
+eq "$(run set auto on)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":true,"auto":true}'
+[[ -e $a ]] || { echo "FAIL: no toggle file" >&2; exit 1; }
+eq "$(run set auto maybe)" '{"error":"bad value"}'
+eq "$(run set auto off)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":true,"auto":false}'
+[[ ! -e $a ]] || { echo "FAIL: the toggle file is still there" >&2; exit 1; }
 echo "display backend: ok"

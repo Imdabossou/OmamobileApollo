@@ -9,6 +9,7 @@ ColumnLayout {
     property int refresh: -1
     property var rates: []
     property string doubleTap: ""     // "on", "off", or "" where the phone can't do it
+    property string auto: ""          // the same, for automatic brightness
     property string status: qsTr("Reading the display...")
     property bool busy: true
     property int reqId: -1
@@ -19,6 +20,7 @@ ColumnLayout {
         if (r.brightness === undefined || r.refresh === undefined) { status = qsTr("The display backend gave no values."); return }
         brightness = r.brightness; refresh = r.refresh; rates = r.rates || []
         doubleTap = typeof r.doubletap === "boolean" ? (r.doubletap ? "on" : "off") : ""
+        auto = typeof r.auto === "boolean" ? (r.auto ? "on" : "off") : ""
         status = rates.length > 1 ? qsTr("Tap a value; it applies at once. The refresh rate lasts until the phone is turned or the session restarts.")
                                   : qsTr("Tap a value; it applies at once.")
     }
@@ -35,6 +37,27 @@ ColumnLayout {
                 onClicked: { page.busy = true; page.reqId = actions.run("display", ["set", "brightness", String(modelData)]) }
             }
         }
+    }
+    SettingsLabel {
+        visible: page.auto !== ""
+        text: qsTr("Automatic brightness"); font.weight: Font.DemiBold; color: backend.foreground; Layout.fillWidth: true; Layout.topMargin: 8
+    }
+    Flow {
+        visible: page.auto !== ""
+        Layout.fillWidth: true; spacing: 8
+        Repeater {
+            model: [{ v: "on", t: qsTr("On") }, { v: "off", t: qsTr("Off") }]
+            delegate: SettingsButton {
+                required property var modelData
+                text: modelData.t; highlighted: page.auto === modelData.v; enabled: !page.busy
+                onClicked: if (page.auto !== modelData.v) { page.busy = true; page.reqId = actions.run("display", ["set", "auto", modelData.v]) }
+            }
+        }
+    }
+    SettingsLabel {
+        visible: page.auto === "on"
+        text: qsTr("Follows the light around you. Move the brightness slider whenever it's not right, and it learns how bright you like it.")
+        color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.fillWidth: true
     }
     SettingsLabel {
         visible: page.rates.length > 1

@@ -99,7 +99,10 @@ package() {
   install -Dm644 "$s/geoclue/90-omamobile-apollo.conf" "$pkgdir/etc/geoclue/conf.d/90-omamobile-apollo.conf"
   install -Dm644 "$s/geoclue/gnss.conf" "$pkgdir/etc/omamobile-apollo/gnss.conf"
   install -Dm644 "$s/polkit/50-omamobile-gnss.rules" "$pkgdir/usr/share/polkit-1/rules.d/50-omamobile-gnss.rules"
-  install -Dm644 -t "$pkgdir/usr/lib/systemd/user" "$s/systemd/user/omamobile-geoclue-agent.service"
+  install -Dm644 -t "$pkgdir/usr/lib/systemd/user" "$s/systemd/user/omamobile-geoclue-agent.service" \
+    "$s/systemd/user/omamobile-autobrightness.service"
+  install -d "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"
+  ln -s ../omamobile-autobrightness.service "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/omamobile-autobrightness.service"
   # geoclue's XDG autostart of its demo agent would run whatever the switch
   # says: mask the unit the generator makes of it (as omamobile-gnss does)
   ln -s /dev/null "$pkgdir/usr/lib/systemd/user/app-geoclue\\x2ddemo\\x2dagent@autostart.service"

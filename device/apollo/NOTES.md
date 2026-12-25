@@ -1007,10 +1007,29 @@ ours. None of it has been tried on the phone:
   colour (DSC), and the primaries and brightness beside it are the same
   numbers as for an AMOLED panel in the same file, so not this panel's.
 
-- The light sensor on the back (a second BU27030, on the sensor hub): could
-  steady the automatic brightness when the front one is covered or backlit.
-- The stock sensor list also names a barometer (BMP285) and a body sensor
-  (ADUX1050); not known yet whether this phone has them.
+- No barometer (BMP285) and no body sensor (ADUX1050): the stock sensor list
+  names them for other models, and the sensor hub here offers neither
+  (`pressure`, `sar`).
+
+## Automatic brightness (2026-12-25)
+
+`apollo-autobrightness` (a user service, `omamobile-autobrightness.service`;
+the switch is in Settings, Display) reads both BU27030 light sensors straight
+from the sensor hub: QMI service 400 over QRTR, protobuf messages as in libssc.
+The one on the back answers to the data type `ambient_light_back`, which libssc
+and so iio-sensor-proxy don't know. `apollo-autobrightness --sensors 10` shows
+both.
+
+- The torch takes the back sensor from 0 to 1078 lux, over three readings: the
+  hub averages. The service leaves the back sensor out while the torch is on.
+- The screen's own light doesn't reach the front sensor: 6 lux at 2 % and at
+  100 % brightness.
+- Light behind the screen counts as the geometric mean with the front's.
+- A level set by hand bends the curve, mostly for similar light, and is kept.
+  A brightness of 0 is the power key's, just before the panel goes off, and
+  teaches nothing.
+- Each step of a ramp through logind would be a D-Bus call, so a udev rule lets
+  the `video` group write the level.
 
 ## Wi-Fi hotspot: starts, but doesn't work yet (2026-12-25)
 

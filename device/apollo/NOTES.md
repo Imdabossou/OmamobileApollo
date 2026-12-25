@@ -86,6 +86,7 @@ Each is off in the image and gets switched on one per boot, on the phone.
 | Proximity (in calls) | ultrasound, run by Xiaomi's engine (MIUS) in the ADSP firmware: kernel patches 0009 (q6afe: pseudo ports, vendor module parameters, the engine's events) and 0010 (TERT TDM RX_1 in slot 2 and TX_CODEC_DMA_TX_4, both 96 kHz mono), driver `q6afe-mius` (IIO proximity, blacklisted), `apollo-proximityd` (in a call: links + engine on; near: backlight off and touch inhibited) | `apollo-proximity enable`; bring-up: `apollo-proximity test` |
 | USB host, Type-C | the port's driver `qcom_pmic_tcpm` (blacklisted) picks the USB role: device to a computer, host to an OTG adapter (5 V to it, USB 2.0); without it USB stays a peripheral (`role-switch-default-mode`). After host mode udev rule 81 binds the USB network gadget again (`apollo-usb-gadget`). Starts at the next restart only | `apollo-usbc enable`, restart |
 | IR blaster | an IR LED on SPI 2 (Xiaomi's `ir-spi`), mainline `ir_spi` (blacklisted), `/dev/lirc0` for the user at the screen; sending with `ir-ctl` (v4l-utils). A remote app comes later | `apollo-ir enable` |
+| GPU cooling | `CONFIG_DEVFREQ_THERMAL`: without it the GPU's thermal zones (85 °C) had nothing to slow down ("Couldn't register GPU cooling device") | on |
 | Restart on a hang | systemd pets the SoC watchdog (`qcom_wdt`): 30 s without it restarts the phone. The kernel reports lockups and restarts on a hard one (`panic=10`); the log survives in ramoops and `systemd-pstore` (on) keeps it in `/var/lib/systemd/pstore` | `apollo-watchdog enable`, restart |
 | Fast charging (33 W) | kernel patches 0020 (BQ25970 driver safe to drive) and 0021 (PM8150B hands charging to the pump), the pump and a sink-only PD port in the DT, `bq25970_charger` and `qcom_pmic_tcpm` blacklisted, `apollo-fastchargd` (the policy, `apollo-fastcharge.service`); Daily use, below | `apollo-fastcharge enable` |
 | Clock across restarts | the PM8150 RTC can't be set from Linux; `apollo-rtc` keeps the offset on userdata (saved at network sync, hourly, at shutdown) | on by default |
@@ -317,6 +318,14 @@ ultra-wide); this port moves it to the 7.2 tree:
   C-PHY, as Xiaomi's DT does (`clock-cntl-level = "turbo"`, 400 and 300 MHz,
   for every rate). Its D-PHY rule, a quarter of the link rate, refused the
   1.8 Gsym/s modes ("Pixel clock is too high for CSIPHY");
+- patch 0031 (ours): the camera's memory path (camnoc) ran at its idle
+  19.2 MHz whatever the sensor sent, so anything over about 614 MB/s gave no
+  frame at all and no error: the front's full 20 Mpixel, and the wide's extra
+  modes. At 300 MHz all of them stream (2026-12-25, on the phone, in the
+  dark): 5184x3880 at 30 fps; 6016x4512 at 30, 4864x2736 at 60 and 5760x4320
+  at 20.7 fps. Still to see in daylight: sharpness, and the 24 Mpixel crop's
+  colour pattern (step 4 below). The camera's number in `cam -l` changes from
+  boot to boot: name it by its path;
 - the DT section "Cameras", the camera options in `kernel/apollo.config`;
 - libcamera patch 0058: sensor helpers, properties and tuning for the four
   sensors (simple pipeline, software ISP, contrast autofocus on the wide and

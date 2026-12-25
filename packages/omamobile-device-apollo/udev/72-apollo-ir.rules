@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: MIT
+# The IR blaster (apollo-ir): the user at the screen may send with it. Below 73:
+# 73-seat-late.rules is what gives tagged devices to that user.
+SUBSYSTEM=="lirc", TAG+="uaccess"

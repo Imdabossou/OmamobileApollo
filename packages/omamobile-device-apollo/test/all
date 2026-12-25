@@ -591,6 +591,9 @@ grep -q '"$s/bin/apollo-watchdog"' PKGBUILD
 grep -q 'sysinit.target.wants/systemd-pstore.service' PKGBUILD
 ! grep -n 'watchdog\|usbc' <(sed -n '/for w in/,/done/p' PKGBUILD) || exit 1
 grep -q 'RUN+="/usr/lib/omamobile-apollo/apollo-usb-gadget %k"' udev/81-apollo-usb.rules
+# 73-seat-late.rules hands out what is tagged uaccess: a later file is no use
+grep -q '^SUBSYSTEM=="lirc", TAG+="uaccess"$' udev/72-apollo-ir.rules
+for f in $(grep -l uaccess udev/*.rules); do n=${f##*/}; ((10#${n%%-*} < 73)) || { echo "$f: uaccess after 73"; exit 1; }; done
 sh -n bin/apollo-driver; sh -n bin/apollo-watchdog; sh -n bin/apollo-usb-gadget
 t=$(mktemp -d); mkdir -p "$t/g1"
 : >"$t/g1/UDC"

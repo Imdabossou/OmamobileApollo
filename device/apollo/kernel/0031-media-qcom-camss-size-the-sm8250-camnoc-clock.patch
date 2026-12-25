@@ -1,0 +1,27 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 01:10:00 +0000
+Subject: [PATCH] media: qcom: camss: size SM8250's camera NoC clock
+
+SM8250 names the source of the camera's memory path "camnoc_axi_src" and
+lists its rates there, but the VFE only sizes clocks called "camnoc_axi":
+the path stays at 19.2 MHz, about 614 MB/s at 32 bytes a cycle. A sensor
+that sends more (the S5K3T2's 20 Mpixel at 30 fps is 754 MB/s) overruns it
+and not one frame completes, with nothing in the log. Size it like the
+others.
+
+Checked on apollo: 5184x3880 from the S5K3T2 at 30 fps, and 6016x4512 at
+30 fps, 4864x2736 at 60 fps and 5760x4320 at 20.7 fps from the S5KHMX.
+---
+ drivers/media/platform/qcom/camss/camss-vfe.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+--- a/drivers/media/platform/qcom/camss/camss-vfe.c
++++ b/drivers/media/platform/qcom/camss/camss-vfe.c
+@@ -919,6 +919,7 @@
+ 		!strcmp(clock->name, vfe_lite_name) ||
+ 		!strcmp(clock->name, "vfe_lite") ||
+ 		!strcmp(clock->name, "camnoc_axi") ||
++		!strcmp(clock->name, "camnoc_axi_src") ||
+ 		!strcmp(clock->name, "camnoc_rt_axi"));
+ }
+ 

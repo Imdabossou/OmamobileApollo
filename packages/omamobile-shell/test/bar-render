@@ -47,6 +47,9 @@ for name, icons in [("hidden-bt-wifi", {"bluetooth": False, "wifi": False}),
                     ("hidden-all", {k: False for k in ["bluetooth", "wifi", "cell", "dnd", "unread"]})]:
     shots.append({"name": name, "png": "%s/bar-%s-%s.png" % (out, name, theme), "percent": 64, "charging": False,
                   "config": {"batteryStyle": "horizontal-percent", "statusIcons": icons}})
+for style in ["icon-percent", "horizontal-percent"]:
+    shots.append({"name": "watts-" + style, "png": "%s/bar-watts-%s-%s.png" % (out, style, theme), "percent": 100, "charging": False,
+                  "power": "3.7W", "config": {"batteryStyle": style, "batteryPower": True}})
 shots.append({"name": "legacy-no-percent", "png": "%s/bar-legacy-no-percent-%s.png" % (out, theme), "percent": 64, "charging": False,
               "config": {"showBatteryPercent": False}})
 print(json.dumps({"shots": shots}))
@@ -59,8 +62,8 @@ log, theme = sys.argv[1:]
 text = open(log).read()
 bad = [l for l in text.splitlines() if re.search(r"(TypeError|ReferenceError|is not a type|Error:)", l)]
 rows = re.findall(r"battery (\S+) style (\S+) (\d+)x(\d+) bolt (\w+) low (\w+) strip (\d+)", text)
-ok = len(rows) == 28 and not bad
-if len(rows) != 28: print("not ok - %s: %d of 28 shots" % (theme, len(rows)))
+ok = len(rows) == 30 and not bad
+if len(rows) != 30: print("not ok - %s: %d of 30 shots" % (theme, len(rows)))
 for name, style, w, h, bolt, low, strip in rows:
     charging = name.endswith("-charging")
     good = (bolt == "true") == charging and int(h) <= int(strip) and 0 < int(w) <= 120

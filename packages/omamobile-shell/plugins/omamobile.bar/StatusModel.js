@@ -188,6 +188,47 @@ function iconShown(config, name) {
 // the icon styles use the charging glyphs, which carry one).
 function boltGlyph() { return String.fromCodePoint(0xF140B) }
 
+// bar.batteryPower: the watts going out of the battery (or, with a plus, into
+// it) beside the battery. Off unless it is true.
+function batteryPowerShown(config) {
+  return !!config && typeof config === "object" && config.batteryPower === true
+}
+
+// Watts from a battery's uevent file, positive while it charges; null
+// without a reading. UPower's own rate is 0 for a gauge that gives no energy
+// or charge, as Qualcomm's. A negative current always means discharging; a
+// positive one means it only on drivers that give no sign, so the status says.
+function batteryWatts(uevent) {
+  var v = {}
+  String(uevent || "").split("\n").forEach(function(line) {
+    var at = line.indexOf("=")
+    if (at > 0) v[line.slice(0, at).replace(/^POWER_SUPPLY_/, "")] = line.slice(at + 1).trim()
+  })
+  function num(key) { return v[key] === undefined || v[key] === "" ? NaN : Number(v[key]) }
+  var current = num("CURRENT_NOW")
+  var watts = num("POWER_NOW") / 1e6
+  if (!isFinite(watts)) watts = current / 1e6 * (num("VOLTAGE_NOW") / 1e6)
+  if (!isFinite(watts)) return null
+  var out = watts < 0 || current < 0 || v.STATUS === "Discharging"
+  return out ? -Math.abs(watts) : Math.abs(watts)
+}
+
+// The mean of the last few readings, so the number doesn't jump about; a
+// change of direction (a charger plugged in or out) starts afresh.
+function addWatts(list, watts) {
+  if (watts === null) return []
+  var kept = (list || []).filter(function(w) { return (w < 0) === (watts < 0) })
+  return kept.concat([watts]).slice(-3)
+}
+
+function wattsText(list) {
+  if (!list || !list.length) return ""
+  var w = list.reduce(function(a, b) { return a + b }, 0) / list.length
+  var size = Math.abs(w)
+  var text = size < 9.95 ? size.toFixed(1) : String(Math.round(size))
+  return (w > 0 && text !== "0.0" ? "+" : "") + text + "W"
+}
+
 function batteryLow(percent, charging) {
   return percent >= 0 && percent <= 10 && charging !== true
 }
@@ -213,6 +254,7 @@ if (typeof module !== "undefined") {
     cellularIcon: cellularIcon, cellGlyph: cellGlyph, cellText: cellText, parseCell: parseCell,
     callChip: callChip, elapsed: elapsed, batteryIcon: batteryIcon,
     batteryStyle: batteryStyle, iconShown: iconShown, boltGlyph: boltGlyph, batteryLow: batteryLow,
+    batteryPowerShown: batteryPowerShown, batteryWatts: batteryWatts, addWatts: addWatts, wattsText: wattsText,
     BATTERY_STYLES: BATTERY_STYLES, STATUS_ICONS: STATUS_ICONS,
     stampOf: stampOf, parseStamp: parseStamp, unreadCount: unreadCount, unreadStored: unreadStored,
     parseCutout: parseCutout

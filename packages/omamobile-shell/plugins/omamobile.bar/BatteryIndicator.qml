@@ -20,6 +20,8 @@ Row {
   property int percent: -1
   property bool charging: false
   property bool full: false
+  // The watts beside it (bar.batteryPower), "" for none.
+  property string power: ""
   property color foreground: "white"
   property color background: "black"
   property color urgent: "red"
@@ -38,6 +40,18 @@ Row {
   readonly property real level: Math.max(0, Math.min(1, percent / 100))
 
   spacing: Math.max(2, Math.round(textPx * 0.25))
+
+  Text {
+    objectName: "batteryPower"
+    visible: root.power !== ""
+    anchors.verticalCenter: parent.verticalCenter
+    rightPadding: root.spacing
+    textFormat: Text.PlainText
+    text: root.power
+    color: root.foreground
+    font.family: root.fontFamily
+    font.pixelSize: root.textPx
+  }
 
   Text {
     objectName: "batteryBolt"

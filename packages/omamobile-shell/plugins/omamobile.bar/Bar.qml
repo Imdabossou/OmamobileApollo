@@ -60,6 +60,7 @@ Item {
   // and iconShown). The shell hands a new barConfig on
   // `omarchy-shell shell reloadConfig`.
   readonly property string batteryStyle: StatusModel.batteryStyle(barConfig)
+  readonly property bool showBatteryPower: StatusModel.batteryPowerShown(barConfig)
   readonly property bool showBluetooth: StatusModel.iconShown(barConfig, "bluetooth")
   readonly property bool showWifi: StatusModel.iconShown(barConfig, "wifi")
   readonly property bool showCell: StatusModel.iconShown(barConfig, "cell")
@@ -259,6 +260,29 @@ Item {
   readonly property bool hasBattery: !!battery && battery.isPresent === true
   readonly property int batteryPercent: hasBattery ? Math.round(battery.percentage * 100) : -1
   readonly property bool charging: hasBattery && battery.state === UPowerDeviceState.Charging
+
+  // The watts beside the battery (bar.batteryPower), from the kernel's own
+  // reading: the phone's battery, not a headset's, which has a scope.
+  property string batteryDir: ""
+  property var watts: []
+  Process {
+    running: root.showBatteryPower && root.batteryDir === ""
+    command: ["sh", "-c", "for p in /sys/class/power_supply/*; do [ \"$(cat \"$p/type\" 2>/dev/null)\" = Battery ] || continue; [ \"$(cat \"$p/scope\" 2>/dev/null)\" = Device ] && continue; echo \"$p\"; break; done"]
+    stdout: StdioCollector { onStreamFinished: root.batteryDir = text.trim() }
+  }
+  FileView {
+    id: batteryReading
+    path: root.showBatteryPower && root.batteryDir !== "" ? root.batteryDir + "/uevent" : ""
+    printErrors: false
+    onLoaded: root.watts = StatusModel.addWatts(root.watts, StatusModel.batteryWatts(text()))
+    onLoadFailed: root.watts = []
+  }
+  Timer {
+    interval: 5000
+    repeat: true
+    running: root.showBatteryPower && root.batteryDir !== ""
+    onTriggered: batteryReading.reload()
+  }
 
   // ------------------------------------------------- Omarchy's power panel
   // A tap on the battery opens Omarchy's own power panel (plugins/panels/power,
@@ -620,6 +644,7 @@ Item {
               percent: root.batteryPercent
               charging: root.charging
               full: root.hasBattery && root.battery.state === UPowerDeviceState.FullyCharged
+              power: root.showBatteryPower ? StatusModel.wattsText(root.watts) : ""
               foreground: root.foreground
               background: root.background
               urgent: root.urgent

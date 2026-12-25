@@ -16,7 +16,7 @@
 # bin/cross, about 3 minutes cold, seconds after).
 pkgname=omacam
 pkgver=0.3.3
-pkgrel=2
+pkgrel=3
 pkgdesc="Camera: a phone camera with lens switching by zoom, on libcamera"
 arch=(aarch64)
 url="https://github.com/omamobile/omacam"
@@ -43,13 +43,16 @@ optdepends=('loupe: open the last photo from the gallery button'
             'geoclue: location tags')
 options=('!debug' '!lto')
 source=("omacam-$pkgver.tar.gz::https://github.com/omamobile/omacam/archive/refs/tags/v$pkgver.tar.gz"
-        0001-Stills-with-a-shorter-shutter-against-hand-shake.patch)
+        0001-Stills-with-a-shorter-shutter-against-hand-shake.patch
+        0002-A-macro-camera-with-a-button-of-its-own.patch)
 sha256sums=('76d7ac24adbf13b502d4b4ee174c4b48e7b937f036b45561bf4abdd9118f9ff8'
-            'b2b7f8723ebc611f015502277f7a4090549f4da463128ead3485319dcad6190a')
+            'b2b7f8723ebc611f015502277f7a4090549f4da463128ead3485319dcad6190a'
+            '0b82e186656a60131f02a2109498b63a2a21363fb014465e5b0bed7404d4398d')
 
 prepare() {
   cd "omacam-$pkgver"
   patch -Np1 -i "$srcdir/0001-Stills-with-a-shorter-shutter-against-hand-shake.patch"
+  patch -Np1 -i "$srcdir/0002-A-macro-camera-with-a-button-of-its-own.patch"
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 

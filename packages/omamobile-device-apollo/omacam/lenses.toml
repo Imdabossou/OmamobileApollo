@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: MIT
 # The Xiaomi Mi 10T Pro's cameras. Zooms are nominal, not measured yet.
-# The macro (s5k5e9) is left out: the app has no place for a macro lens.
 device = "apollo"
 max_zoom = 8.0
 
@@ -43,3 +42,13 @@ preview = [2584, 1940]
 still = [2584, 1940]
 autofocus = false
 mirror = true
+
+[[lens]]
+role = "macro" # a button of its own, not a zoom step (our packages/omacam)
+name = "Macro"
+id = "/base/soc@0/cci@ac4f000/i2c-bus@1/camera@2d" # Samsung S5K5E9
+zoom = 1.0
+f_number = 2.4
+preview = [2584, 1940]
+still = [2584, 1940]
+autofocus = true

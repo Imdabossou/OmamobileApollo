@@ -118,11 +118,11 @@ done
 grep -q 'firefox/omamobile-apollo.js" "$pkgdir/etc/firefox/defaults/pref/omamobile-apollo.js"' PKGBUILD
 grep -q 'bar-cutout.json" "$pkgdir/usr/share/omamobile/shell/bar-cutout.json"' PKGBUILD
 grep -q 'wireplumber.conf.d.*wireplumber/\*.conf' PKGBUILD
-# the cameras: one main, one ultra-wide, one front, and room for their buffers
+# the cameras: one main, one ultra-wide, one macro, one front, and room for their buffers
 python3 - <<'P'
 import tomllib
 t = tomllib.load(open("omacam/lenses.toml", "rb"))["lens"]
-assert sorted(l["role"] for l in t) == ["front", "main", "ultrawide"]
+assert sorted(l["role"] for l in t) == ["front", "macro", "main", "ultrawide"]
 m = next(l for l in t if l["role"] == "main")
 # 27 megapixels without the sensor's outermost rows, at a shutter for the hand
 assert m["still"] == [6000, 4500] and m["preview"] == [2992, 2244]
@@ -132,8 +132,9 @@ assert m["still_shutter_us"] == 10000 and m["still_max_gain"] == 16.0
 P
 # that size needs the sensor's large modes, and the shutter our camera app
 grep -qx 'options s5khmx extra_modes=1' modprobe.d/omamobile-apollo.conf
-grep -q "'omacam<0.3.3-2'" PKGBUILD
+grep -q "'omacam<0.3.3-3'" PKGBUILD
 grep -q 'still_shutter_us' ../omacam/0001-*.patch
+grep -q '^+    Macro,' ../omacam/0002-*.patch
 grep -q 'etc/skel/.config/omacam/lenses.toml' PKGBUILD
 # and to the user of a phone set up before the package had it
 (

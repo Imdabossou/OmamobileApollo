@@ -1,0 +1,423 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] A macro camera, with a button of its own
+
+A lens table may name a camera with the role "macro". It focuses only a few
+centimeters away, so no zoom leads to it: a button at the end of the zoom row
+switches to it and back, and it has a zoom of its own, to 2x. Without such a
+camera nothing changes.
+
+diff --git a/crates/omacam-core/src/capture.rs b/crates/omacam-core/src/capture.rs
+index 47302bf..0ff9c12 100644
+--- a/crates/omacam-core/src/capture.rs
++++ b/crates/omacam-core/src/capture.rs
+@@ -471,8 +471,7 @@ impl CaptureController {
+                 ..Controls::default()
+             });
+         }
+-        if let (Some(spec), Some(us), Some(gain)) =
+-            (self.short, meta.exposure_us, meta.analog_gain)
++        if let (Some(spec), Some(us), Some(gain)) = (self.short, meta.exposure_us, meta.analog_gain)
+         {
+             if let Some((t, g)) = spec.exposure(us, gain) {
+                 self.held = true;
+diff --git a/crates/omacam-core/src/controller.rs b/crates/omacam-core/src/controller.rs
+index 9ffd685..399e355 100644
+--- a/crates/omacam-core/src/controller.rs
++++ b/crates/omacam-core/src/controller.rs
+@@ -137,6 +137,8 @@ pub struct ViewState {
+     pub switching: bool,
+     pub capturing: bool,
+     pub can_flip: bool,
++    /// There is a close-up camera to switch to, beside others.
++    pub can_macro: bool,
+     pub last_switch: Option<Duration>,
+     /// Exposure, white balance and focus: what the camera offers, what's
+     /// set, and what auto chose.
+@@ -216,6 +218,7 @@ pub struct Controller {
+     opts: Options,
+     back: Option<Side>,
+     front: Option<Side>,
++    close_up: Option<Side>,
+     facing: Facing,
+     switch: SwitchController,
+     capture: CaptureController,
+@@ -240,6 +243,7 @@ impl Controller {
+         let table = spec.resolve(cameras);
+         let back = Side::new(&table, Facing::Back);
+         let front = Side::new(&table, Facing::Front);
++        let close_up = Side::new(&table, Facing::Macro);
+         // The back camera, unless there's only a front one.
+         let facing = if back.is_some() || front.is_none() {
+             Facing::Back
+@@ -251,6 +255,7 @@ impl Controller {
+             opts,
+             back,
+             front,
++            close_up,
+             facing,
+             switch: SwitchController::new(),
+             capture: CaptureController::new(),
+@@ -299,13 +304,15 @@ impl Controller {
+         let table = spec.resolve(cameras);
+         self.back = Side::new(&table, Facing::Back);
+         self.front = Side::new(&table, Facing::Front);
++        self.close_up = Side::new(&table, Facing::Macro);
+         self.table = table;
+         let table = &self.table;
+         self.switch.remap(|id| table.index_of(id));
+         if self.side().is_none() {
+             self.facing = match self.facing {
+                 Facing::Back if self.front.is_some() => Facing::Front,
+-                Facing::Front if self.back.is_some() => Facing::Back,
++                Facing::Front | Facing::Macro if self.back.is_some() => Facing::Back,
++                Facing::Macro if self.front.is_some() => Facing::Front,
+                 f => f,
+             };
+         }
+@@ -326,6 +333,7 @@ impl Controller {
+         match self.facing {
+             Facing::Back => self.back.as_ref(),
+             Facing::Front => self.front.as_ref(),
++            Facing::Macro => self.close_up.as_ref(),
+         }
+     }
+ 
+@@ -333,6 +341,7 @@ impl Controller {
+         match self.facing {
+             Facing::Back => self.back.as_mut(),
+             Facing::Front => self.front.as_mut(),
++            Facing::Macro => self.close_up.as_mut(),
+         }
+     }
+ 
+@@ -347,7 +356,7 @@ impl Controller {
+             .unwrap_or((1.0, 1.0, 1.0));
+         let presets = match self.facing {
+             Facing::Back => &BACK_PRESETS[..],
+-            Facing::Front => &FRONT_PRESETS[..],
++            Facing::Front | Facing::Macro => &FRONT_PRESETS[..],
+         };
+         ViewState {
+             facing: self.facing,
+@@ -373,6 +382,7 @@ impl Controller {
+             switching: self.switch.is_switching(),
+             capturing: self.capture.is_busy(),
+             can_flip: self.back.is_some() && self.front.is_some(),
++            can_macro: self.back.is_some() && self.close_up.is_some(),
+             last_switch: self.switch.last_switch_time(),
+             exposure: self.exposure_view(),
+             focus: self.focus.indicator(),
+@@ -455,7 +465,7 @@ impl Controller {
+         let Some(side) = self.side() else {
+             return Some(t);
+         };
+-        if lens.role.faces_front() != (self.facing == Facing::Front) {
++        if lens.role.facing() != self.facing {
+             return Some(t);
+         }
+         let zoom = side.planner.zoom();
+@@ -973,6 +983,7 @@ impl Controller {
+         let has = match facing {
+             Facing::Back => self.back.is_some(),
+             Facing::Front => self.front.is_some(),
++            Facing::Macro => self.close_up.is_some(),
+         };
+         if has {
+             self.facing = facing;
+@@ -985,7 +996,7 @@ impl Controller {
+             return out;
+         }
+         self.facing = match self.facing {
+-            Facing::Back => Facing::Front,
++            Facing::Back | Facing::Macro => Facing::Front,
+             Facing::Front => Facing::Back,
+         };
+         // Exposure doesn't carry between the two sides.
+@@ -994,6 +1005,24 @@ impl Controller {
+         out
+     }
+ 
++    /// Switch to the close-up camera, or from it to the other back cameras.
++    pub fn set_macro(&mut self, on: bool, now: Instant) -> Vec<Output> {
++        let mut out = Vec::new();
++        let to = if on { Facing::Macro } else { Facing::Back };
++        if self.recording
++            || self.capture.is_busy()
++            || self.back.is_none()
++            || self.close_up.is_none()
++            || on == (self.facing == Facing::Macro)
++        {
++            return out;
++        }
++        self.facing = to;
++        self.last_meta = None;
++        self.request_preview(now, &mut out);
++        out
++    }
++
+     pub fn shutter(&mut self, now: Instant) -> Vec<Output> {
+         let mut out = Vec::new();
+         if self.recording || self.switch.streaming().is_none() || self.switch.is_switching() {
+@@ -2067,6 +2096,48 @@ axis = [0.56, 0.48]
+         assert_eq!(cam, "main");
+     }
+ 
++    #[test]
++    fn the_macro_camera_has_a_switch_of_its_own() {
++        let now = Instant::now();
++        let mut cams = cameras();
++        let mut c = Controller::new(&spec(), &cams, Options::default());
++        open(&mut c, now);
++        assert!(!c.view().can_macro);
++        assert!(c.set_macro(true, now).is_empty(), "no such camera");
++
++        cams.push(CameraInfo {
++            id: "macro".into(),
++            location: Location::Back,
++            ..CameraInfo::default()
++        });
++        let spec = TableSpec::parse(
++            "[[lens]]\nrole = \"main\"\nid = \"main\"\nzoom = 1.0\n\
++             [[lens]]\nrole = \"front\"\nid = \"front\"\nzoom = 1.0\n\
++             [[lens]]\nrole = \"macro\"\nid = \"macro\"\nzoom = 1.0\n",
++        )
++        .unwrap();
++        let mut c = Controller::new(&spec, &cams, Options::default());
++        open(&mut c, now);
++        assert!(c.view().can_macro);
++        let (g, cam, _) = start_of(&c.set_macro(true, now));
++        assert_eq!(cam, "macro");
++        c.on_event(started(g, "macro"), now);
++        c.on_event(frame(g, "macro", 5_000), now);
++        let v = c.view();
++        assert_eq!((v.facing, v.lens_role), (Facing::Macro, Some(Role::Macro)));
++        assert_eq!(v.presets, vec![1.0, 2.0]);
++        assert!(c.set_macro(true, now).is_empty(), "already there");
++        let (g, cam, _) = start_of(&c.set_macro(false, now));
++        assert_eq!(cam, "main");
++        c.on_event(started(g, "main"), now);
++        c.on_event(frame(g, "main", 5_000), now);
++        // From macro, the camera switch still goes to the front.
++        let (g, _, _) = start_of(&c.set_macro(true, now));
++        c.on_event(started(g, "macro"), now);
++        c.on_event(frame(g, "macro", 5_000), now);
++        assert_eq!(start_of(&c.flip(now)).1, "front");
++    }
++
+     #[test]
+     fn full_still_capture_reconfigures_and_comes_back() {
+         let now = Instant::now();
+diff --git a/crates/omacam-core/src/lens.rs b/crates/omacam-core/src/lens.rs
+index e2699f1..dd1764e 100644
+--- a/crates/omacam-core/src/lens.rs
++++ b/crates/omacam-core/src/lens.rs
+@@ -19,6 +19,9 @@ pub enum Role {
+     Ultrawide,
+     Main,
+     Tele,
++    /// A close-up camera. It focuses only a few centimeters away, so no
++    /// zoom leads to it: it has a button, and a ladder of its own.
++    Macro,
+     Front,
+ }
+ 
+@@ -26,6 +29,15 @@ impl Role {
+     pub fn faces_front(self) -> bool {
+         self == Role::Front
+     }
++
++    /// The side the camera is on, for its ladder.
++    pub fn facing(self) -> Facing {
++        match self {
++            Role::Front => Facing::Front,
++            Role::Macro => Facing::Macro,
++            _ => Facing::Back,
++        }
++    }
+ }
+ 
+ /// One camera.
+@@ -201,6 +213,8 @@ pub const DEFAULT_MAX_ZOOM: f64 = 8.0;
+ pub const DEFAULT_BASE_ISO: f64 = 50.0;
+ /// Highest digital zoom of the front camera.
+ pub const FRONT_MAX_ZOOM: f64 = 4.0;
++/// A close-up camera has few pixels to enlarge.
++const MACRO_MAX_ZOOM: f64 = 2.0;
+ 
+ impl TableSpec {
+     pub fn parse(text: &str) -> Result<TableSpec, TableError> {
+@@ -351,11 +365,13 @@ pub struct LensTable {
+     max_zoom: f64,
+ }
+ 
+-/// Which way the app looks.
++/// Which way the app looks: a set of cameras that zooming moves between.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum Facing {
+     Back,
+     Front,
++    /// The close-up camera on the back.
++    Macro,
+ }
+ 
+ impl LensTable {
+@@ -383,7 +399,7 @@ impl LensTable {
+     /// [`LensTable::lenses`].
+     pub fn ladder(&self, facing: Facing) -> Vec<usize> {
+         let mut idx: Vec<usize> = (0..self.lenses.len())
+-            .filter(|&i| (self.lenses[i].role == Role::Front) == (facing == Facing::Front))
++            .filter(|&i| self.lenses[i].role.facing() == facing)
+             .collect();
+         idx.sort_by(|&a, &b| self.lenses[a].zoom.total_cmp(&self.lenses[b].zoom));
+         idx
+@@ -393,6 +409,7 @@ impl LensTable {
+         match facing {
+             Facing::Back => self.max_zoom,
+             Facing::Front => FRONT_MAX_ZOOM,
++            Facing::Macro => MACRO_MAX_ZOOM,
+         }
+     }
+ }
+@@ -523,6 +540,26 @@ mod tests {
+         assert!(TableSpec::parse(&format!("{base}axis = [-0.1, 0.5]\n")).is_err());
+     }
+ 
++    #[test]
++    fn a_macro_camera_stays_out_of_the_zoom() {
++        let cams: Vec<CameraInfo> = ["a", "m"]
++            .map(|id| CameraInfo {
++                id: id.into(),
++                ..CameraInfo::default()
++            })
++            .into();
++        let t = TableSpec::parse(
++            "[[lens]]\nrole = \"main\"\nid = \"a\"\nzoom = 1.0\n\
++             [[lens]]\nrole = \"macro\"\nid = \"m\"\nzoom = 1.0\n",
++        )
++        .unwrap()
++        .resolve(&cams);
++        assert_eq!(t.ladder(Facing::Back), [0]);
++        assert_eq!(t.ladder(Facing::Macro), [1]);
++        assert!(!t.has(Facing::Front));
++        assert_eq!(t.max_zoom(Facing::Macro), MACRO_MAX_ZOOM);
++    }
++
+     #[test]
+     fn missing_cameras_drop_out_of_the_ladder() {
+         let mut cams = cheetah_cameras();
+diff --git a/crates/omacam/src/app.rs b/crates/omacam/src/app.rs
+index 64151b2..7fe3898 100644
+--- a/crates/omacam/src/app.rs
++++ b/crates/omacam/src/app.rs
+@@ -34,6 +34,12 @@ window.omacam, window.omacam viewfinder { background: black; }
+   background: transparent; color: white; font-weight: bold; font-size: 13px;
+   box-shadow: none;
+ }
++.macro-button {
++  min-width: 56px; min-height: 44px; padding: 0 8px; border-radius: 999px;
++  background: rgba(0,0,0,0.45); color: white; font-weight: bold; font-size: 13px;
++  box-shadow: none;
++}
++.macro-button:checked { color: var(--accent-bg-color); }
+ .zoom-pill.active {
+   background: rgba(255,255,255,0.18);
+   color: var(--accent-bg-color);
+@@ -160,6 +166,7 @@ struct App {
+     toasts: adw::ToastOverlay,
+     viewfinder: Viewfinder,
+     pills: gtk::Box,
++    macro_button: gtk::ToggleButton,
+     pill_buttons: RefCell<Vec<(f64, gtk::Button)>>,
+     slider: gtk::Scale,
+     slider_revealer: gtk::Revealer,
+@@ -501,6 +508,15 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+     let pills = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+     pills.add_css_class("zoom-pills");
+     pills.set_halign(gtk::Align::Center);
++    // The close-up camera: at the row's end, so the pills keep the middle.
++    let macro_button = gtk::ToggleButton::with_label("Macro");
++    macro_button.add_css_class("macro-button");
++    macro_button.set_tooltip_text(Some("Close-up camera"));
++    macro_button.set_valign(gtk::Align::Center);
++    macro_button.set_visible(false);
++    let pill_row = gtk::CenterBox::new();
++    pill_row.set_center_widget(Some(&pills));
++    pill_row.set_end_widget(Some(&macro_button));
+ 
+     let thumb_picture = gtk::Image::from_icon_name("image-x-generic-symbolic");
+     thumb_picture.set_pixel_size(22);
+@@ -636,7 +652,7 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+         mode_video.set_sensitive(false);
+         mode_video.set_tooltip_text(Some("GStreamer didn't start"));
+     }
+-    controls.append(&pills);
++    controls.append(&pill_row);
+     controls.append(&mode_box);
+     controls.append(&row);
+ 
+@@ -659,6 +675,7 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+         toasts,
+         viewfinder,
+         pills,
++        macro_button,
+         pill_buttons: RefCell::new(Vec::new()),
+         slider,
+         slider_revealer,
+@@ -853,6 +870,7 @@ async fn run_script(app: Rc<App>, steps: Vec<crate::script::Step>) {
+                 app.zoom_released();
+             }
+             Step::Flip => app.flip.emit_clicked(),
++            Step::Macro => app.macro_button.emit_clicked(),
+             Step::Shutter => app.shutter.emit_clicked(),
+             Step::Shot(path) => match app.shot_after_paint(path.clone()).await {
+                 Ok(()) => tracing::info!(path = %path.display(), "window saved"),
+@@ -1489,6 +1507,11 @@ impl App {
+         }
+         self.lens_label.set_label(&view.lens_name);
+         self.flip.set_visible(view.can_flip);
++        self.macro_button.set_visible(view.can_macro);
++        self.macro_button
++            .set_sensitive(!view.capturing && !view.recording);
++        self.macro_button
++            .set_active(view.facing == omacam_core::lens::Facing::Macro);
+         self.flip.set_sensitive(!view.capturing);
+         if view.capturing {
+             self.shutter.add_css_class("busy");
+@@ -1972,6 +1995,16 @@ impl App {
+                 }
+             }
+         });
++        // "clicked", not "toggled": the view sets the state too.
++        let a = Rc::downgrade(self);
++        self.macro_button.connect_clicked(move |b| {
++            if let Some(a) = a.upgrade() {
++                let on = b.is_active();
++                if let Some(out) = a.with_controller(|c| c.set_macro(on, Instant::now())) {
++                    a.apply(out);
++                }
++            }
++        });
+         let a = Rc::downgrade(self);
+         self.thumb.connect_clicked(move |_| {
+             let Some(a) = a.upgrade() else { return };
+diff --git a/crates/omacam/src/script.rs b/crates/omacam/src/script.rs
+index f812fd1..e39cf9d 100644
+--- a/crates/omacam/src/script.rs
++++ b/crates/omacam/src/script.rs
+@@ -17,6 +17,8 @@ pub enum Step {
+     Zoom(f64),
+     Pinch(f64),
+     Flip,
++    /// The close-up camera's button.
++    Macro,
+     Shutter,
+     Shot(PathBuf),
+     /// Open the settings sheet on a page (photo, video, advanced).
+@@ -65,6 +67,7 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
+             "zoom" => Step::Zoom(number()?),
+             "pinch" => Step::Pinch(number()?),
+             "flip" => Step::Flip,
++            "macro" => Step::Macro,
+             "shutter" => Step::Shutter,
+             "shot" if !arg.is_empty() => Step::Shot(PathBuf::from(arg)),
+             "shot" => return Err("shot: needs a path".into()),

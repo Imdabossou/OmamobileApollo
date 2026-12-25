@@ -848,13 +848,20 @@ What it took, each found by a crash:
 - `iris`, the newer driver, starts with the same fixes but signals the end the
   same way, so H.264 hangs. Building it also takes this chip away from `venus`.
 
+- Patch 0036: `venus` set the rates of that table on the wrong one of the
+  codec's two clocks, so it never left the lowest speed ("failed to set clock
+  rate 366000000 (-34)"). Seen on the flashed kernel; now it goes to 366 MHz
+  for an encode and back.
+
 Measured with test modules in the running kernel, before the image was flashed:
 1080p60 in all three codecs and 4K60 HEVC give the same frames as the software
 decoder, bit for bit, every time; 4K60 costs 0.45 s of processor time for 4 s of
 video against 8.9 s in software. Two streams at once, six rounds of sleep and
 powering down when idle work. mpv uses it by itself (Omarchy's `hwdec`).
 ffmpeg's own `*_v4l2m2m` loses a few last frames in about one H.264 run of 20;
-GStreamer never did. Firefox opens the decoder, but wants its frames as
+GStreamer never did. Encoding 3840x2160 crashes ffmpeg itself (a `memcpy` in
+libavcodec: the codec rounds the height up to 2176); GStreamer's `v4l2h264enc`
+records it. Firefox opens the decoder, but wants its frames as
 DMA-BUFs, which ffmpeg's V4L2 decoders don't hand out: after the first frame it
 goes back to software. An ffmpeg that does would be the next step.
 

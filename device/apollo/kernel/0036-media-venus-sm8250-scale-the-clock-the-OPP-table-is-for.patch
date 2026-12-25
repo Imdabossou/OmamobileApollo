@@ -1,0 +1,43 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 10:00:00 +0000
+Subject: [PATCH] media: venus: sm8250: scale the clock the OPP table is for
+
+The codec has two clocks off one source: "core" is half of it and
+"vcodec0_core" a third. With patch 0035 the OPP table has the rates of the
+latter, as the iris driver wants, but venus sets them on "core". 366 MHz
+there comes out as 507, which has no OPP, so every change of speed but the
+lowest failed ("failed to set clock rate 366000000 (-34)") and the codec
+stayed slow. Let a chip name the clock, and name "vcodec0_core" here;
+"core" follows, as they share the source.
+---
+--- a/drivers/media/platform/qcom/venus/core.c
++++ b/drivers/media/platform/qcom/venus/core.c
+@@ -1038,6 +1038,7 @@
+ 	.vcodec_clks_num = 1,
+ 	.vcodec_pmdomains = (const char *[]) { "venus", "vcodec0" },
+ 	.vcodec_pmdomains_num = 2,
++	.opp_clk = "vcodec0_core",
+ 	.opp_pmdomain = (const char *[]) { "mx", "mmcx" },
+ 	.opp_pmdomain_num = 2,
+ 	.vcodec_num = 1,
+--- a/drivers/media/platform/qcom/venus/core.h
++++ b/drivers/media/platform/qcom/venus/core.h
+@@ -85,6 +85,7 @@
+ 	unsigned int vcodec_clks_num;
+ 	const char **vcodec_pmdomains;
+ 	unsigned int vcodec_pmdomains_num;
++	const char *opp_clk;	/* the clock of the OPP table, if not "core" */
+ 	const char **opp_pmdomain;
+ 	unsigned int opp_pmdomain_num;
+ 	unsigned int vcodec_num;
+--- a/drivers/media/platform/qcom/venus/pm_helpers.c
++++ b/drivers/media/platform/qcom/venus/pm_helpers.c
+@@ -1131,7 +1131,7 @@
+ 	if (legacy_binding)
+ 		return 0;
+ 
+-	ret = devm_pm_opp_set_clkname(dev, "core");
++	ret = devm_pm_opp_set_clkname(dev, res->opp_clk ?: "core");
+ 	if (ret)
+ 		return ret;
+ 

@@ -26,6 +26,7 @@ if [[ $(cat "$src/.apollo-patched" 2>/dev/null) != "$patches" ]]; then
   echo 'obj-m += q6afe-mius.o' >> "$src/sound/soc/qcom/qdsp6/Makefile"
   echo 'obj-m += qseecom-user.o' >> "$src/drivers/firmware/qcom/Makefile"
   echo 'obj-m += fpc1020-tee.o' >> "$src/drivers/misc/Makefile"
+  echo 'obj-m += apollo-ois.o' >> "$src/drivers/media/i2c/Makefile"
   echo "$patches" > "$src/.apollo-patched"
 fi
 # Copied every time their contents differ (not by date: a newer file in the
@@ -41,6 +42,7 @@ sync_in "$here/mhi_sahara.c" "$src/drivers/bus/mhi/host"
 sync_in "$here/q6afe-mius.c" "$src/sound/soc/qcom/qdsp6"
 sync_in "$here/qseecom-user.c" "$src/drivers/firmware/qcom"
 sync_in "$here/fpc1020-tee.c" "$src/drivers/misc"
+sync_in "$here/apollo-ois.c" "$src/drivers/media/i2c"
 mk() { make -C "$src" ARCH=arm64 LLVM=1 O="$out" "$@"; }
 cp "$here/config.base" "$out/.config"
 (cd "$src" && scripts/kconfig/merge_config.sh -m -O "$out" "$out/.config" "$here/apollo.config")

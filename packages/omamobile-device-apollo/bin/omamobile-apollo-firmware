@@ -9,6 +9,7 @@ whose xiaomi-apollo-firmware this derives from:
                      switched on (apollo-modem)
   bluetooth (vfat)   QCA6390 Bluetooth
   vendor (in super)  GPU zap shader, speaker amplifier firmware and tuning,
+                     the camera stabiliser's program,
                      call calibration (built by apollo-voicecal), sensor
                      configuration (staged)
   recovery           Novatek touch firmware, inside Xiaomi's kernel
@@ -25,7 +26,7 @@ once, so every driver starts with its firmware. A marker stops a loop.
 """
 import argparse, glob, hashlib, os, struct, subprocess, sys, tempfile, time, zlib
 
-VERSION = "5"
+VERSION = "6"
 FW = "/usr/lib/firmware/updates"
 BOARD = "qcom/sm8250/xiaomi/apollo"
 STATE = "/var/lib/omamobile"
@@ -194,6 +195,9 @@ def from_vendor():
                 install(fw + src, os.path.join(FW, "cirrus", dst))
             for p in glob.glob(fw + "*_delta.txt"):
                 install(p, os.path.join(DELTAS, os.path.basename(p)))
+            # The wide camera's stabiliser: its program and coefficients
+            for f in ("apollo_ois.prog", "apollo_ois.coeff"):
+                install(fw + f, os.path.join(FW, f))
             # The sensor DSP's configuration, which hexagonrpcd serves it
             # (staged, inactive until apollo-sensors enable)
             sns = m + "/etc/sensors/"

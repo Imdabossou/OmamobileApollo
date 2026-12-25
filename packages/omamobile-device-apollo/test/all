@@ -123,7 +123,17 @@ python3 - <<'P'
 import tomllib
 t = tomllib.load(open("omacam/lenses.toml", "rb"))["lens"]
 assert sorted(l["role"] for l in t) == ["front", "main", "ultrawide"]
+m = next(l for l in t if l["role"] == "main")
+# 27 megapixels without the sensor's outermost rows, at a shutter for the hand
+assert m["still"] == [6000, 4500] and m["preview"] == [2992, 2244]
+# the GPU takes only heights in fours
+assert all(l[k][1] % 4 == 0 for l in t for k in ("preview", "still"))
+assert m["still_shutter_us"] == 10000 and m["still_max_gain"] == 16.0
 P
+# that size needs the sensor's large modes, and the shutter our camera app
+grep -qx 'options s5khmx extra_modes=1' modprobe.d/omamobile-apollo.conf
+grep -q "'omacam<0.3.3-2'" PKGBUILD
+grep -q 'still_shutter_us' ../omacam/0001-*.patch
 grep -q 'etc/skel/.config/omacam/lenses.toml' PKGBUILD
 # and to the user of a phone set up before the package had it
 (
@@ -216,6 +226,14 @@ grep -q 'REGISTER_CAMERA_SENSOR_HELPER("ov13b10"' ../libcamera/0058-*.patch
 grep -qF '+	context.activeState.awb.temperatureK = ctCurve_.empty() ? estimateCCT(rgbGains)' ../libcamera/0059-*.patch
 grep -q '^  patch -Np1 < ../0059-ipa-simple-awb-' ../libcamera/PKGBUILD
 grep -q 'case V4L2_MBUS_CSI2_CPHY:' $k/0014-*.patch
+# the wide camera's stabiliser: built, in the DT with its rail, and its program
+# copied from the vendor partition under the names the driver asks for
+grep -q 'sync_in "$here/apollo-ois.c"' $k/build
+grep -q "obj-m += apollo-ois.o" $k/build
+grep -q 'compatible = "xiaomi,apollo-ois"' $k/sm8250-xiaomi-apollo.dts
+for f in prog coeff; do grep -q "\"apollo_ois.$f\"" $k/apollo-ois.c; grep -q "\"apollo_ois.$f\"" bin/omamobile-apollo-firmware; done
+grep -qF '+#define CCI_I2C_WRITE_DISABLE_P' $k/0039-*.patch
+grep -qx 'CONFIG_LEDS_QCOM_LPG=m' $k/apollo.config
 # every S5KHMX link rate in the driver is in the DT (the driver offers only
 # those), the extra modes stay off unless asked for, and C-PHY runs the
 # CSIPHY clocks at their top rate

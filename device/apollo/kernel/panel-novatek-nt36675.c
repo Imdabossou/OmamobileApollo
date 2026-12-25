@@ -9,6 +9,7 @@
 #include <linux/gpio/consumer.h>
 #include <linux/input/nt36675.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/regulator/consumer.h>
 
@@ -29,6 +30,9 @@ struct nt36675 {
 	struct drm_dsc_config dsc;
 	bool vddio_on;
 	bool keep_power;	/* for the next unprepare only */
+	struct mutex cabc_lock;	/* cabc, on */
+	u8 cabc;
+	bool on;
 };
 
 static inline struct nt36675 *to_nt36675(struct drm_panel *panel)
@@ -209,6 +213,57 @@ static int nt36675_on(struct nt36675 *ctx)
 	return dsi_ctx.accum_err;
 }
 
+/*
+ * Content adaptive backlight: the panel lightens dark pictures and asks the
+ * backlight (qcom,cabc-sel) for that much less light. 0 off, 1 gentle, for text
+ * and menus, 2 for photos, 3 strongest, for films.
+ */
+static int nt36675_set_cabc(struct nt36675 *ctx)
+{
+	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
+
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x10);
+	mipi_dsi_dcs_write_var_seq_multi(&dsi_ctx, MIPI_DCS_WRITE_POWER_SAVE,
+					 ctx->cabc);
+
+	return dsi_ctx.accum_err;
+}
+
+static ssize_t cabc_show(struct device *dev, struct device_attribute *attr,
+			 char *buf)
+{
+	struct nt36675 *ctx = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%u\n", ctx->cabc);
+}
+
+static ssize_t cabc_store(struct device *dev, struct device_attribute *attr,
+			  const char *buf, size_t count)
+{
+	struct nt36675 *ctx = dev_get_drvdata(dev);
+	int ret;
+	u8 val;
+
+	ret = kstrtou8(buf, 0, &val);
+	if (ret)
+		return ret;
+	if (val > 3)
+		return -EINVAL;
+	guard(mutex)(&ctx->cabc_lock);
+	ctx->cabc = val;
+	if (ctx->on)
+		ret = nt36675_set_cabc(ctx);
+
+	return ret ?: count;
+}
+static DEVICE_ATTR_RW(cabc);
+
+static struct attribute *nt36675_attrs[] = {
+	&dev_attr_cabc.attr,
+	NULL
+};
+ATTRIBUTE_GROUPS(nt36675);
+
 static int nt36675_off(struct nt36675 *ctx)
 {
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
@@ -265,6 +320,13 @@ static int nt36675_prepare(struct drm_panel *panel)
 		goto err;
 	}
 
+	scoped_guard(mutex, &ctx->cabc_lock) {
+		ctx->on = true;
+		/* Off after a reset; a failure costs only the saving */
+		if (ctx->cabc && nt36675_set_cabc(ctx))
+			dev_warn(dev, "failed to set the backlight saving\n");
+	}
+
 	return 0;
 
 err:
@@ -278,6 +340,8 @@ static int nt36675_unprepare(struct drm_panel *panel)
 	struct device *dev = &ctx->dsi->dev;
 	int ret;
 
+	scoped_guard(mutex, &ctx->cabc_lock)
+		ctx->on = false;
 	ret = nt36675_off(ctx);
 	if (ret < 0)
 		dev_err(dev, "failed to un-initialize panel: %d\n", ret);
@@ -362,6 +426,10 @@ static int nt36675_probe(struct mipi_dsi_device *dsi)
 
 	ctx->panel.prepare_prev_first = true;
 
+	ret = devm_mutex_init(dev, &ctx->cabc_lock);
+	if (ret)
+		return ret;
+
 	ret = drm_panel_of_backlight(&ctx->panel);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to get backlight\n");
@@ -402,6 +470,7 @@ static struct mipi_dsi_driver nt36675_driver = {
 	.driver = {
 		.name = "panel-novatek-nt36675",
 		.of_match_table = nt36675_of_match,
+		.dev_groups = nt36675_groups,
 	},
 };
 module_mipi_dsi_driver(nt36675_driver);

@@ -11,7 +11,7 @@ CONF=omamobile-apollo-camera.conf
 ETC=/etc/modprobe.d/$CONF
 # In power-up order: the camera PMIC first, the receiver last, so every
 # sensor has registered before camss waits for them
-MODS="qcom_pm8008 qcom_pm8008_regulator i2c_qcom_cci leds_qcom_flash ak7375 dw9714 s5khmx s5k5e9 ov13b10 s5k3t2 qcom_camss"
+MODS="qcom_pm8008 qcom_pm8008_regulator i2c_qcom_cci leds_qcom_flash ak7375 dw9714 s5khmx s5k5e9 ov13b10 s5k3t2 apollo_ois qcom_camss"
 
 loaded() { grep -qs "^$1 " /proc/modules; }
 

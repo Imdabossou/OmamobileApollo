@@ -1533,7 +1533,7 @@
 
 &cci0_i2c0 {
 	/* Rear wide */
-	camera@3d {
+	camera_wide: camera@3d {
 		compatible = "samsung,s5khmx";
 		reg = <0x3d>;
 
@@ -1585,6 +1585,26 @@
 		reg = <0x50>;
 		read-only;
 		vcc-supply = <&vreg_l1c_1p8>;
+
+		nvmem-layout {
+			compatible = "fixed-layout";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			camera_wide_ois_adjustment: adjustment@ba6 {
+				reg = <0xba6 0x26>;
+			};
+		};
+	};
+
+	/* The wide module's optical stabiliser; its rail is the lens motor's */
+	stabiliser@e {
+		compatible = "xiaomi,apollo-ois";
+		reg = <0x0e>;
+		vdd-supply = <&vreg_l6p>;
+		nvmem-cells = <&camera_wide_ois_adjustment>;
+		nvmem-cell-names = "adjustment";
+		xiaomi,camera = <&camera_wide>;
 	};
 };
 
@@ -1700,6 +1720,17 @@
 };
 
 /* The rear flash LED, on the second channel (the vendor tree counts from 0) */
+/* The notification light, beside the earpiece; the chip's red and green aren't fitted */
+&pm8150l_lpg {
+	status = "okay";
+
+	led@3 {
+		reg = <3>;
+		color = <LED_COLOR_ID_WHITE>;
+		function = LED_FUNCTION_INDICATOR;
+	};
+};
+
 &pm8150l_flash {
 	status = "okay";
 

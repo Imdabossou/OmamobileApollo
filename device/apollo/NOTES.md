@@ -308,7 +308,7 @@ ultra-wide); this port moves it to the 7.2 tree:
   6016x4512 at 30 fps (2x2 binned, the whole field of view: 27 Mpixel),
   4864x2736 at 60 fps (4K video) and the 5760x4320 full-resolution 2x
   crop at 20.7 fps (24 Mpixel). They are off unless the module is loaded
-  with `extra_modes=1`: they run the link at up to 1.8 Gsym/s per trio,
+  with `extra_modes=1` (the device package does, since 0.6.8): they run the link at up to 1.8 Gsym/s per trio,
   and libcamera's simple pipeline takes the largest size as its default,
   which would open the camera zoomed in or at 27 Mpixel through the CPU
   debayer. Also: each mode's crop in the selection API, a mode offered only
@@ -324,8 +324,7 @@ ultra-wide); this port moves it to the 7.2 tree:
   frame at all and no error: the front's full 20 Mpixel, and the wide's extra
   modes. At 300 MHz all of them stream (2026-12-25, on the phone, in the
   dark): 5184x3880 at 30 fps; 6016x4512 at 30, 4864x2736 at 60 and 5760x4320
-  at 20.7 fps. Still to see in daylight: sharpness, and the 24 Mpixel crop's
-  colour pattern (step 4 below). The camera's number in `cam -l` changes from
+  at 20.7 fps. The 27 Mpixel frames are plain Bayer (see "27 megapixel photos" below). The camera's number in `cam -l` changes from
   boot to boot: name it by its path;
 - the DT section "Cameras", the camera options in `kernel/apollo.config`;
 - patch 0032 (ours): the wide's focus motor (AK7375) lost autofocus until a
@@ -411,13 +410,12 @@ On the phone, one step per boot, each read before the next:
 3. `apollo-camera enable`, then `cam -l` lists four cameras; `cam -c 1
    --capture=3 --file=/tmp/f#.ppm`, and so on for each.
 4. The wide's extra modes, the first use of the faster C-PHY rates:
-   `echo options s5khmx extra_modes=1 > /etc/modprobe.d/s5khmx-modes.conf`,
-   reboot, then one capture per mode, slowest link first, reading dmesg
+   on by `omamobile-apollo.conf` in `/usr/lib/modprobe.d`; one capture per mode, slowest link first, reading dmesg
    for CSID or CSIPHY errors after each: `cam -c 1 -s
    width=5760,height=4320 --capture=3` (880 Msym/s), then 4864x2736 and
    6016x4512 (1.8 Gsym/s). The 24 Mpixel crop is full resolution: check
-   its frames are plain Bayer, not the sensor's 2x2 colour pattern. Remove
-   the file to turn the modes off again.
+   its frames are plain Bayer, not the sensor's 2x2 colour pattern. A file
+   of that name in `/etc/modprobe.d` turns the modes off again.
 5. Autofocus on the wide and macro (the macro's motor is reported not to
    move there: check it with `v4l2-ctl -d` on its subdev); the flash as a
    torch: `/sys/class/leds/white:flash/brightness`.
@@ -428,6 +426,52 @@ On the phone, one step per boot, each read before the next:
    lens shading on and off (`LensShadingCorrectionEnable`): with it on, the
    corners should come within about 10% of the centre, not brighter. Then
    adjust the tuning files, not the stock values in NOTES.
+
+### 27 megapixel photos (2026-12-25)
+
+The camera app takes its wide stills from the 6016x4512 mode, on the phone:
+30.0 fps with no driver error, plain Bayer, right colours, a 3.9 MB JPEG in
+0.3 s. The preview stays at a quarter of it.
+
+- The outermost rows came out as a pink line: the debayer has no neighbours
+  for them. The app's sizes (6000x4500, 2992x2244) leave them out.
+  The GPU debayer needs a height in fours: at 3000x2250 every frame fails
+  ("debayerGPU failed"), the preview is black and the app aborts on closing.
+- The first two photos, from the hand in a moving car, were in focus but
+  smeared: libcamera's exposure loop goes to 1/30 s before it adds gain. The
+  app now takes the still at 1/100 s and makes up the light with gain, up to
+  16 (`still_shutter_us`, `still_max_gain` in `lenses.toml`; our patch in
+  `packages/omacam`; "Less hand shake" in its settings).
+- Try captures with `cam` as the user, not root: root gets its buffers from
+  the small contiguous heap and fails with "dma-heap allocation failure".
+
+### The wide camera's stabiliser (2026-12-25)
+
+A ROHM controller of the BU24xxx family at 0x0e on the wide camera's bus, with
+its own gyroscope. Nothing answered there before: its supply is the motor rail
+L6P, which nothing switched on, and it has to be up before the sensor's reset
+is released. `apollo-ois` (ours) does what the stock camera does, taken from
+its sensor module file and Xiaomi's published `cam_ois_core.c`:
+
+1. the clock (0x82xx: the PLL, from the sensor's 19.2 MHz);
+2. the program, `apollo_ois.prog`, to 0x80, then the coefficients,
+   `apollo_ois.coeff`, to 0x88. Both come from the phone's vendor partition
+   (`omamobile-apollo-firmware`). Status 0x84f7 goes from 0x0100 to 0x0104 when
+   the program is accepted;
+3. 0x8c 0x01 starts it; the module's adjustment (38 bytes at 0xba6 of the
+   camera EEPROM) goes to the 19 registers of Xiaomi's `OISAddressArray`, then
+   18 settings;
+4. 0x847f: 0x0d0d stabilises, 0x0c0c holds the lens in the middle.
+
+Values are written low byte first and read high byte first. Two things in the
+bus driver were in its way (patch 0039): register reads need a repeated start,
+and at 1 MHz the chip stretches the clock.
+
+Tried on the phone with the device tree node added at run time: program version
+4, running with the camera and off after it, its gyroscope's readings moving
+with the hand. Switch it off with `echo 0 >
+/sys/bus/i2c/drivers/apollo-ois/*/stabilise`. The node needs the next boot
+image.
 
 Before unlock day, on MIUI (it is gone once we flash): with each of the
 four cameras, the stock camera app's Pro mode if it has one, photos of a
@@ -901,9 +945,6 @@ from `/usr/lib/modules/*/updates` with a restart.
 Found by comparing Xiaomi's device tree (V14.0.1.0 `dtbo`, the J3S entry) with
 ours. None of it has been tried on the phone:
 
-- Optical stabilisation of the wide camera: `qcom,ois` on the first CCI bus,
-  with the wide camera's rails and the motor's `L6P`. It needs a driver and
-  the chip's own firmware and calibration from the vendor image.
 - A white notification light: `qcom,tri-led` at 0xd000 in the PM8150L, LPG
   channel 2 (red and green are disabled there). Mainline has the driver
   (`leds-qcom-lpg`), off in our kernel config.
@@ -914,6 +955,12 @@ ours. None of it has been tried on the phone:
 - HDR10: Xiaomi marks the panel `hdr-enabled`, but the link is 8 bits per
   colour (DSC), and the primaries and brightness beside it are the same
   numbers as for an AMOLED panel in the same file, so not this panel's.
+
+- The light sensor on the back (a second BU27030, on the sensor hub): could
+  steady the automatic brightness when the front one is covered or backlit.
+- The macro camera works, but the camera app has no button for it.
+- The stock sensor list also names a barometer (BMP285) and a body sensor
+  (ADUX1050); not known yet whether this phone has them.
 
 ## Wi-Fi hotspot: starts, but doesn't work yet (2026-12-25)
 

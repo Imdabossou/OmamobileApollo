@@ -1,0 +1,91 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] i2c: qcom-cci: join a register read, stretch the clock at 1 MHz
+
+A read of a register came out as two transfers, with a STOP between the
+register's address and the read. Most camera sensors remember the address;
+the ROHM stabiliser of the Xiaomi Mi 10T Pro doesn't, and answers with
+nonsense. Send the address without a STOP, in the same queue as the read, as
+the vendor's driver does for every chip.
+
+That stabiliser also holds the clock while it works. With clock stretching
+off at 1 MHz the controller talks on over it: answers are garbled and
+transfers time out. With it on, 5 kB of firmware load without an error.
+
+--- a/drivers/i2c/busses/i2c-qcom-cci.c
++++ b/drivers/i2c/busses/i2c-qcom-cci.c
+@@ -77,6 +77,7 @@
+ #define CCI_I2C_REPORT		8
+ #define CCI_I2C_WRITE		9
+ #define CCI_I2C_READ		10
++#define CCI_I2C_WRITE_DISABLE_P	11
+ 
+ #define CCI_I2C_REPORT_IRQ_EN	BIT(8)
+ 
+@@ -330,8 +331,12 @@
+ 	return cci_run_queue(cci, master, queue);
+ }
+ 
+-static int cci_i2c_read(struct cci *cci, u16 master,
+-			u16 addr, u8 *buf, u16 len)
++/*
++ * @reg: up to three bytes to write first, without a STOP before the read: some
++ * chips forget at a STOP which register was asked for.
++ */
++static int cci_i2c_read(struct cci *cci, u16 master, u16 addr,
++			const u8 *reg, u16 reg_len, u8 *buf, u16 len)
+ {
+ 	u32 val, words_read, words_exp;
+ 	u8 queue = QUEUE_1;
+@@ -349,6 +354,13 @@
+ 	val = CCI_I2C_SET_PARAM | (addr & 0x7f) << 4;
+ 	writel(val, cci->base + CCI_I2C_Mm_Qn_LOAD_DATA(master, queue));
+ 
++	if (reg_len) {
++		val = CCI_I2C_WRITE_DISABLE_P | reg_len << 4;
++		for (i = 0; i < reg_len; i++)
++			val |= reg[i] << (8 * (i + 1));
++		writel(val, cci->base + CCI_I2C_Mm_Qn_LOAD_DATA(master, queue));
++	}
++
+ 	val = CCI_I2C_READ | len << 4;
+ 	writel(val, cci->base + CCI_I2C_Mm_Qn_LOAD_DATA(master, queue));
+ 
+@@ -434,14 +446,25 @@
+ 
+ retry:
+ 	for (i = 0; i < num; i++) {
+-		if (msgs[i].flags & I2C_M_RD)
++		if (msgs[i].flags & I2C_M_RD) {
+ 			ret = cci_i2c_read(cci, cci_master->master,
+-					   msgs[i].addr, msgs[i].buf,
+-					   msgs[i].len);
+-		else
++					   msgs[i].addr, NULL, 0,
++					   msgs[i].buf, msgs[i].len);
++		} else if (i + 1 < num && msgs[i].len && msgs[i].len <= 3 &&
++			   (msgs[i + 1].flags & I2C_M_RD) &&
++			   msgs[i + 1].addr == msgs[i].addr) {
++			ret = cci_i2c_read(cci, cci_master->master,
++					   msgs[i].addr,
++					   msgs[i].buf, msgs[i].len,
++					   msgs[i + 1].buf, msgs[i + 1].len);
++			if (ret < 0)
++				break;
++			i++;
++		} else {
+ 			ret = cci_i2c_write(cci, cci_master->master,
+ 					    msgs[i].addr, msgs[i].buf,
+ 					    msgs[i].len);
++		}
+ 
+ 		if (ret < 0)
+ 			break;
+@@ -796,7 +819,7 @@
+ 		.thd_dat = 16,
+ 		.thd_sta = 15,
+ 		.tbuf = 24,
+-		.scl_stretch_en = 0,
++		.scl_stretch_en = 1,
+ 		.trdhld = 3,
+ 		.tsp = 3
+ 	},

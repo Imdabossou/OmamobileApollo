@@ -10,8 +10,16 @@ name = "Main"
 id = "/base/soc@0/cci@ac4f000/i2c-bus@0/camera@3d" # Samsung S5KHMX
 zoom = 1.0
 f_number = 1.69
-preview = [3000, 2256]
-still = [3000, 2256]
+# The sensor's outermost rows have no neighbours to take their colour from and
+# come out pink: both sizes leave them out. The still is the 27 megapixel mode
+# (modprobe.d/omamobile-apollo.conf); the app's Resolution setting, Medium,
+# gives a quarter of it. Rows in fours: the GPU refuses 2250 and no frame comes.
+preview = [2992, 2244]
+still = [6000, 4500]
+# Its pixels show a shake the preview's don't: 1/100 s where the gain allows
+# (and one half-wave of the mains, so lamps leave no bands).
+still_shutter_us = 10000
+still_max_gain = 16.0
 autofocus = true
 
 [[lens]]

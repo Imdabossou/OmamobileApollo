@@ -1,0 +1,304 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] Video by the phone's own encoder, at an even pace
+
+Where the kernel has a V4L2 H.264 encoder (Qualcomm's venus), it records:
+High profile at the same bitrate for a third of the processor time x264 took
+for its fastest baseline. x264 stays the next choice, also when the encoder
+doesn't start. GStreamer numbers the frames in place of their times, so the
+encoder's rate control mustn't go by those (kernel patch 0042 for venus).
+
+Frames were stamped as they arrived. On their way through the GPU they take a
+little more or less, and an even 30 fps was written 20 to 48 ms apart. The
+camera says when each was taken: that is the frame's time now, moved to the
+pipeline's clock by the shortest way any frame had. 143 of 151 are 33 ms
+apart on the Xiaomi Mi 10T Pro.
+
+diff --git a/crates/omacam-record/src/lib.rs b/crates/omacam-record/src/lib.rs
+index 621d4d9..23858cb 100644
+--- a/crates/omacam-record/src/lib.rs
++++ b/crates/omacam-record/src/lib.rs
+@@ -4,15 +4,16 @@
+ //! ```text
+ //! appsrc (camera frames, BGRx/RGBx/BGR/RGB) -> queue (leaky: drops under load)
+ //!   -> videocrop (16:9 out of the frame, then the zoom) -> videoscale
+-//!   -> videoconvert -> I420 at the chosen size -> encoder -> parser
++//!   -> videoconvert -> I420 or NV12 at the chosen size -> encoder -> parser
+ //!   -> taginject (image-orientation, so a landscape frame plays upright)
+ //!   -> muxer -> filesink
+ //! audio source (PipeWire: the microphone) -> audioconvert -> audioresample
+ //!   -> opusenc -> muxer
+ //! ```
+ //!
+-//! The gs201's hardware codec (MFC) has no mainline driver, so encoding is
+-//! on the CPU: H.264 by x264 (gst-plugins-ugly) or OpenH264 (-bad) in MP4,
++//! With a V4L2 H.264 encoder (Qualcomm's venus) the chip encodes. The
++//! gs201's hardware codec (MFC) has no mainline driver, so there encoding
++//! is on the CPU: H.264 by x264 (gst-plugins-ugly) or OpenH264 (-bad) in MP4,
+ //! else VP8 (libvpx, -good) in WebM. Audio is Opus (CAMERA-APP-PLAN Q11),
+ //! which MP4 carries too. Frames and audio are timestamped on the
+ //! pipeline's clock as they arrive, which keeps them in sync to within a
+@@ -68,6 +69,8 @@ impl InputFormat {
+ /// The encoder and container, in order of preference.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum Codec {
++    /// v4l2h264enc, H.264 in MP4 by the phone's own encoder.
++    V4l2H264,
+     /// x264enc, H.264 in MP4.
+     X264,
+     /// openh264enc, H.264 in MP4.
+@@ -77,17 +80,27 @@ pub enum Codec {
+ }
+ 
+ impl Codec {
+-    pub const PREFERENCE: [Codec; 3] = [Codec::X264, Codec::OpenH264, Codec::Vp8];
++    pub const PREFERENCE: [Codec; 4] =
++        [Codec::V4l2H264, Codec::X264, Codec::OpenH264, Codec::Vp8];
+ 
+     pub fn extension(self) -> &'static str {
+         match self {
+-            Codec::X264 | Codec::OpenH264 => "mp4",
++            Codec::V4l2H264 | Codec::X264 | Codec::OpenH264 => "mp4",
+             Codec::Vp8 => "webm",
+         }
+     }
+ 
+     fn needed(self) -> &'static [&'static str] {
+         match self {
++            // Registered only where the kernel has such an encoder.
++            Codec::V4l2H264 => &[
++                "v4l2h264enc",
++                "h264parse",
++                "mp4mux",
++                "videocrop",
++                "videoflip",
++                "taginject",
++            ],
+             // x264enc gives mp4mux the avc stream format itself: no parser,
+             // so no gst-plugins-bad.
+             Codec::X264 => &["x264enc", "mp4mux", "videocrop", "videoflip", "taginject"],
+@@ -103,10 +116,34 @@ impl Codec {
+         }
+     }
+ 
++    /// The layout the encoder takes.
++    fn raw_format(self) -> &'static str {
++        match self {
++            Codec::V4l2H264 => "NV12",
++            _ => "I420",
++        }
++    }
++
++    /// A V4L2 encoder left to itself takes BT.601, also for HD.
++    fn colorimetry(self) -> &'static str {
++        match self {
++            Codec::V4l2H264 => ",colorimetry=(string)bt709",
++            _ => "",
++        }
++    }
++
+     /// The encoder, parser and muxer, as a pipeline fragment.
+     fn chain(self, bitrate_kbps: u32, fps: u32) -> String {
+         let keyint = fps * 2;
+         match self {
++            // The level is only a ceiling for what the app records (up to
++            // 1080p60); without one the driver's lowest is negotiated.
++            Codec::V4l2H264 => format!(
++                "v4l2h264enc extra-controls=\"controls,video_bitrate={},video_bitrate_mode=0,\
++                 h264_i_frame_period={keyint}\" \
++                 ! video/x-h264,profile=(string)high,level=(string)4.2 ! h264parse",
++                bitrate_kbps * 1000
++            ),
+             Codec::X264 => format!(
+                 "x264enc speed-preset=ultrafast tune=zerolatency bitrate={bitrate_kbps} \
+                  key-int-max={keyint} threads=0 \
+@@ -125,7 +162,7 @@ impl Codec {
+ 
+     fn muxer(self) -> &'static str {
+         match self {
+-            Codec::X264 | Codec::OpenH264 => "mp4mux",
++            Codec::V4l2H264 | Codec::X264 | Codec::OpenH264 => "mp4mux",
+             Codec::Vp8 => "webmmux",
+         }
+     }
+@@ -317,6 +354,35 @@ fn orientation_tag(rotation: u32) -> &'static str {
+     }
+ }
+ 
++/// Frame times without the jitter of their way here. A frame arrives some
++/// tens of milliseconds after it was taken, once sooner, once later;
++/// stamped on arrival, an even 30 fps came out 20 to 48 ms apart. The
++/// camera says when each was taken, on a clock of its own: that, moved to
++/// the pipeline's clock by the shortest way any frame had so far.
++#[derive(Debug, Default)]
++struct Pace {
++    /// Arrival less taken, nanoseconds, at its shortest.
++    way: Option<i64>,
++}
++
++impl Pace {
++    /// The time for a frame `taken` then (0: the camera doesn't say) that
++    /// arrived `now`; never later than `now`.
++    fn time(&mut self, taken: u64, now: u64) -> u64 {
++        if taken == 0 {
++            return now;
++        }
++        let this = now as i64 - taken as i64;
++        // Over a second longer than ever: not that clock any more.
++        let way = match self.way {
++            Some(w) if this - w < 1_000_000_000 => w.min(this),
++            _ => this,
++        };
++        self.way = Some(way);
++        (taken as i64 + way).max(0) as u64
++    }
++}
++
+ /// Timing shared by the frame pushers, the audio probe and stop.
+ #[derive(Debug, Default)]
+ struct Timing {
+@@ -326,6 +392,7 @@ struct Timing {
+     end: Option<gst::ClockTime>,
+     last: Option<gst::ClockTime>,
+     frames: u64,
++    pace: Pace,
+ }
+ 
+ /// The cameras' frames on their way to the crop: every input seen, which
+@@ -403,8 +470,25 @@ pub struct Tap {
+ 
+ impl Recorder {
+     /// Build and start the pipeline. With PipeWire audio, falls back to a
+-    /// silent recording when the microphone can't be opened.
++    /// silent recording when the microphone can't be opened; when the
++    /// phone's own encoder doesn't start, to the next one for the same file.
+     pub fn start(config: Config) -> Result<Recorder> {
++        if config.codec == Codec::V4l2H264 {
++            match Recorder::start_audio(config.clone()) {
++                Err(e) if Codec::X264.needed().iter().all(|n| have(n)) => {
++                    tracing::warn!(error = %e, "the hardware encoder didn't start");
++                    return Recorder::start_audio(Config {
++                        codec: Codec::X264,
++                        ..config
++                    });
++                }
++                other => return other,
++            }
++        }
++        Recorder::start_audio(config)
++    }
++
++    fn start_audio(config: Config) -> Result<Recorder> {
+         match Recorder::start_with(config.clone()) {
+             Ok(r) => Ok(r),
+             Err(e) if config.audio == Audio::PipeWire => {
+@@ -459,12 +543,14 @@ impl Recorder {
+              ! queue max-size-buffers=3 max-size-bytes=0 max-size-time=0 leaky=downstream \
+              ! videocrop name=crop \
+              ! videoconvertscale add-borders=false n-threads=4 \
+-             ! video/x-raw,format=I420,width={ow},height={oh},pixel-aspect-ratio=1/1 \
++             ! video/x-raw,format={raw}{color},width={ow},height={oh},pixel-aspect-ratio=1/1 \
+              ! videoflip name=flip video-direction=identity \
+              ! queue max-size-buffers=3 max-size-bytes=0 max-size-time=0 leaky=downstream \
+              ! {chain} ! taginject tags=\"{tags}\" \
+              ! queue name=vq {big} ! {muxer} name=mux ! filesink async=false location=\"{location}\" \
+              {audio}",
++            raw = c.codec.raw_format(),
++            color = c.codec.colorimetry(),
+             ow = c.out_width,
+             oh = c.out_height,
+             chain = c.codec.chain(c.bitrate_kbps(), c.fps),
+@@ -765,19 +851,21 @@ impl Tap {
+     /// Hand a frame to the encoder, shared, not copied (see
+     /// [`Tap::push_shifted`]).
+     pub fn push<T: AsRef<[u8]> + Send + 'static>(&self, data: T) -> Result<()> {
+-        self.push_shifted(data, (0.0, 0.0))
++        self.push_shifted(data, (0.0, 0.0), 0)
+     }
+ 
+     /// Hand a frame to the encoder with its view moved by `shift` (shares
+     /// of the picture, in the frame's axes: stabilization). Its timestamp
+-    /// is the pipeline clock's running time now, the clock the
+-    /// microphone's sound is stamped with; the first frame becomes the
+-    /// file's zero. Frames before the pipeline runs, or after stop, are
++    /// is in the pipeline clock's running time, the clock the
++    /// microphone's sound is stamped with: when it was `taken` (the
++    /// camera's own nanoseconds, 0 for unknown), or else now. The first
++    /// frame becomes the file's zero. Frames before the pipeline runs, or after stop, are
+     /// dropped, and so is a frame the encoder can't keep up with.
+     pub fn push_shifted<T: AsRef<[u8]> + Send + 'static>(
+         &self,
+         data: T,
+         shift: (f64, f64),
++        taken: u64,
+     ) -> Result<()> {
+         let inner = &self.inner;
+         let (input, serial, caps_change) = {
+@@ -791,12 +879,18 @@ impl Tap {
+         let (Some(clock), Some(base)) = (inner.pipeline.clock(), inner.pipeline.base_time()) else {
+             return Ok(()); // not running yet
+         };
+-        let now = clock.time().saturating_sub(base);
++        let mut now = clock.time().saturating_sub(base);
+         {
+             let mut t = inner.timing.lock().unwrap();
+             if t.end.is_some() {
+                 return Ok(());
+             }
++            now = gst::ClockTime::from_nseconds(t.pace.time(taken, now.nseconds()));
++            // A shorter way than any before may take a frame behind the
++            // last one: right after it, then.
++            if let Some(l) = t.last.filter(|l| now <= *l && taken != 0) {
++                now = l + gst::ClockTime::from_mseconds(1);
++            }
+             if t.first.is_none() {
+                 t.first = Some(now);
+                 let offset = -(now.nseconds() as i64);
+@@ -1201,6 +1295,26 @@ mod tests {
+     /// codec allows) and check the file. Runs where the encoder plugins
+     /// are installed (scripts/record-test.sh runs it in a container that
+     /// has them); skipped elsewhere.
++    #[test]
++    fn frames_keep_the_cameras_pace() {
++        let ms = |v: u64| v * 1_000_000;
++        let mut p = Pace::default();
++        // Taken every 33 ms on a clock 5 s ahead, on the way 40 to 60 ms.
++        let way = [55, 40, 60, 48, 41, 57, 40, 59];
++        let t: Vec<u64> = (0..8u64)
++            .map(|i| p.time(ms(5000 + i * 33), ms(i * 33 + way[i as usize])))
++            .collect();
++        // Even from the shortest way on, and never after the arrival.
++        for i in 2..8 {
++            assert_eq!(t[i] - t[i - 1], ms(33), "{t:?}");
++        }
++        assert!((0..8).all(|i| t[i] <= ms(i as u64 * 33 + way[i])));
++        // No time from the camera: the arrival.
++        assert_eq!(p.time(0, ms(700)), ms(700));
++        // Its clock started again.
++        assert_eq!(p.time(ms(1), ms(800)), ms(800));
++    }
++
+     #[test]
+     fn records_a_playable_file() {
+         init().unwrap();
+@@ -1252,7 +1366,7 @@ mod tests {
+                     .collect();
+                 // Stabilization moves the crop a little each frame.
+                 let wobble = if i % 2 == 0 { 0.02 } else { -0.02 };
+-                tap.push_shifted(frame, (wobble, -wobble)).unwrap();
++                tap.push_shifted(frame, (wobble, -wobble), 0).unwrap();
+             } else {
+                 // Another camera from frame 25: a 16:9 frame mounted the
+                 // other way up, unpadded, covering 74 % of its picture's
+diff --git a/crates/omacam/src/app.rs b/crates/omacam/src/app.rs
+index 584188c..de0321e 100644
+--- a/crates/omacam/src/app.rs
++++ b/crates/omacam/src/app.rs
+@@ -342,7 +342,7 @@ impl RecLink {
+             );
+             shift = omacam_core::framing::upright_to_frame_vector(up, lens.rotation, lens.mirror);
+         }
+-        if let Err(e) = self.tap.push_shifted(pixels, shift) {
++        if let Err(e) = self.tap.push_shifted(pixels, shift, frame.meta.timestamp_ns) {
+             tracing::warn!(error = %e, "frame not recorded");
+         }
+     }

@@ -1,0 +1,554 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] A lamp for photos in the dark
+
+A button beside HDR, where the phone has a white LED: off (as before), auto
+or on. The torch lights a moment before the photo, until auto exposure rests
+in its light (0.6 to 2 s), and goes out as the photo is taken. A steady light
+fits every kind of photo, also those the camera changes its mode for; a
+strobe would need the driver's timing for each. Auto is for eight times the
+gain or more at a full frame time.
+
+logind sets the LED for the session's user. The photo's Flash tag says so.
+
+diff --git a/crates/omacam/src/app.rs b/crates/omacam/src/app.rs
+index de0321e..09996f9 100644
+--- a/crates/omacam/src/app.rs
++++ b/crates/omacam/src/app.rs
+@@ -213,6 +213,14 @@ struct App {
+     setting_fps: Cell<bool>,
+     /// Photo: HDR bursts on or off.
+     hdr_toggle: gtk::ToggleButton,
++    flash_toggle: gtk::ToggleButton,
++    lamp: Option<crate::flash::Lamp>,
++    /// The lamp is on for the photo being taken.
++    lit: RefCell<Option<crate::flash::Lit>>,
++    /// The last photo was taken with it.
++    flash_fired: Cell<bool>,
++    /// A photo waits for the exposure to settle in the lamp's light.
++    lighting: Cell<bool>,
+     setting_hdr: Cell<bool>,
+     /// Photo: every pixel of the sensor, on or off.
+     full_toggle: gtk::ToggleButton,
+@@ -617,6 +625,16 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+     full_toggle.set_margin_end(140);
+     full_toggle.set_visible(false);
+     overlay.add_overlay(&full_toggle);
++    // And the lamp: a press goes from off to auto to on.
++    let flash_toggle = gtk::ToggleButton::new();
++    flash_toggle.add_css_class("fps-toggle");
++    flash_toggle.set_tooltip_text(Some("The lamp for photos"));
++    flash_toggle.set_halign(gtk::Align::End);
++    flash_toggle.set_valign(gtk::Align::Start);
++    flash_toggle.set_margin_top(16);
++    flash_toggle.set_margin_end(214);
++    flash_toggle.set_visible(false);
++    overlay.add_overlay(&flash_toggle);
+     let burst_label = gtk::Label::new(None);
+     let burst_spinner = gtk::Spinner::new();
+     burst_spinner.set_spinning(true);
+@@ -736,6 +754,11 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+         fps_toggle: fps_toggle.clone(),
+         setting_fps: Cell::new(false),
+         hdr_toggle: hdr_toggle.clone(),
++        flash_toggle: flash_toggle.clone(),
++        lamp: crate::flash::Lamp::find(),
++        lit: RefCell::new(None),
++        flash_fired: Cell::new(false),
++        lighting: Cell::new(false),
+         setting_hdr: Cell::new(false),
+         full_toggle: full_toggle.clone(),
+         setting_full: Cell::new(false),
+@@ -830,6 +853,14 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+             a.push_capture_mode();
+         });
+     }
++    {
++        let a = Rc::downgrade(&app);
++        flash_toggle.connect_clicked(move |_| {
++            let Some(a) = a.upgrade() else { return };
++            let next = a.settings.borrow().flash.next();
++            a.set_flash(next);
++        });
++    }
+     // Night or HDR from the command line: for this run only.
+     match app.cli.capture {
+         CaptureMode::Night => app.mode_night.set_active(true),
+@@ -846,6 +877,7 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+         app.fps_toggle.upcast_ref(),
+         app.hdr_toggle.upcast_ref(),
+         app.full_toggle.upcast_ref(),
++        app.flash_toggle.upcast_ref(),
+         app.burst_chip.upcast_ref(),
+         app.zoom_indicator.upcast_ref(),
+         app.status_box.upcast_ref(),
+@@ -933,6 +965,7 @@ async fn run_script(app: Rc<App>, steps: Vec<crate::script::Step>) {
+                 _ => app.mode_photo.set_active(true),
+             },
+             Step::Hdr(on) => app.hdr_toggle.set_active(on),
++            Step::Flash(mode) => app.set_flash(mode),
+             Step::FullRes(on) => app.full_toggle.set_active(on),
+             Step::Tap(u, v) => app.tap_at(u, v),
+             Step::Pro(on) => app.pro_toggle.set_active(on),
+@@ -1169,6 +1202,7 @@ impl App {
+                 }
+                 Output::Show(frame) => self.show(frame),
+                 Output::Picture(p) => {
++                    self.flash_fired.set(self.lit.take().is_some());
+                     if self.settings.borrow().shutter_sound {
+                         play_shutter_sound();
+                     }
+@@ -1181,7 +1215,10 @@ impl App {
+                     }
+                     burst.push(*p);
+                 }
+-                Output::BurstDone => self.merge_burst(),
++                Output::BurstDone => {
++                    self.flash_fired.set(self.lit.take().is_some());
++                    self.merge_burst()
++                }
+                 Output::Error(msg) => self.error(&msg),
+             }
+         }
+@@ -1461,6 +1498,7 @@ impl App {
+                 // Location tags: off by default (Q5); the newest GeoClue
+                 // fix when on.
+                 gps: self.location_fix().and_then(gps_of),
++                flash: self.flash_fired.get(),
+                 ..exif::Info::default()
+             },
+         };
+@@ -1724,6 +1762,19 @@ impl App {
+         }
+         self.full_toggle
+             .set_visible(self.hdr_toggle.is_visible() && view.full_mp.is_some());
++        self.flash_toggle.set_visible(
++            self.lamp.is_some()
++                && self.hdr_toggle.is_visible()
++                && view.facing != omacam_core::lens::Facing::Front,
++        );
++        let flash = self.settings.borrow().flash;
++        self.flash_toggle.set_label(flash.label());
++        self.flash_toggle
++            .set_active(flash != crate::flash::FlashMode::Off);
++        // The lamp goes out with the photo taken, or not taken.
++        if !self.lighting.get() && !view.capturing {
++            self.lit.take();
++        }
+         if let Some(mp) = view.full_mp {
+             self.full_toggle.set_label(&format!("{mp} MP"));
+         }
+@@ -2555,7 +2606,65 @@ impl App {
+         self.finish_recording(false);
+     }
+ 
++    fn set_flash(self: &Rc<Self>, mode: crate::flash::FlashMode) {
++        let mut s = self.settings.borrow().clone();
++        s.flash = mode;
++        if let Err(e) = s.save(&self.settings_path) {
++            self.error(&format!("Settings not saved: {e}"));
++        }
++        *self.settings.borrow_mut() = s;
++        self.refresh();
++    }
++
++    /// What auto exposure asks of the light now.
++    fn demand(&self) -> Option<f64> {
++        let c = self.controller.borrow();
++        let ex = c.as_ref()?.view().exposure;
++        crate::flash::demand(ex.shutter_us, ex.iso, ex.base_iso)
++    }
++
++    /// Take a photo, with the lamp where it's asked for.
+     fn take_photo(self: &Rc<Self>) {
++        if self.lighting.get() {
++            return;
++        }
++        let busy = self
++            .controller
++            .borrow()
++            .as_ref()
++            .is_none_or(|c| c.view().capturing || c.view().switching);
++        let lit = (!busy
++            && self.flash_toggle.is_visible()
++            && self.settings.borrow().flash.wants(self.demand()))
++        .then(|| self.lamp.as_ref().and_then(|l| l.light()))
++        .flatten();
++        let Some(lit) = lit else {
++            self.expose();
++            return;
++        };
++        let since = Instant::now();
++        *self.lit.borrow_mut() = Some(lit);
++        self.lighting.set(true);
++        let mut settling = crate::flash::Settling::default();
++        let a = Rc::downgrade(self);
++        glib::timeout_add_local(crate::flash::Settling::EVERY, move || {
++            let Some(a) = a.upgrade() else {
++                return glib::ControlFlow::Break;
++            };
++            if !settling.done(since.elapsed(), a.demand()) {
++                return glib::ControlFlow::Continue;
++            }
++            a.lighting.set(false);
++            if !a.suspended.get() {
++                tracing::info!(ms = since.elapsed().as_millis() as u64, "lamp settled");
++                a.expose();
++            }
++            a.refresh();
++            glib::ControlFlow::Break
++        });
++    }
++
++    fn expose(self: &Rc<Self>) {
+         if let Some(out) = self.with_controller(|c| c.shutter(Instant::now())) {
+             self.apply(out);
+         }
+@@ -2814,6 +2923,7 @@ impl App {
+ 
+     fn shutdown(self: &Rc<Self>) {
+         self.finish_recording(true);
++        self.lit.take();
+         self.suspended.set(true);
+         self.freeze_in_memory();
+         self.frame_slot.lock().unwrap().take();
+diff --git a/crates/omacam/src/exif.rs b/crates/omacam/src/exif.rs
+index 4350158..3484bba 100644
+--- a/crates/omacam/src/exif.rs
++++ b/crates/omacam/src/exif.rs
+@@ -35,6 +35,8 @@ pub struct Info {
+     pub gps: Option<Gps>,
+     /// Exposure set by hand (shutter or ISO): ExposureMode 1, else 0.
+     pub manual_exposure: bool,
++    /// The lamp was on for it.
++    pub flash: bool,
+     /// White balance set by hand: WhiteBalance 1, else 0.
+     pub manual_white_balance: bool,
+     /// Exposure compensation, EV.
+@@ -274,6 +276,8 @@ pub fn tiff(info: &Info) -> Vec<u8> {
+     if let Some(f) = info.focal_length_mm {
+         exif.push(ratio(0x920a, f, 100));
+     }
++    // Fired, or didn't; both by the owner's setting.
++    exif.push(short(0x9209, if info.flash { 0x09 } else { 0x10 }));
+     exif.push(short(0xa402, u16::from(info.manual_exposure)));
+     exif.push(short(0xa403, u16::from(info.manual_white_balance)));
+     if let Some(ev) = info.exposure_bias {
+@@ -389,6 +393,7 @@ mod tests {
+             subsec: Some("042".into()),
+             gps: None,
+             manual_exposure: true,
++            flash: true,
+             manual_white_balance: false,
+             exposure_bias: Some(-0.7),
+         }
+@@ -422,6 +427,7 @@ mod tests {
+         assert_eq!(get(Tag::DateTimeOriginal), "2026-10-14 12:34:56");
+         assert_eq!(get(Tag::OffsetTimeOriginal), "\"-04:00\"");
+         assert_eq!(get(Tag::ExposureTime), "1/30");
++        assert!(get(Tag::Flash).starts_with("fired"), "{}", get(Tag::Flash));
+         assert_eq!(get(Tag::FNumber), "1.85");
+         assert_eq!(get(Tag::PhotographicSensitivity), "1600");
+         assert_eq!(get(Tag::FocalLengthIn35mmFilm), "25");
+diff --git a/crates/omacam/src/flash.rs b/crates/omacam/src/flash.rs
+new file mode 100644
+index 0000000..e8f53c3
+--- /dev/null
++++ b/crates/omacam/src/flash.rs
+@@ -0,0 +1,224 @@
++//! The lamp beside the back cameras, lit for a photo.
++//!
++//! It is the torch's light, held on from a moment before the photo until it
++//! is taken, not a strobe: auto exposure, white balance and focus settle in
++//! the light the photo has, whatever mode the photo needs and however long
++//! the camera takes to change to it.
++//!
++//! logind sets it (`SetBrightness`), as it does for the session's own user,
++//! so the LED needs no permissions of its own.
++
++use std::path::{Path, PathBuf};
++use std::time::Duration;
++
++use gtk4::gio;
++use gtk4::gio::prelude::*;
++use serde::{Deserialize, Serialize};
++
++const LEDS: &str = "/sys/class/leds";
++
++/// When photos use the lamp.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
++#[serde(rename_all = "lowercase")]
++pub enum FlashMode {
++    #[default]
++    Off,
++    /// In the dark.
++    Auto,
++    On,
++}
++
++impl FlashMode {
++    pub fn label(self) -> &'static str {
++        match self {
++            FlashMode::Off => "Flash off",
++            FlashMode::Auto => "Flash auto",
++            FlashMode::On => "Flash on",
++        }
++    }
++
++    /// The next one the button gives.
++    pub fn next(self) -> FlashMode {
++        match self {
++            FlashMode::Off => FlashMode::Auto,
++            FlashMode::Auto => FlashMode::On,
++            FlashMode::On => FlashMode::Off,
++        }
++    }
++
++    /// Whether a photo now needs the lamp, by what auto exposure chose.
++    pub fn wants(self, demand: Option<f64>) -> bool {
++        match self {
++            FlashMode::Off => false,
++            FlashMode::Auto => demand.is_some_and(|d| d >= DIM),
++            FlashMode::On => true,
++        }
++    }
++}
++
++/// Exposure time times gain (microseconds) from which it is dark: eight
++/// times the gain at a full frame time.
++const DIM: f64 = 33_333.0 * 8.0;
++
++/// The light a scene asks for: what auto exposure chose.
++pub fn demand(shutter_us: Option<i32>, iso: Option<u32>, base_iso: f64) -> Option<f64> {
++    let d = shutter_us? as f64 * iso? as f64 / base_iso;
++    (d.is_finite() && d > 0.0).then_some(d)
++}
++
++/// How long the lamp is on before the photo: until auto exposure rests.
++#[derive(Debug, Default)]
++pub struct Settling {
++    last: Option<f64>,
++    still: u32,
++}
++
++impl Settling {
++    pub const EVERY: Duration = Duration::from_millis(100);
++    const LEAST: Duration = Duration::from_millis(600);
++    const MOST: Duration = Duration::from_millis(2000);
++
++    /// Called every [`Settling::EVERY`]; true when the photo may be taken.
++    pub fn done(&mut self, lit: Duration, demand: Option<f64>) -> bool {
++        let still = match (self.last, demand) {
++            (Some(a), Some(b)) => (a / b - 1.0).abs() < 0.04,
++            _ => false,
++        };
++        self.still = if still { self.still + 1 } else { 0 };
++        self.last = demand;
++        lit >= Self::MOST || (lit >= Self::LEAST && self.still >= 3)
++    }
++}
++
++/// The LED, if the phone has one the kernel offers as `white:flash` or
++/// `white:torch`.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Lamp {
++    name: String,
++    max: u32,
++    dir: PathBuf,
++}
++
++fn number(path: &Path) -> Option<u32> {
++    std::fs::read_to_string(path).ok()?.trim().parse().ok()
++}
++
++impl Lamp {
++    pub fn find() -> Option<Lamp> {
++        Lamp::find_in(Path::new(LEDS))
++    }
++
++    fn find_in(leds: &Path) -> Option<Lamp> {
++        ["white:flash", "white:torch"].into_iter().find_map(|name| {
++            let dir = leds.join(name);
++            let max = number(&dir.join("max_brightness")).filter(|m| *m > 0)?;
++            Some(Lamp {
++                name: name.into(),
++                max,
++                dir,
++            })
++        })
++    }
++
++    /// Switch it on until the returned guard goes. None when it is on
++    /// already (the torch tile), which it then stays, or can't be set.
++    pub fn light(&self) -> Option<Lit> {
++        if number(&self.dir.join("brightness")).is_some_and(|b| b > 0) {
++            return None;
++        }
++        match self.set(self.max) {
++            Ok(()) => Some(Lit(self.clone())),
++            Err(e) => {
++                tracing::warn!(error = %e, "the lamp doesn't light");
++                None
++            }
++        }
++    }
++
++    fn set(&self, value: u32) -> Result<(), gtk4::glib::Error> {
++        gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)?
++            .call_sync(
++                Some("org.freedesktop.login1"),
++                "/org/freedesktop/login1/session/auto",
++                "org.freedesktop.login1.Session",
++                "SetBrightness",
++                Some(&("leds", self.name.as_str(), value).to_variant()),
++                None,
++                gio::DBusCallFlags::NONE,
++                1000,
++                gio::Cancellable::NONE,
++            )
++            .map(|_| ())
++    }
++}
++
++/// The lamp is on for as long as this lives.
++#[derive(Debug)]
++pub struct Lit(Lamp);
++
++impl Drop for Lit {
++    fn drop(&mut self) {
++        if let Err(e) = self.0.set(0) {
++            tracing::warn!(error = %e, "the lamp doesn't go out");
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn auto_is_for_the_dark() {
++        let day = demand(Some(2_000), Some(50), 50.0);
++        let room = demand(Some(33_333), Some(200), 50.0);
++        let dark = demand(Some(33_333), Some(800), 50.0);
++        for d in [day, room, None] {
++            assert!(!FlashMode::Auto.wants(d));
++            assert!(FlashMode::On.wants(d));
++        }
++        assert!(FlashMode::Auto.wants(dark));
++        assert!(!FlashMode::Off.wants(dark));
++        let m = FlashMode::Off;
++        assert_eq!(m.next().next().next(), m);
++    }
++
++    #[test]
++    fn the_photo_waits_for_the_exposure_to_rest() {
++        let ms = Duration::from_millis;
++        let mut s = Settling::default();
++        // Falling for 700 ms, then at rest.
++        let mut taken = None;
++        for i in 1..=30u64 {
++            let d = if i < 7 {
++                100_000.0 / i as f64
++            } else {
++                14_000.0
++            };
++            if s.done(ms(i * 100), Some(d)) {
++                taken = Some(i);
++                break;
++            }
++        }
++        assert_eq!(taken, Some(10));
++        // At rest from the start: not before the least time.
++        let mut s = Settling::default();
++        let t = (1..=30u64).find(|i| s.done(ms(i * 100), Some(5.0)));
++        assert_eq!(t, Some(6));
++        // A camera that says nothing doesn't hold the photo for ever.
++        let mut s = Settling::default();
++        let t = (1..=30u64).find(|i| s.done(ms(i * 100), None));
++        assert_eq!(t, Some(20));
++    }
++
++    #[test]
++    fn finds_the_led() {
++        let dir = std::env::temp_dir().join(format!("omacam-leds-{}", std::process::id()));
++        std::fs::create_dir_all(dir.join("white:flash")).unwrap();
++        assert_eq!(Lamp::find_in(&dir), None);
++        std::fs::write(dir.join("white:flash/max_brightness"), "255\n").unwrap();
++        let lamp = Lamp::find_in(&dir).unwrap();
++        assert_eq!((lamp.name.as_str(), lamp.max), ("white:flash", 255));
++        std::fs::remove_dir_all(&dir).unwrap();
++    }
++}
+diff --git a/crates/omacam/src/main.rs b/crates/omacam/src/main.rs
+index f73cd04..6d2d634 100644
+--- a/crates/omacam/src/main.rs
++++ b/crates/omacam/src/main.rs
+@@ -2,6 +2,7 @@
+ 
+ mod app;
+ mod exif;
++mod flash;
+ mod journal;
+ mod location;
+ mod photo;
+diff --git a/crates/omacam/src/script.rs b/crates/omacam/src/script.rs
+index 9bf0b62..9da06d3 100644
+--- a/crates/omacam/src/script.rs
++++ b/crates/omacam/src/script.rs
+@@ -30,6 +30,8 @@ pub enum Step {
+     Mode(String),
+     /// The HDR chip.
+     Hdr(bool),
++    /// The lamp for photos: off, auto or on.
++    Flash(crate::flash::FlashMode),
+     FullRes(bool),
+     /// Show or hide the Pro panel.
+     Pro(bool),
+@@ -79,6 +81,9 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
+             }),
+             "close-settings" => Step::CloseSettings,
+             "mode" if matches!(arg, "night" | "photo" | "video") => Step::Mode(arg.into()),
++            "flash" if arg == "off" => Step::Flash(crate::flash::FlashMode::Off),
++            "flash" if arg == "auto" => Step::Flash(crate::flash::FlashMode::Auto),
++            "flash" if arg == "on" => Step::Flash(crate::flash::FlashMode::On),
+             "hdr" if arg == "on" || arg == "off" => Step::Hdr(arg == "on"),
+             "full" if arg == "on" || arg == "off" => Step::FullRes(arg == "on"),
+             "pro" if arg == "on" || arg == "off" => Step::Pro(arg == "on"),
+diff --git a/crates/omacam/src/settings.rs b/crates/omacam/src/settings.rs
+index a6579ba..d7ee39a 100644
+--- a/crates/omacam/src/settings.rs
++++ b/crates/omacam/src/settings.rs
+@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
+ 
+ use serde::{Deserialize, Serialize};
+ 
++use crate::flash::FlashMode;
++
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+ #[serde(rename_all = "lowercase")]
+ pub enum Aspect {
+@@ -224,6 +226,8 @@ pub struct Settings {
+     /// Photos use the sensor's full mode, where the lens has one (the chip
+     /// with its megapixels). Not together with HDR.
+     pub full_res: bool,
++    /// The lamp for photos: off, in the dark, or always (the chip).
++    pub flash: FlashMode,
+ }
+ 
+ impl Default for Settings {
+@@ -250,6 +254,7 @@ impl Default for Settings {
+             stabilization: true,
+             hdr: false,
+             full_res: false,
++            flash: FlashMode::Off,
+         }
+     }
+ }
+@@ -390,6 +395,7 @@ mod tests {
+             stabilization: false,
+             hdr: true,
+             full_res: true,
++            flash: FlashMode::Auto,
+         };
+         s.save(&p).unwrap();
+         let text = std::fs::read_to_string(&p).unwrap();

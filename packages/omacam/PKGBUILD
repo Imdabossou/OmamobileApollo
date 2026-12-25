@@ -16,7 +16,7 @@
 # bin/cross, about 3 minutes cold, seconds after).
 pkgname=omacam
 pkgver=0.3.3
-pkgrel=4
+pkgrel=5
 pkgdesc="Camera: a phone camera with lens switching by zoom, on libcamera"
 arch=(aarch64)
 url="https://github.com/omamobile/omacam"
@@ -26,8 +26,9 @@ depends=(
   glib2
   glibc
   gst-plugin-pipewire   # video: the microphone
+  gst-plugins-bad-libs  # video: h264parse, for the hardware encoder
   gst-plugins-base
-  gst-plugins-good      # video: mp4mux, videocrop, vp8enc
+  gst-plugins-good      # video: mp4mux, videocrop, vp8enc, v4l2h264enc
   gst-plugins-ugly      # video: x264enc
   gstreamer
   'gtk4>=4.14'
@@ -45,17 +46,23 @@ options=('!debug' '!lto')
 source=("omacam-$pkgver.tar.gz::https://github.com/omamobile/omacam/archive/refs/tags/v$pkgver.tar.gz"
         0001-Stills-with-a-shorter-shutter-against-hand-shake.patch
         0002-A-macro-camera-with-a-button-of-its-own.patch
-        0003-The-sensor-s-full-mode-behind-a-button.patch)
+        0003-The-sensor-s-full-mode-behind-a-button.patch
+        0004-Video-by-the-phone-s-own-encoder-at-an-even-pace.patch
+        0005-A-lamp-for-photos-in-the-dark.patch)
 sha256sums=('76d7ac24adbf13b502d4b4ee174c4b48e7b937f036b45561bf4abdd9118f9ff8'
             'b2b7f8723ebc611f015502277f7a4090549f4da463128ead3485319dcad6190a'
             '0b82e186656a60131f02a2109498b63a2a21363fb014465e5b0bed7404d4398d'
-            'a66e9ffcde6a0b1629cde66eef32874237aa1224ecbfb315b8e345d4248b1c42')
+            'a66e9ffcde6a0b1629cde66eef32874237aa1224ecbfb315b8e345d4248b1c42'
+            '465eab4d5972f4deed93083d42ffda8b9ef1a51f87f9e4015c5ebb3ed3165792'
+            'f0d1aa4dd4df88d12a6af8164e269aa3e63a472291d46f928840fca11b1efdce')
 
 prepare() {
   cd "omacam-$pkgver"
   patch -Np1 -i "$srcdir/0001-Stills-with-a-shorter-shutter-against-hand-shake.patch"
   patch -Np1 -i "$srcdir/0002-A-macro-camera-with-a-button-of-its-own.patch"
   patch -Np1 -i "$srcdir/0003-The-sensor-s-full-mode-behind-a-button.patch"
+  patch -Np1 -i "$srcdir/0004-Video-by-the-phone-s-own-encoder-at-an-even-pace.patch"
+  patch -Np1 -i "$srcdir/0005-A-lamp-for-photos-in-the-dark.patch"
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 

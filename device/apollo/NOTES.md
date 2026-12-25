@@ -504,6 +504,24 @@ patch 0003), behind a button beside HDR:
 
 Patch 0063 to libcamera keeps the mode from applications that name no size.
 
+### Video and the flash in the camera app (2026-12-25)
+
+`packages/omacam`, patches 0004 and 0005, tried in the app on the phone:
+
+- Video is encoded by the chip (`v4l2h264enc`, patch 0042 for its bitrate),
+  H.264 High at 12 Mb/s for 1080p30, 21 at 60 fps. For the same source it took
+  2.1 s of processor time against 7.6 s for x264's fastest setting.
+- Frames carry the camera's time, not that of their arrival: at 30 fps 143 of
+  151 are 33 ms apart, where they were 20 to 48.
+- 60 fps is offered on the ultrawide, whose preview mode runs at 60; about one
+  frame in 14 is missed in the camera's processing. The wide camera has a mode
+  for it (4864x2736 at 60 fps, also what 4K needs), not used yet: it is too much
+  for frames copied by the processor on their way to the encoder.
+- The flash is the lamp's steady light (`white:flash`, through logind), on for
+  about 1.5 s until exposure has settled, then the photo. The rear light sensor
+  read 6500 lux beside it. logind refuses callers without a seat, so over SSH
+  start the app with `systemd-run --user`.
+
 ### The wide camera's stabiliser (2026-12-25)
 
 A ROHM controller of the BU24xxx family at 0x0e on the wide camera's bus, with

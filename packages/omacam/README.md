@@ -19,6 +19,8 @@ It lives in its own repository, [github.com/omamobile/omacam](https://github.com
   photo processing) under qemu.
 - **Our patches:** `0001` stills with a shorter shutter, `0002` the macro
   camera's button, `0003` a sensor's full mode (108 MP on the Mi 10T Pro)
-  behind a button, developed by the app, and lens shading in raw merges.
+  behind a button, developed by the app, and lens shading in raw merges, `0004`
+  video by a V4L2 encoder and frames at the camera's own pace, `0005` a lamp
+  for photos (off, auto, on).
   `cargo run --release -p omacam-merge --example tetra_bench 2048 1536` times
   the developing.

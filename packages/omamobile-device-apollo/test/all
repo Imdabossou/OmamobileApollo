@@ -142,6 +142,9 @@ grep -q '^+module_param(full_mode, bool' ../../device/apollo/kernel/0040-*.patch
 grep -q 'kMaxSoftIspWidth = 8192' ../libcamera/0063-*.patch
 grep -q 'still_shutter_us' ../omacam/0001-*.patch
 grep -q '^+    Macro,' ../omacam/0002-*.patch
+grep -q '"v4l2h264enc",' ../omacam/0004-*.patch
+grep -q 'HFI_PROPERTY_PARAM_VENC_DISABLE_RC_TIMESTAMP' ../../device/apollo/kernel/0042-*.patch
+grep -q 'white:flash' ../omacam/0005-*.patch
 grep -q 'etc/skel/.config/omacam/lenses.toml' PKGBUILD
 # and to the user of a phone set up before the package had it
 (

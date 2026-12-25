@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 16:20:00 +0000
+Subject: [PATCH] pipeline: simple: Keep very large modes for raw capture
+
+A phone sensor's full mode (108 megapixels on the Mi 10T Pro) has colour
+filters that cover 2x2 pixels each. The software ISP reads it as plain
+Bayer and gets the colours wrong, at 434 MB a processed frame. Yet an
+application that names no size takes the largest one offered.
+
+Leave sensor modes wider than 8192 pixels out of the processed sizes on
+offer. A raw stream can still ask for them, with a smaller processed one
+beside it.
+---
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index 2b99f86..c9f92a9 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -269,6 +269,9 @@ static const SimplePipelineInfo supportedDevices[] = {
+ 	{ "sun6i-csi", {}, false },
+ };
+ 
++/* The widest capture the software ISP offers processed streams of. */
++constexpr unsigned int kMaxSoftIspWidth = 8192;
++
+ bool isRaw(const StreamConfiguration &cfg)
+ {
+ 	return libcamera::PixelFormatInfo::info(cfg.pixelFormat).colourEncoding ==
+@@ -1476,6 +1479,16 @@ SimplePipelineHandler::generateConfiguration(Camera *camera, Span<const StreamRo
+ 
+ 	for (const SimpleCameraData::Configuration &cfg : data->configs_) {
+ 		rawFormats[cfg.captureFormat].push_back(cfg.captureSize);
++
++		/*
++		 * Modes wider than this are for raw capture: a sensor's full
++		 * mode, with colour filters of 2x2 pixels each that the
++		 * software ISP can't read, at 400 MB a processed frame. An
++		 * application that names no size takes the largest offered.
++		 */
++		if (data->swIsp_ && cfg.captureSize.width > kMaxSoftIspWidth)
++			continue;
++
+ 		for (PixelFormat format : cfg.outputFormats)
+ 			processedFormats[format].push_back(cfg.outputSizes);
+ 	}

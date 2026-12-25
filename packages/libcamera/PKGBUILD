@@ -202,7 +202,9 @@
 #    stop too bright on a lens with dark corners.
 #  - 0062-software_isp-Focus-through-grain.patch:
 #    contrast autofocus that grain in a dim room does not lead astray.
-#  - pkgrel 4.28, so it sorts above Arch Linux ARM's 0.7.2-4.
+#  - 0063-pipeline-simple-Keep-very-large-modes-for-raw-capture.patch:
+#    a sensor's full mode is offered to raw streams only.
+#  - pkgrel 4.29, so it sorts above Arch Linux ARM's 0.7.2-4.
 #
 # Maintainers of the original: David Runge, Carl Smedstad.
 
@@ -215,7 +217,7 @@ pkgname=(
   python-libcamera
 )
 pkgver=0.7.2
-pkgrel=4.28
+pkgrel=4.29
 pkgdesc="A complex camera support library for Linux, Android, and ChromeOS (Omamobile: gs201 CSIS)"
 arch=(aarch64)
 url="https://libcamera.org/"
@@ -310,6 +312,7 @@ source=(
   0060-libcamera-Power-the-focus-motor-only-while-a-camera-.patch
   0061-software_isp-Judge-the-exposure-with-the-lens-shadin.patch
   0062-software_isp-Focus-through-grain.patch
+  0063-pipeline-simple-Keep-very-large-modes-for-raw-capture.patch
 )
 sha512sums=('a5656356617a01a7e8feb535380869d38b7c58139c7f99385af355629d3e1927bbd8847f7bec755c753c72f6b065df76de53c15f9af2e5901e83e7a144a2ddcd'
             '8b54cbdf6ed767ae8d52a14480a4653f4f3a1c2187c4ccf7ceb65eaa60c819cce514122591d6e0c2dfc39d7482739f8fdd4090dbaf63701445510eefc88fb19f'
@@ -374,7 +377,8 @@ sha512sums=('a5656356617a01a7e8feb535380869d38b7c58139c7f99385af355629d3e1927bbd
             'ccaebc49a7db3c38c3988eecc97abed1a508af5c7f608bca6dd77b4a48330f6c22a0a3c81415d3d0e5f398757eafad5cba7d32d0241003edc67282619e4397ad'
             '7ba951e6faa6d399d7dcfb0ce349005a05d648153c2425ef7fa0fb0cb11672837f2494f9d6be1e56db2065ddc1841755b7e313ae3b74f1c703818c10bb536b4a'
             '92bf71d8a1754464efa7f01c9b8c1377821f18206489ebef24505ed83d260af538415aea3f63392328b1ed5194561d9cda08fd5c13dfbf54f4c8c04470e57732'
-            '4b6daf827b622c3f461cdcfe7ebfbb43b1c3c5be9bf50ad568b0bfdebc024a567018a7a5b6b620b71f7729d4c6cf53861658a58f6ced701bbeb76e60051bd683')
+            '4b6daf827b622c3f461cdcfe7ebfbb43b1c3c5be9bf50ad568b0bfdebc024a567018a7a5b6b620b71f7729d4c6cf53861658a58f6ced701bbeb76e60051bd683'
+            '49e4ed22e9d87f21ea3a7a32c448f60d62eddb1867381f04ce0ff6495c95448059cedd1c4a7d5118c58b5e3c5247f94099bd4d8a7842da51f3a69ce032c57ccc')
 b2sums=('1dbd3f78f8d9a2484331798b18b871d7585b5928988e91d586366049d85e3f126e7cfc58494400e69feeec99a77894252d582f0d8f183508e5d1b8220e70f3d5'
         '4a0e24feed22d32b83b0ec49c9a7616b77deb26cae82c17a38b54a81a0468e982852147bc2d5e3b611ba014ddbd7647acfe2e68591542420da73945ba1c0d6c2'
         'cba8b638543a16bf80c2ae7dc0737f3874476fd1ff694639b459184725848e193518778d0336eef3d55ba4329d9bc63981d0aa8d8d9b5507c9ade4f17f7f407d'
@@ -515,6 +519,7 @@ prepare() {
   patch -Np1 < ../0060-libcamera-Power-the-focus-motor-only-while-a-camera-.patch
   patch -Np1 < ../0061-software_isp-Judge-the-exposure-with-the-lens-shadin.patch
   patch -Np1 < ../0062-software_isp-Focus-through-grain.patch
+  patch -Np1 < ../0063-pipeline-simple-Keep-very-large-modes-for-raw-capture.patch
 
   # add version, so that utils/gen-version.sh may rely on it
   printf "%s\n" "$pkgver" > .tarball-version

@@ -153,6 +153,12 @@ grep -q 'etc/skel/.config/omacam/lenses.toml' PKGBUILD
   _camera_lenses omacam/lenses.toml; cmp omacam/lenses.toml "$t/home/.config/omacam/lenses.toml"
   echo mine >"$t/home/.config/omacam/lenses.toml"
   _camera_lenses omacam/lenses.toml; grep -qx mine "$t/home/.config/omacam/lenses.toml"
+  # an upgrade keeps an edited table and renews one that nobody touched
+  echo old >"$t/old"
+  _camera_lenses_unedited "$t/old"; grep -qx mine "$t/home/.config/omacam/lenses.toml"
+  echo old >"$t/home/.config/omacam/lenses.toml"
+  _camera_lenses_unedited "$t/old"; _camera_lenses omacam/lenses.toml
+  cmp omacam/lenses.toml "$t/home/.config/omacam/lenses.toml"
 )
 grep -q 'size_limit_mb - - - - 128' apollo-udmabuf.conf
 # the time: kept across restarts, and asked for with the USB cable out

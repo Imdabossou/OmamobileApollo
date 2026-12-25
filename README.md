@@ -1,43 +1,55 @@
 # Omamobile for the Xiaomi Mi 10T Pro
 
-**An unofficial port of [Omamobile](https://github.com/omamobile/omamobile) to the
-Xiaomi Mi 10T and Mi 10T Pro (`apollo`, Snapdragon 865).** It is not part of
-the Omamobile project. It is built and tested in a virtual machine, and it has
-not run on a real phone yet: the first install is the next step.
+**An unofficial port of [Omamobile](https://github.com/omamobile/omamobile) (Arch
+Linux ARM, Hyprland and Omarchy) to the Xiaomi Mi 10T and Mi 10T Pro
+(`apollo`, Snapdragon 865).** It is not part of the Omamobile project. It has
+run on a real Mi 10T Pro since 24 December 2026.
+
+> **Don't rely on it for emergency calls.** None has been tried. Keep another
+> phone for that.
 
 ## Where it stands
 
-| | |
-| --- | --- |
-| Kernel | a community SM8250 tree (7.2) with the apollo device tree and 21 patches, ours and from earlier apollo ports (`device/apollo/kernel/`, sources in NOTES) |
-| Image | Arch Linux ARM, Hyprland and Omarchy with Omamobile's phone shell, Mesa's Adreno driver from Arch Linux ARM, built with Omamobile's own tools |
-| Tested | in QEMU with the partitions of Xiaomi's own ROMs (MIUI 14.0.1 and 14.0.4 Global, 14.0.3 EEA): first boot, firmware copy, lock screen, and the switches below as far as they go without the hardware |
-| Not tested | everything the phone's own hardware does: the panel, touch, GPU, Wi-Fi, sound, the bootloader |
+**21 of 30 parts work** on the phone; the others say what is missing. Each row
+links to the notes behind it. Parts with a command in the last column ship
+switched off: run it as root, one per boot, so a fault points at one thing.
 
-The screen, touch, Wi-Fi, Bluetooth, sound, charging and USB networking are on
-from the start (they work on an earlier apollo port; not yet seen here).
-Everything else is written, ships **off**, and is switched on one feature per
-boot on the phone, so a fault points at one thing:
+| Part | Status | Notes | Switch on |
+| --- | --- | --- | --- |
+| Boot | ✅ Works | Kernel 7.2, a community SM8250 tree with the apollo device tree and 36 patches. The phone has one set of boot partitions, so it replaces Android ([notes](device/apollo/NOTES.md#first-time-on-the-phone)) | |
+| Storage | ✅ Works | UFS, behind the read-only partition guard; the Arch root on `userdata` ([notes](device/apollo/NOTES.md#storage-guard)) | |
+| Display | ✅ Works | 1080x2400 at 144 Hz, brightness, the bar laid out around the camera hole ([notes](device/apollo/NOTES.md#screen-scale)) | |
+| GPU | ✅ Works | Adreno 650, with Arch Linux ARM's Mesa | |
+| Touch | ✅ Works | Novatek chip in the panel; double tap wakes a dark screen (from sleep: not tried) ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | |
+| Buttons | ✅ Works | Power; the volume keys are set up, not checked yet | |
+| USB networking | ✅ Works | SSH over the cable to a computer | |
+| Wi-Fi | ✅ Works | About 100 MB/s each way; power saving on, with the chip on the board's own sleep clock ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
+| Wi-Fi hotspot | ❌ Not yet | It starts and guests join, but most get no address ([notes](device/apollo/NOTES.md#wi-fi-hotspot-starts-but-doesnt-work-yet-2026-12-25)) | |
+| Bluetooth | ✅ Works | Low Energy, aptX HD sound and headset calls' LC3-SWB, mSBC and CVSD, measured against a computer; not yet with real headphones ([notes](device/apollo/NOTES.md#bluetooth-on-the-phone-2026-12-25)) | |
+| Battery | ✅ Works | Level, a charge limit in Settings; set to power off cleanly at 3 % (not reached yet) ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
+| Charging | ✅ Works | About 1 A at 5 V ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
+| Fast charging | 🧪 Not tested | 33 W through the charge pump, with a USB-PD PPS charger; never run ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | `apollo-fastcharge enable` |
+| Vibration | ✅ Works | AW8697, for typing and alerts ([notes](device/apollo/NOTES.md#vibration)) | `apollo-vibration enable` |
+| Torch | ✅ Works | The quick settings tile ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-camera enable` |
+| Speakers, microphones | ✅ Works | Both speakers with the phone's own calibration, and the microphones, through PipeWire | |
+| Sensors | ✅ Works | Through the sensor DSP; auto-rotate ([notes](device/apollo/NOTES.md#sleep-on-the-phone-2026-12-24)) | `apollo-sensors enable` |
+| Proximity in calls | 🟡 Partly | There is no chip: ultrasound in the audio DSP. The sensor reports on the phone; not yet tried at the ear in a call ([notes](device/apollo/NOTES.md#proximity-ultrasound-in-the-adsp)) | `apollo-proximity enable` |
+| Fingerprint | ✅ Works | The reader in the power key, with Xiaomi's own software in a small chroot; unlocks the lock screen. Saving a print writes to the storage chip's protected area for good, so it asks first ([notes](device/apollo/NOTES.md#fingerprint-fpc-in-the-power-key-matched-in-the-secure-world)) | `apollo-fingerprint enable` |
+| Cameras | ✅ Works | Wide (autofocus), ultrawide, macro and front, processed on the GPU with colour from the stock tuning. Photos are below stock's; the 108 MP mode isn't used; the camera app has no macro ([notes](device/apollo/NOTES.md#cameras-four-sensors-through-camss)) | `apollo-camera enable` |
+| Video codec | ✅ Works | H.264, HEVC, VP8 and VP9 decoding, H.264 and HEVC encoding; 4K60 HEVC plays. Firefox still decodes in software ([notes](device/apollo/NOTES.md#the-video-codec-2026-12-25)) | |
+| Mobile data | ✅ Works | LTE on Three UK, set up from the SIM ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
+| Calls and texts | 🟡 Partly | A call to voicemail over VoLTE works on the earpiece. Still to test: a call with a person, calls in, the loudspeaker and texts ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
+| GPS | 🧪 Not tested | In the modem, with predicted orbits; no outdoor fix yet ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | the Location tile |
+| NFC | 🧪 Not tested | The driver loads; no tag read yet ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-nfc enable` |
+| USB host, Type-C | 🧪 Not tested | The port's driver runs; no adapter tried yet ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-usbc enable` |
+| IR blaster | 🧪 Not tested | The driver loads; not yet seen to send ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-ir enable` |
+| Sleep | 🟡 Partly | Sleeps and wakes, also with the modem on and data back after it. The battery's use asleep isn't measured, the chip's deepest states are never reached, and a call waking it isn't tested ([notes](device/apollo/NOTES.md#sleep-on-the-phone-2026-12-24)) | `omarchy-toggle omamobile-sleep on` |
+| Clock | ✅ Works | Kept across restarts | |
+| Restart on a hang | ✅ Works | The hardware watchdog, with the crash log kept ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-watchdog enable` |
 
-| Feature | Switch |
-| --- | --- |
-| Calls, texts, mobile data, VoLTE, call audio | `apollo-modem enable` (after a checked backup of the modem's partitions) |
-| GPS, with assistance data | the Location tile, or `omamobile-gnss on` |
-| Proximity in calls (ultrasound in the audio DSP, there is no chip) | `apollo-proximity enable` |
-| Fingerprint reader in the power key | `apollo-fingerprint enable` |
-| Cameras (four sensors, colour from the stock tuning) | `apollo-camera enable` |
-| Sensors, auto-rotate (through the sensor DSP) | `apollo-sensors enable` |
-| Vibration | `apollo-vibration enable` |
-| NFC (a try) | `apollo-nfc enable` |
-| USB host and the Type-C port | `apollo-usbc enable` |
-| 33 W fast charging | `apollo-fastcharge enable` (needs the Type-C port) |
-| IR blaster | `apollo-ir enable` |
-| Restart on a hang | `apollo-watchdog enable` |
-| Clock across restarts | `systemctl enable apollo-rtc` |
-
-The screen runs at 144 Hz. What each piece is, where it came from and what is
-still unknown: [`device/apollo/NOTES.md`](device/apollo/NOTES.md); the
-device package: [`packages/omamobile-device-apollo/`](packages/omamobile-device-apollo).
+What each piece is, where it came from and what is still unknown:
+[`device/apollo/NOTES.md`](device/apollo/NOTES.md); the device package:
+[`packages/omamobile-device-apollo/`](packages/omamobile-device-apollo).
 
 ## Install
 
@@ -59,7 +71,7 @@ on the phone" and "Gates"). In short:
 ## Upstream
 
 This is a fork for now; the aim is to offer it to Omamobile, which allows
-phones without A/B slots, once it runs on the phone (NOTES, "Before offering
+phones without A/B slots, now that it runs on the phone (NOTES, "Before offering
 this to Omamobile"). Omamobile's changes are merged before every image build.
 Everything outside `device/apollo/`, `packages/omamobile-device-apollo/` and
 our packages (`modemmanager`, `msm-modem-uim-selection`, `81voltd`,

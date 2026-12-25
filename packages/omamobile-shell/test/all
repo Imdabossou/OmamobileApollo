@@ -166,7 +166,7 @@ grep -c 'Keys.onEscapePressed: root.backOneLevel()' plugins/omamobile.home/Home.
 bash -n bin/omamobile-home || fail "omamobile-home parses"
 # Home pill: a 44 px strip and a pill with an outline.
 l=plugins/omamobile.launcher/Launcher.qml
-grep -c 'readonly property int stripHeight: touch' "$l" >/dev/null || fail "the home pill's strip is a touch target tall"
+grep -cF 'readonly property int stripHeight: StatusModel.wholePixels(touch,' "$l" >/dev/null || fail "the home pill's strip is a touch target tall"
 grep -c 'border.color: Qt.rgba(0, 0, 0, 0.55)' "$l" >/dev/null || fail "the home pill has a dark outline"
 # One strip over an app and under the keyboard (Android's gesture bar): on
 # the Bottom layer, reserving its height, so windows end above it and

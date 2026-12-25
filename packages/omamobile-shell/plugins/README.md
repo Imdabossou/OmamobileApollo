@@ -49,7 +49,8 @@ The phone has no touch lock yet (below), so idle stays off for now.
 ## omamobile.bar
 
 A full bar that replaces `omarchy.bar`. It is 44 px tall (or the theme's bar
-size if larger), anchored to the top, and reserves its height so windows tile
+size if larger, and up to the next height that ends on a whole pixel at the
+screen's scale: 45 at 2.4), anchored to the top, and reserves its height so windows tile
 below it. Left: the clock, then the unread notification count (when there
 is one). Right: do-not-disturb (when on), Bluetooth (when on), cellular
 signal (when a modem exists), Wi-Fi or Ethernet, battery glyph and

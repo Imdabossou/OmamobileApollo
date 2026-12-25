@@ -3,6 +3,7 @@ import QtQuick
 import Qt.labs.folderlistmodel
 import Quickshell
 import Quickshell.Bluetooth
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Networking
 import Quickshell.Services.UPower
@@ -43,8 +44,11 @@ Item {
   readonly property bool vertical: false
   readonly property string fontFamily: Style.font.family
   // A phone status bar is a touch target, and the Pixel's camera cutout sits
-  // in it, so it is never thinner than 44 logical px.
-  readonly property int barSize: Math.max(44, Style.bar.sizeHorizontal)
+  // in it, so it is never thinner than 44 logical px. Its lower edge is on a
+  // whole pixel (StatusModel.wholePixels).
+  readonly property var phoneMonitor: Quickshell.screens.length > 0 ? Hyprland.monitorFor(Quickshell.screens[0]) : null
+  readonly property int barSize: StatusModel.wholePixels(Math.max(44, Style.bar.sizeHorizontal),
+    phoneMonitor ? phoneMonitor.scale : 0)
 
   readonly property color foreground: Commons.Color.bar.text
   readonly property color background: Commons.Color.bar.background

@@ -53,7 +53,7 @@ def window_content(namespace):
         if depth == 0:
             return window[k + 1:j]
 
-strip_height = re.search(r"readonly property int stripHeight: (\w+)", src).group(1)
+strip_height = re.search(r"readonly property int stripHeight: StatusModel\.wholePixels\((\w+),", src).group(1)
 
 # What each bottom window reserves, from its own visible, exclusionMode and
 # implicitHeight lines: visible and Auto, its height; otherwise nothing.

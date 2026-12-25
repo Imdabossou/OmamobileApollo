@@ -248,6 +248,17 @@ function parseCutout(text) {
   return out
 }
 
+// The next logical size that ends on a whole pixel at this scale. At 2.4 a
+// 44 px bar ends 0.6 into a pixel row, and when the app below repaints a
+// part of itself that row is left to the wallpaper: a thin line between the
+// two. A scale with no such size close by keeps the one asked for.
+function wholePixels(size, scale) {
+  if (!(scale > 0)) return size
+  for (var n = size; n <= size + 8; n++)
+    if (Math.abs(n * scale - Math.round(n * scale)) < 0.02) return n
+  return size
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     findDevice: findDevice, connectedNetwork: connectedNetwork, wifiIcon: wifiIcon, networkIcon: networkIcon,
@@ -257,6 +268,6 @@ if (typeof module !== "undefined") {
     batteryPowerShown: batteryPowerShown, batteryWatts: batteryWatts, addWatts: addWatts, wattsText: wattsText,
     BATTERY_STYLES: BATTERY_STYLES, STATUS_ICONS: STATUS_ICONS,
     stampOf: stampOf, parseStamp: parseStamp, unreadCount: unreadCount, unreadStored: unreadStored,
-    parseCutout: parseCutout
+    parseCutout: parseCutout, wholePixels: wholePixels
   }
 }

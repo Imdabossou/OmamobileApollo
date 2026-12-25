@@ -1720,7 +1720,6 @@
 	};
 };
 
-/* The rear flash LED, on the second channel (the vendor tree counts from 0) */
 /* The notification light, beside the earpiece; the chip's red and green aren't fitted */
 &pm8150l_lpg {
 	status = "okay";
@@ -1732,6 +1731,7 @@
 	};
 };
 
+/* The rear flash LED, on the second channel (the vendor tree counts from 0) */
 &pm8150l_flash {
 	status = "okay";
 

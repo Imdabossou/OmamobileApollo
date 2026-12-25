@@ -8,6 +8,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import qs.services as OmarchyServices
+import "../omamobile.bar/StatusModel.js" as StatusModel
 import "LauncherModel.js" as LauncherModel
 import "Readable.js" as Readable
 import "DrawerLink.js" as DrawerLink
@@ -664,8 +665,10 @@ Item {
 
   // The strip: a full touch target tall (TOUCH-PLAN 2.5), and no taller,
   // for the swipe, the double tap and the hold. That is all an app
-  // gives up, over it and under the keyboard alike.
-  readonly property int stripHeight: touch
+  // gives up, over it and under the keyboard alike. Like the bar, it ends on
+  // a whole pixel.
+  readonly property var phoneMonitor: Quickshell.screens.length > 0 ? Hyprland.monitorFor(Quickshell.screens[0]) : null
+  readonly property int stripHeight: StatusModel.wholePixels(touch, phoneMonitor ? phoneMonitor.scale : 0)
 
   // Not under the lock screen's keyboard: the strip isn't drawn over the
   // lock, but its reserved height would still lift the keyboard and leave a

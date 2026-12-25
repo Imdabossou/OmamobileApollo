@@ -15,6 +15,10 @@ hl.window_rule({ match = { class = "^org.omarchy.screensaver$" }, fullscreen = t
 -- Edge to edge (TOUCH-PLAN 2.2): Omarchy's gaps (5 and 10) and 2 px border
 -- cost about 24 px of a 480 px wide screen, so none on the phone.
 hl.config({ general = { gaps_in = 0, gaps_out = 0, border_size = 0 } })
+-- ...and square corners for the windows that fill it: a theme's rounding
+-- (Solitude's 6) lets the wallpaper through at each corner. Dialogs, which
+-- don't fill the screen, keep the theme's.
+hl.window_rule({ match = { fullscreen = true }, rounding = 0 })
 -- ...and every window fully opaque: at Omarchy's 0.985/0.96 the home
 -- screen's widgets (a layer below) showed through apps. Dropping the tag
 -- stops Omarchy's default-opacity rule; the explicit 1 1 also covers the

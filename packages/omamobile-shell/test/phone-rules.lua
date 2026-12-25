@@ -107,6 +107,7 @@ end
 
 local g = config.general or {}
 check(g.gaps_in == 0 and g.gaps_out == 0 and g.border_size == 0, "no gaps and no border")
+check(effect({ fullscreen = true }, "rounding") == 0, "windows that fill the screen have square corners")
 local all = { class = ".*" }
 check(effect(all, "opacity") == "1 1", "every window is fully opaque")
 check(effect(all, "tag") ~= nil and effect(all, "tag"):find("-default-opacity", 1, true) ~= nil,

@@ -7,6 +7,13 @@ const path = require("path")
 const M = require(path.join(__dirname, "../plugins/omamobile.bar/StatusModel.js"))
 const cp = (c) => String.fromCodePoint(c)
 
+// The bar's lower edge is on a whole pixel, or a line of wallpaper shows.
+assert.strictEqual(M.wholePixels(44, 2.4), 45)
+assert.strictEqual(M.wholePixels(44, 2.4000000953674316), 45)
+for (const scale of [1, 2, 2.5, 3.5]) assert.strictEqual(M.wholePixels(44, scale), 44)
+assert.strictEqual(M.wholePixels(44, 2.625), 48)
+for (const scale of [0, undefined, NaN, 2.0083]) assert.strictEqual(M.wholePixels(44, scale), 44)
+
 assert.strictEqual(M.cellGlyph(null), "", "no watcher, no icon")
 assert.strictEqual(M.cellGlyph(M.parseCell('{"modem":false,"state":"none"}')), "", "no modem, no icon")
 const c = (o) => Object.assign({ modem: true, state: "registered", strength: -1, tech: "LTE", roaming: false }, o)

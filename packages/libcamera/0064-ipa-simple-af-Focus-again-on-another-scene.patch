@@ -1,0 +1,173 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 16:35:00 +0000
+Subject: [PATCH] ipa: simple: af: Focus again on another scene
+
+Continuous autofocus scanned again only once the picture had become less
+sharp than 60% of its value at the lock, and then looked around the
+lens's position first, taking whatever peak that range had. Pointed from a
+table at a bottle close by, the Mi 10T Pro settled at 763 of 4095 for a
+sharpness of 6.9 million; a tap found 24 million at 3142. From then on the
+poor lock was the reference, and nothing started another scan.
+
+A local scan that doesn't come to 60% of the last lock's sharpness now
+goes on to the whole range. A scan of the whole range also starts when the
+focus window's light, exposure taken out, has changed by 1.4 times since
+the last scan, or the picture is 1.7 times as sharp as at the lock, for 15
+frames in which the camera isn't being turned.
+---
+diff --git a/src/ipa/simple/algorithms/af.cpp b/src/ipa/simple/algorithms/af.cpp
+index 3656524..5803fda 100644
+--- a/src/ipa/simple/algorithms/af.cpp
++++ b/src/ipa/simple/algorithms/af.cpp
+@@ -42,6 +42,18 @@ static constexpr unsigned int kContinuousMonitorDelaySamples = 15;
+ static constexpr unsigned int kSharpnessSmoothing = 8;
+ static constexpr uint64_t kRescanPercent = 60;
+ static constexpr unsigned int kRescanSamples = 15;
++/*
++ * The camera pointed at something else need not look less sharp: a blurred
++ * view of a detailed subject beats a sharp one of a plain subject. Scan the
++ * whole range too when the scene in the focus window became this many percent
++ * brighter or darker (by its light, whatever the exposure) than at the last
++ * scan, or that much sharper than at the lock. Frames that differ from the
++ * smoothed light by more than kMovingPercent don't count: the camera is still
++ * being turned.
++ */
++static constexpr float kSceneLightRatio = 1.4f;
++static constexpr uint64_t kSceneSharperPercent = 170;
++static constexpr float kMovingPercent = 10.0f;
+ /*
+  * Frames still in flight when the lens moves were exposed at the old position:
+  * up to four requests can be queued at the device, and the lens needs time to
+@@ -134,6 +146,8 @@ int Af::configure(IPAContext &context, const IPAConfigInfo &configInfo)
+ 	af.scanning = false;
+ 	af.pendingScan = true;
+ 	af.pendingSamples = 0;
++	smoothedLight_ = 0.0f;
++	sceneSamples_ = 0;
+ 
+ 	LOG(IPASoftAf, Info)
+ 		<< "Focus range " << context.configuration.focus.min << "-"
+@@ -151,6 +165,10 @@ void Af::startScan(IPAContext &context)
+ 
+ 	auto &af = context.activeState.af;
+ 
++	/* From here on, not from the lock: the view may change during a scan. */
++	scannedLight_ = smoothedLight_;
++	sceneSamples_ = 0;
++
+ 	/*
+ 	 * Continuous focus that lost its subject looks around where the lens
+ 	 * is first (a subject that moved a little), and scans the whole
+@@ -366,11 +384,15 @@ void Af::processScan(IPAContext &context, uint64_t sharpness)
+ 		return;
+ 	}
+ 
+-	/* A local scan whose best is at its edge: the subject went further. */
++	/*
++	 * A local scan whose best is at its edge, or far from as sharp as the
++	 * last lock: the subject went further, or it is another one.
++	 */
+ 	if (localScan_ &&
+ 	    ((af.bestPosition == af.scanStart && af.scanStart > focus.min) ||
+-	     (af.bestPosition == af.scanEnd && af.scanEnd < focus.max))) {
+-		LOG(IPASoftAf, Debug) << "Local scan peaked at its edge, scanning the range";
++	     (af.bestPosition == af.scanEnd && af.scanEnd < focus.max) ||
++	     af.bestSharpness * 100 < af.lockedSharpness * kRescanPercent)) {
++		LOG(IPASoftAf, Debug) << "Local scan found no peak, scanning the range";
+ 		localScan_ = false;
+ 		startScan(context);
+ 		return;
+@@ -406,6 +428,45 @@ int32_t Af::peakPosition(const IPAContext &context, const Samples &samples,
+ 			  context.configuration.focus.max);
+ }
+ 
++/* The light of the focus window's scene: its green over the exposure. */
++float Af::sceneLight(const IPAFrameContext &frameContext, const SwIspStats *stats)
++{
++	const double exposure = frameContext.sensor.exposure * frameContext.sensor.gain;
++	if (exposure <= 0.0 || !stats->focusGreen)
++		return smoothedLight_;
++
++	const float light = static_cast<float>(stats->focusGreen / exposure);
++	smoothedLight_ = smoothedLight_ > 0.0f
++		? (smoothedLight_ * (kSharpnessSmoothing - 1) + light) / kSharpnessSmoothing
++		: light;
++	return light;
++}
++
++bool Af::sceneChanged(const IPAContext &context, float light)
++{
++	const auto &af = context.activeState.af;
++
++	if (scannedLight_ <= 0.0f || smoothedLight_ <= 0.0f)
++		return false;
++
++	const bool lighter = smoothedLight_ > scannedLight_ * kSceneLightRatio;
++	const bool darker = smoothedLight_ * kSceneLightRatio < scannedLight_;
++	const bool sharper = af.smoothedSharpness * 100 >
++			     af.lockedSharpness * kSceneSharperPercent;
++	if (!lighter && !darker && !sharper) {
++		sceneSamples_ = 0;
++		return false;
++	}
++
++	if (std::abs(light - smoothedLight_) * 100.0f < smoothedLight_ * kMovingPercent)
++		++sceneSamples_;
++	if (sceneSamples_ < kRescanSamples)
++		return false;
++
++	sceneSamples_ = 0;
++	return true;
++}
++
+ float Af::normalizedPosition(const IPAContext &context) const
+ {
+ 	const auto &focus = context.configuration.focus;
+@@ -451,6 +512,7 @@ void Af::process(IPAContext &context,
+ 			startScan(context);
+ 
+ 		const uint64_t sharpness = stats->sharpness;
++		const float light = sceneLight(frameContext, stats);
+ 
+ 		if (af.scanning) {
+ 			processScan(context, sharpness);
+@@ -480,6 +542,12 @@ void Af::process(IPAContext &context,
+ 				}
+ 			} else {
+ 				af.lowSharpnessSamples = 0;
++				if (sceneChanged(context, light)) {
++					LOG(IPASoftAf, Debug) << "Another scene";
++					af.pendingScan = true;
++					localNext_ = false;
++					af.state = controls::AfStateScanning;
++				}
+ 			}
+ 		} else {
+ 			af.lowSharpnessSamples = 0;
+diff --git a/src/ipa/simple/algorithms/af.h b/src/ipa/simple/algorithms/af.h
+index b96e985..d52c5ec 100644
+--- a/src/ipa/simple/algorithms/af.h
++++ b/src/ipa/simple/algorithms/af.h
+@@ -37,6 +37,8 @@ private:
+ 	void startFineScan(IPAContext &context, int32_t centre, int32_t radius);
+ 	void finishScan(IPAContext &context);
+ 	void processScan(IPAContext &context, uint64_t sharpness);
++	float sceneLight(const IPAFrameContext &frameContext, const SwIspStats *stats);
++	bool sceneChanged(const IPAContext &context, float light);
+ 	float normalizedPosition(const IPAContext &context) const;
+ 	int32_t peakPosition(const IPAContext &context, const Samples &samples,
+ 			     int32_t best, int32_t step) const;
+@@ -51,6 +53,12 @@ private:
+ 	/* The scan under way is such a local one */
+ 	bool localScan_ = false;
+ 
++	/* The scene's light over some frames, and what it was at the last scan */
++	float smoothedLight_ = 0.0f;
++	float scannedLight_ = 0.0f;
++	/* Steady frames since the scene changed from the last scan's */
++	unsigned int sceneSamples_ = 0;
++
+ 	/* The focus window's generation the sharpness was last measured in */
+ 	unsigned int windowGeneration_ = 0;
+ 

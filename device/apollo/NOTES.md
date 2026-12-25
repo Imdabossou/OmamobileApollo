@@ -457,6 +457,12 @@ one tap, 0 on the next). Patch 0062 also compares averages of 4x4 samples;
 with it three close-ups in the same room came out in focus. To see a scan:
 `LIBCAMERA_LOG_LEVELS=IPASoftAf:0 LIBCAMERA_LOG_FILE=/tmp/af.log omacam`.
 
+Without a tap the lens often stayed where it was when the phone turned to
+something else (reported by the owner; seen in the same log). Patch 0064: a scan
+near the last position has to find a peak worth having, and a change of the
+scene's light starts one over the whole range. Tried with the torch: on, off and
+a steady view between give one scan each and none.
+
 ### The 108 megapixel mode (2026-12-25)
 
 The stock full mode (12032x9024) streams: kernel patch 0040 adds it, offered

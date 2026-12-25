@@ -78,6 +78,7 @@ in the table. See `device/cheetah/CAMERA-PLAN.md`, section 5.2.
 | `0061-software_isp-Judge-the-exposure-with-the-lens-shadin.patch` | The luminance histograms count each sample as bright as the lens shading correction makes it. On the Mi 10T Pro's main lens (4.5x in the corners) photos came out a stop or more too bright |
 | `0062-software_isp-Focus-through-grain.patch` | The autofocus also compares averages of 4x4 samples, which grain hardly moves: in a dim room it settled wherever the grain read highest |
 | `0063-pipeline-simple-Keep-very-large-modes-for-raw-capture.patch` | A sensor's full mode (the Mi 10T Pro's 108 MP) is offered to raw streams only: other apps took it for their default size and got wrong colours at 434 MB a frame |
+| `0064-ipa-simple-af-Focus-again-on-another-scene.patch` | Continuous autofocus scans again when the camera is pointed at something else, and doesn't settle for a weak peak near where the lens was |
 | `libcamera-fix-python3.14-macro-redefinition.patch` | Arch's patch, unchanged (sha512 `8b54cbdf…`) |
 | `.SRCINFO` | `makepkg --printsrcinfo` output |
 

@@ -327,6 +327,11 @@ ultra-wide); this port moves it to the 7.2 tree:
   colour pattern (step 4 below). The camera's number in `cam -l` changes from
   boot to boot: name it by its path;
 - the DT section "Cameras", the camera options in `kernel/apollo.config`;
+- patch 0032 (ours): the wide's focus motor (AK7375) lost autofocus until a
+  restart after one unanswered write, stayed powered after each wake from
+  sleep, and refused the first position after each start. WirePlumber's
+  camera monitor still keeps both focus motors open, so powered (little:
+  not measured), while the phone is awake;
 - libcamera patch 0058: sensor helpers, properties and tuning for the four
   sensors (simple pipeline, software ISP, contrast autofocus on the wide and
   macro); `LIBCAMERA_SOFTISP_MODE=cpu`, because the GPU debayer hung the
@@ -518,7 +523,16 @@ loaded profiles and the active one; if Three UK's isn't active,
   the kernel's alarmtimer, which counts from the RTC's own reading, so the
   RTC's wrong time (it can't be set, `apollo-rtc`) doesn't matter.
 - **Backlight**: the user may switch it off (`bl_power`, udev rule 20), as
-  Omarchy's display off and the sleep path expect. Wi-Fi power save is on.
+  Omarchy's display off and the sleep path expect.
+- **Wi-Fi power save** is on, and needs patch 0033 with the wifi node's
+  `qcom,external-sleep-clock`. ath11k has every QCA6390 time its sleep with
+  the chip's own clock, as laptops must; here that one is so far off that the
+  chip misses its beacons: every broadcast lost (ARP too: the phone fell off
+  the network), packets to the phone 0.7 s late on average and 1.6 s at worst.
+  On the PMIC's 32 kHz clock: 36 broadcasts of 36, 105 ms on average, 210 ms
+  at worst, which is the router's DTIM of 2 (2026-12-25). What the phone starts
+  itself was never slow (12 ms more on the first packet). `iw dev wlp1s0
+  get power_save`; a conf.d file with `wifi.powersave=2` turns it off.
 
 On the phone, in this order (each with the modem on unless said):
 1. `rtcwake -m freeze -s 20` with the modem off, then on: the phone comes

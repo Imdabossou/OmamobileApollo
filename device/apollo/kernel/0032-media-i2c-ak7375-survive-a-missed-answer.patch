@@ -1,0 +1,67 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 01:20:00 +0000
+Subject: [PATCH] media: i2c: ak7375: survive a missed answer, stay off after
+ sleep
+
+Four faults seen on apollo's wide camera:
+
+- one unanswered write while resuming left a runtime PM error behind, and
+  every later open failed with -EINVAL until the driver was bound again:
+  the camera had no autofocus until the next restart. Try a few times, and
+  report -EAGAIN, which runtime PM doesn't keep;
+- the same path left the regulators on;
+- system sleep used the runtime callbacks directly, so every wake powered
+  the lens, in use or not, and nothing turned it off again. Use the force
+  helpers, which leave an idle lens alone;
+- the first position after leaving standby was refused (-ENXIO) each time:
+  the chip needs a moment first.
+---
+--- a/drivers/media/i2c/ak7375.c
++++ b/drivers/media/i2c/ak7375.c
+@@ -292,7 +292,7 @@
+ 	struct v4l2_subdev *sd = dev_get_drvdata(dev);
+ 	struct ak7375_device *ak7375_dev = sd_to_ak7375_vcm(sd);
+ 	const struct ak73xx_chipdef *cdef = ak7375_dev->cdef;
+-	int ret, val;
++	int ret, val, tries = 5;
+ 
+ 	if (ak7375_dev->active)
+ 		return 0;
+@@ -305,13 +305,24 @@
+ 	/* Wait for vcm to become ready */
+ 	usleep_range(cdef->power_delay_us, cdef->power_delay_us + 500);
+ 
+-	ret = ak7375_i2c_write(ak7375_dev, cdef->reg_cont,
+-			       cdef->mode_active, 1);
++	/* The module may need longer, or its bus be busy coming up */
++	while ((ret = ak7375_i2c_write(ak7375_dev, cdef->reg_cont,
++				       cdef->mode_active, 1)) && --tries)
++		usleep_range(cdef->power_delay_us, cdef->power_delay_us + 500);
+ 	if (ret) {
+ 		dev_err(dev, "%s I2C failure: %d\n", __func__, ret);
+-		return ret;
++		regulator_bulk_disable(ARRAY_SIZE(ak7375_supply_names),
++				       ak7375_dev->supplies);
++		/*
++		 * Any other error sticks: runtime PM would refuse every later
++		 * open until the driver is bound again.
++		 */
++		return -EAGAIN;
+ 	}
+ 
++	/* It takes no position for a moment after leaving standby */
++	usleep_range(cdef->ctrl_delay_us, cdef->ctrl_delay_us + 500);
++
+ 	for (val = ak7375_dev->focus->val % cdef->ctrl_steps;
+ 	     val <= ak7375_dev->focus->val;
+ 	     val += cdef->ctrl_steps) {
+@@ -336,7 +347,8 @@
+ MODULE_DEVICE_TABLE(of, ak7375_of_table);
+ 
+ static const struct dev_pm_ops ak7375_pm_ops = {
+-	SET_SYSTEM_SLEEP_PM_OPS(ak7375_vcm_suspend, ak7375_vcm_resume)
++	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
++				pm_runtime_force_resume)
+ 	SET_RUNTIME_PM_OPS(ak7375_vcm_suspend, ak7375_vcm_resume, NULL)
+ };
+ 

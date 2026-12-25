@@ -1,0 +1,29 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 01:30:00 +0000
+Subject: [PATCH] wifi: ath11k: use the platform's sleep clock where there is
+ one
+
+The driver asks every QCA6390 to time its sleep with its internal clock,
+as on laptops, which have no other. A Qualcomm phone feeds the chip the
+PMIC's 32 kHz clock. On apollo the internal one is so far off that with
+power save on the chip misses its beacons: it lost every broadcast (ARP
+requests too, so the phone fell off the network) and packets to it waited
+0.7 s on average, 1.6 s at worst.
+
+Let the device tree say that the clock is wired: qcom,external-sleep-clock
+on the wifi node. On apollo, power save on, DTIM 2: 36 broadcasts of 36,
+105 ms on average, 210 ms at worst.
+---
+--- a/drivers/net/wireless/ath/ath11k/qmi.c
++++ b/drivers/net/wireless/ath/ath11k/qmi.c
+@@ -1739,7 +1739,9 @@
+ 	req.cal_done_valid = 1;
+ 	req.cal_done = ab->qmi.cal_done;
+ 
+-	if (ab->hw_params.internal_sleep_clock) {
++	/* A phone wires the platform's 32 kHz clock to the chip and says so */
++	if (ab->hw_params.internal_sleep_clock &&
++	    !of_property_read_bool(ab->dev->of_node, "qcom,external-sleep-clock")) {
+ 		req.nm_modem_valid = 1;
+ 
+ 		/* Notify firmware that this is non-qualcomm platform. */

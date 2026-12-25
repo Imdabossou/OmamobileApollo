@@ -23,6 +23,10 @@ on the AoC phones), the first touch on a dark screen claims it, and a double
 tap while it reads near is ignored. The sensor runs only from that touch
 until RELEASE_AFTER of no touches. Without the service or the sensor
 nothing changes.
+
+Settings' Display page turns the wake off: while the file
+~/.local/state/omarchy/toggles/omamobile-no-double-tap exists, a double tap
+does nothing and claims no sensor. The lock of a screen gone dark stays.
 """
 
 import fcntl
@@ -209,6 +213,12 @@ class Proximity:
             pass
 
 
+def wanted():
+    """Whether a double tap wakes the phone: yes, unless switched off."""
+    state = os.path.expanduser("~/.local/state/omarchy/toggles")
+    return not os.path.exists(os.path.join(state, "omamobile-no-double-tap"))
+
+
 def wake():
     subprocess.run(["omamobile-keys", "double-tap"], check=False)
 
@@ -269,9 +279,9 @@ def watch(fd, prox):
                 sec, usec, type_, code, value = EVENT.unpack_from(data, i)
                 if (type_, code) in ((EV_KEY, BTN_TOUCH), (EV_MSC, MSC_GESTURE)) and value == 1:
                     last_touch = time.monotonic()
-                    if prox.claimed_at is None and screen_dark(paths=dpms_paths):
+                    if prox.claimed_at is None and screen_dark(paths=dpms_paths) and wanted():
                         prox.claim()
-                if taps.feed(sec + usec / 1e6, type_, code, value):
+                if taps.feed(sec + usec / 1e6, type_, code, value) and wanted():
                     if prox.near():
                         print("omamobile-doubletap: proximity near, double tap ignored", flush=True)
                     else:

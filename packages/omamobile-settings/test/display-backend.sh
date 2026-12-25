@@ -11,6 +11,7 @@ cat > "$fake" <<'EOT'
 EOT
 sed "s|^fake=.*|fake=$fake|" "$src/backends/display.sh" > "$tmp/display.sh"
 grep -q "^fake=$fake" "$tmp/display.sh"
+export HOME=$tmp/home
 run() { bash "$tmp/display.sh" "$@" || true; }
 eq() { [[ $1 == "$2" ]] || { echo "FAIL: got $1, want $2" >&2; exit 1; }; }
 
@@ -44,4 +45,14 @@ eq "$(run get)" '{"brightness":50,"refresh":120,"rates":[60,120]}'
 # the monitor query failing leaves the brightness working
 sed -i '2s/.*/not json/' "$fake"
 eq "$(run get)" '{"brightness":50,"refresh":-1,"rates":[]}'
+# double tap to wake: shown only where its watcher runs, on until the toggle file is made
+eq "$(run set doubletap off)" '{"error":"double tap to wake is not running"}'
+echo doubletap >> "$fake"
+t=$HOME/.local/state/omarchy/toggles/omamobile-no-double-tap
+eq "$(run get)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":true}'
+eq "$(run set doubletap off)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":false}'
+[[ -e $t ]] || { echo "FAIL: no toggle file" >&2; exit 1; }
+eq "$(run set doubletap maybe)" '{"error":"bad value"}'
+eq "$(run set doubletap on)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":true}'
+[[ ! -e $t ]] || { echo "FAIL: the toggle file is still there" >&2; exit 1; }
 echo "display backend: ok"

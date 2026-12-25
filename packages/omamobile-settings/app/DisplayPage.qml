@@ -8,6 +8,7 @@ ColumnLayout {
     property int brightness: -1
     property int refresh: -1
     property var rates: []
+    property string doubleTap: ""     // "on", "off", or "" where the phone can't do it
     property string status: qsTr("Reading the display...")
     property bool busy: true
     property int reqId: -1
@@ -17,6 +18,7 @@ ColumnLayout {
         if (r.error) { status = r.error; return }
         if (r.brightness === undefined || r.refresh === undefined) { status = qsTr("The display backend gave no values."); return }
         brightness = r.brightness; refresh = r.refresh; rates = r.rates || []
+        doubleTap = typeof r.doubletap === "boolean" ? (r.doubletap ? "on" : "off") : ""
         status = rates.length > 1 ? qsTr("Tap a value; it applies at once. The refresh rate lasts until the phone is turned or the session restarts.")
                                   : qsTr("Tap a value; it applies at once.")
     }
@@ -47,6 +49,22 @@ ColumnLayout {
                 required property int modelData
                 text: modelData + " Hz"; highlighted: page.refresh === modelData; enabled: !page.busy
                 onClicked: { page.busy = true; page.reqId = actions.run("display", ["set", "refresh", String(modelData)]) }
+            }
+        }
+    }
+    SettingsLabel {
+        visible: page.doubleTap !== ""
+        text: qsTr("Double tap to wake"); font.weight: Font.DemiBold; color: backend.foreground; Layout.fillWidth: true; Layout.topMargin: 8
+    }
+    Flow {
+        visible: page.doubleTap !== ""
+        Layout.fillWidth: true; spacing: 8
+        Repeater {
+            model: [{ v: "on", t: qsTr("On") }, { v: "off", t: qsTr("Off") }]
+            delegate: SettingsButton {
+                required property var modelData
+                text: modelData.t; highlighted: page.doubleTap === modelData.v; enabled: !page.busy
+                onClicked: if (page.doubleTap !== modelData.v) { page.busy = true; page.reqId = actions.run("display", ["set", "doubletap", modelData.v]) }
             }
         }
     }

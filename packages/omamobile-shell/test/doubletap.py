@@ -113,6 +113,17 @@ class FakeProximity(dt.Proximity):
         return {"HasProximity": self.has, "ProximityNear": self.is_near}[prop]
 
 
+with tempfile.TemporaryDirectory() as home:
+    was, os.environ["HOME"] = os.environ.get("HOME"), home
+    check("a double tap wakes unless switched off", dt.wanted())
+    os.makedirs(home + "/.local/state/omarchy/toggles")
+    open(home + "/.local/state/omarchy/toggles/omamobile-no-double-tap", "w").close()
+    check("Settings' switch turns it off", not dt.wanted())
+    if was is None:
+        del os.environ["HOME"]
+    else:
+        os.environ["HOME"] = was
+
 dt.FRESH = 0   # no wait for the first reading in the tests
 p = FakeProximity(near=True)
 p.claim()

@@ -3,17 +3,21 @@
 # Display settings for the Settings app: brightness (the backlight, through brightnessctl, on the device
 # omarchy-hw-display names like the shell does) and the refresh rate (applied live through
 # `hyprctl eval hl.monitor{...}` with the monitor's own name, size, position, scale and transform).
+# Double tap to wake: omamobile-shell's omamobile-doubletap wakes the phone unless the toggle file
+# ~/.local/state/omarchy/toggles/omamobile-no-double-tap exists. "doubletap" is left out where that watcher isn't running
+# (a phone whose touchscreen is off with the panel).
 # Prints one line of JSON.
-#   display.sh get                 {"brightness":50,"refresh":120,"rates":[60,120]}
+#   display.sh get                 {"brightness":50,"refresh":120,"rates":[60,120],"doubletap":true}
 #   display.sh set brightness N    N is 10, 25, 50, 75 or 100 (never below 10, so the screen cannot go black)
 #   display.sh set refresh N       N must be one of the rates the monitor lists at its current size
+#   display.sh set doubletap on|off
 # The rates are the monitor's own availableModes at its current width and height. The change is live only: turning the phone
 # (omamobile-sensors' auto-rotate applies the monitor's preferred mode again each time), a restart of the
 # session or a reload of Hyprland's config sets the configured mode again. The monitor is the
 # built-in panel (DSI-* or eDP-*), else the only one, else the focused one. Without a monitor the brightness
 # still works and "refresh" reads -1 with no rates.
 # The test runs a copy of this script with `fake` set to a file holding the brightness (a number) and the monitor
-# JSON (two lines): no tool is run then. Nothing in the environment sets it.
+# JSON (two lines), and "doubletap" on a third if its watcher runs: no tool is run then. Nothing in the environment sets it.
 set -euo pipefail
 set +x
 verb=${1:-}; key=${2:-}; value=${3:-}
@@ -74,7 +78,16 @@ read_all() {
     name=""; refresh=-1; rates=""
   fi
 }
-out() { printf '{"brightness":%s,"refresh":%s,"rates":[%s]}\n' "$bright" "$refresh" "$rates"; }
+dtfile=$HOME/.local/state/omarchy/toggles/omamobile-no-double-tap
+dt_available() {
+  if [[ -n $fake ]]; then [[ $(sed -n 3p "$fake") == doubletap ]]
+  else timeout 3 systemctl --user is-active -q omamobile-doubletap.service 2>/dev/null; fi
+}
+out() {
+  local dt=''
+  if dt_available; then if [[ -e $dtfile ]]; then dt=',"doubletap":false'; else dt=',"doubletap":true'; fi; fi
+  printf '{"brightness":%s,"refresh":%s,"rates":[%s]%s}\n' "$bright" "$refresh" "$rates" "$dt"
+}
 
 case $verb in
 get)
@@ -99,6 +112,13 @@ set)
       else
         refresh=$value
       fi ;;
+    doubletap)
+      dt_available || fail "double tap to wake is not running"
+      case $value in
+        on) rm -f "$dtfile" || fail "the setting could not be saved" ;;
+        off) mkdir -p "${dtfile%/*}" && : > "$dtfile" || fail "the setting could not be saved" ;;
+        *) fail "bad value" ;;
+      esac ;;
     *) fail "unknown key" ;;
   esac
   out ;;

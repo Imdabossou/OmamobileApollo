@@ -10,7 +10,8 @@ This package contains the read-only foundation and one settings page, Display
 (brightness and, where the monitor lists more than one, the refresh rate; the
 refresh rate changes the running session only: turning the phone makes
 auto-rotate apply the monitor's preferred mode again, and a session restart or a
-reload of Hyprland's config does too). The page runs
+reload of Hyprland's config does too), and Double tap to wake (on by default;
+shown where omamobile-shell's `omamobile-doubletap` runs). The page runs
 `backends/display.sh` through a fixed-argument runner, with no shell string.
 A second page, Battery, sets the charge limit: a "Limit charging" switch turns
 it on or off (off is 100 %), and a slider picks where charging stops, from 50

@@ -50,6 +50,10 @@ check("three quick taps wake once", wakes(tap(10.0, 500, 1000), tap(10.2, 500, 1
 check("four quick taps wake twice", wakes(*(tap(10.0 + 0.2 * i, 500, 1000) for i in range(4))) == 2)
 check("a swipe doesn't count as a tap", wakes(tap(10.0, 500, 1000, length=0.5), tap(10.6, 500, 1000)) == 0)
 
+GESTURE = [(10.1, dt.EV_MSC, dt.MSC_GESTURE, 1)]
+check("a double tap the touch chip saw itself wakes", wakes(GESTURE) == 1)
+check("and forgets a tap before it", wakes(tap(10.0, 500, 1000), GESTURE, tap(10.2, 500, 1000)) == 1)
+
 check("bitmask reads sysfs words, most significant first",
       dt.bitmask("1 0") == 1 << dt.LONG_BITS and dt.has(dt.bitmask("400 0 0 0 0"), 10 + 4 * dt.LONG_BITS))
 

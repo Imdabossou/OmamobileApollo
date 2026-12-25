@@ -804,9 +804,23 @@ tried: don't rely on this phone for one.
 - **ModemManager crashed** twice when mobile data reconnected with other
   settings, and the modem was gone for some seconds: a use after free in its
   netlink code, fixed in its main branch after 1.24.2 and in our package
-  (patch 0004, 1.24.2-2.2). It also aborts when the phone shuts down
-  (`mm_iface_modem_count_bearers`), which harms nothing.
+  (patch 0004, 1.24.2-2.2). Its abort at shutdown is fixed
+  too, see Sleep with the modem on.
 - **Torch** (2026-12-25). The tile said "No flash LED" because it only looked
   for `white:torch`; `leds-qcom-flash` names ours `white:flash`. The shell now
   takes either. 100% is 300 mA, stock's own torch current. The light was seen
   going on and off from the tile.
+- **Double tap to wake** (2026-12-25). The touch chip is the panel's too and
+  went off with it. Kernel patch 0026 leaves it in its firmware's gesture mode
+  while the panel is dark; `omamobile-doubletap` takes the driver's
+  MSC_GESTURE as a double tap. Works with the screen off [V]; waking the phone
+  from sleep, and what the mode costs in battery, not measured.
+  Off: `options nt36523_ts double_tap=0` in modprobe.d.
+- **Sleep with the modem on** (2026-12-25). It failed every time: `qrtr-mhi`
+  tore its channels down although patch 0011 keeps the modem in M0 (24 s,
+  "Failed to receive RESET channel command completion", then no modem until a
+  restart). Patch 0027 fixes it: a 25 s sleep, woken by the RTC, with the same
+  ModemManager process, "connected" and data working after it [V].
+  ModemManager also aborted before each sleep and at shutdown
+  (`mm_iface_modem_count_bearers`): package patch 0005, 1.24.2-2.3.
+  Not tested: a call or a text waking it.

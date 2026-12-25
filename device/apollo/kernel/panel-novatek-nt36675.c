@@ -7,6 +7,7 @@
 #include <linux/backlight.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
+#include <linux/input/nt36675.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/regulator/consumer.h>
@@ -26,11 +27,29 @@ struct nt36675 {
 	struct regulator *vddio;
 	struct gpio_desc *reset_gpio;
 	struct drm_dsc_config dsc;
+	bool vddio_on;
+	bool keep_power;	/* for the next unprepare only */
 };
 
 static inline struct nt36675 *to_nt36675(struct drm_panel *panel)
 {
 	return container_of(panel, struct nt36675, panel);
+}
+
+void nt36675_panel_keep_power(struct drm_panel *panel)
+{
+	to_nt36675(panel)->keep_power = true;
+}
+EXPORT_SYMBOL_GPL(nt36675_panel_keep_power);
+
+static void nt36675_power_off(struct nt36675 *ctx)
+{
+	if (!ctx->vddio_on)
+		return;
+
+	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
+	regulator_disable(ctx->vddio);
+	ctx->vddio_on = false;
 }
 
 /* Downstream: link clock fixed, refresh changed through the vertical front porch */
@@ -214,10 +233,14 @@ static int nt36675_prepare(struct drm_panel *panel)
 	struct drm_dsc_picture_parameter_set pps;
 	int ret;
 
-	ret = regulator_enable(ctx->vddio);
-	if (ret < 0) {
-		dev_err(dev, "failed to enable vddio: %d\n", ret);
-		return ret;
+	ctx->keep_power = false;
+	if (!ctx->vddio_on) {
+		ret = regulator_enable(ctx->vddio);
+		if (ret < 0) {
+			dev_err(dev, "failed to enable vddio: %d\n", ret);
+			return ret;
+		}
+		ctx->vddio_on = true;
 	}
 	usleep_range(1000, 2000);
 
@@ -245,8 +268,7 @@ static int nt36675_prepare(struct drm_panel *panel)
 	return 0;
 
 err:
-	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
-	regulator_disable(ctx->vddio);
+	nt36675_power_off(ctx);
 	return ret;
 }
 
@@ -260,8 +282,9 @@ static int nt36675_unprepare(struct drm_panel *panel)
 	if (ret < 0)
 		dev_err(dev, "failed to un-initialize panel: %d\n", ret);
 
-	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
-	regulator_disable(ctx->vddio);
+	if (!ctx->keep_power)
+		nt36675_power_off(ctx);
+	ctx->keep_power = false;
 
 	return 0;
 }
@@ -364,6 +387,7 @@ static void nt36675_remove(struct mipi_dsi_device *dsi)
 		dev_err(&dsi->dev, "failed to detach from DSI host: %d\n", ret);
 
 	drm_panel_remove(&ctx->panel);
+	nt36675_power_off(ctx);
 }
 
 static const struct of_device_id nt36675_of_match[] = {

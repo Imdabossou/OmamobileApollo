@@ -11,6 +11,9 @@ here is the only touch that wakes it.
 Runs for every user's graphical session (omamobile-doubletap.service); the
 user is in the input group, so it reads the touchscreen's evdev node
 without grabbing it (the shell and the fingerprint bridge keep reading it).
+A touchscreen that powers down with its panel (a TDDI chip: display and touch
+in one) sends no touches in the dark. Its driver has the chip watch for the
+double tap itself and reports MSC_GESTURE 1, which counts as one here.
 The touchscreen is the first input device with INPUT_PROP_DIRECT, BTN_TOUCH
 and ABS_MT_POSITION_X, whatever its driver; with none it waits for one.
 
@@ -44,8 +47,9 @@ FRESH = 0.3        # s after the claim before ProximityNear counts (the sensor r
 RELEASE_AFTER = 2  # s of no touches before the proximity claim ends
 DBUS_TIMEOUT = 200 # ms for each call to the sensor proxy
 
-EV_KEY, EV_ABS = 0x01, 0x03
+EV_KEY, EV_ABS, EV_MSC = 0x01, 0x03, 0x04
 BTN_TOUCH = 0x14a
+MSC_GESTURE = 0x02
 ABS_MT_POSITION_X, ABS_MT_POSITION_Y = 0x35, 0x36
 INPUT_PROP_DIRECT = 0x01
 EVENT = struct.Struct("llHHi")   # struct input_event: timeval, type, code, value
@@ -106,6 +110,9 @@ class DoubleTap:
         self.last_tap = None    # (lifted at, where)
 
     def feed(self, t, type_, code, value):
+        if type_ == EV_MSC and code == MSC_GESTURE:
+            self.down_at = self.last_tap = None
+            return value == 1
         if type_ == EV_ABS and code == ABS_MT_POSITION_X:
             self.x = value
         elif type_ == EV_ABS and code == ABS_MT_POSITION_Y:
@@ -260,7 +267,7 @@ def watch(fd, prox):
                 return
             for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
                 sec, usec, type_, code, value = EVENT.unpack_from(data, i)
-                if type_ == EV_KEY and code == BTN_TOUCH and value == 1:
+                if (type_, code) in ((EV_KEY, BTN_TOUCH), (EV_MSC, MSC_GESTURE)) and value == 1:
                     last_touch = time.monotonic()
                     if prox.claimed_at is None and screen_dark(paths=dpms_paths):
                         prox.claim()

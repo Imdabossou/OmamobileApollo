@@ -1,0 +1,193 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] input: nt36523: double tap on a dark NT36675 panel
+
+The NT36675 is display and touch in one chip, so touch went away with the
+panel and a double tap couldn't wake the phone. Its firmware has a gesture
+mode for this (host command 0x13, as stock uses it): enter it when the panel
+is about to be unprepared, ask the panel driver to keep the chip powered and
+out of reset, and report the firmware's double tap (gesture 15) as
+MSC_GESTURE 1, which no compositor takes for a key or a touch. The interrupt
+(GPIO 39, a PDC line) wakes the system from sleep while the mode is on.
+double_tap=0 (module parameter, also at run time) powers the chip down with
+the panel as before.
+
+The driver's own remains of this for other panels, never switched on, are
+replaced.
+---
+--- /dev/null
++++ b/include/linux/input/nt36675.h
+@@ -0,0 +1,14 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef _LINUX_INPUT_NT36675_H
++#define _LINUX_INPUT_NT36675_H
++
++struct drm_panel;
++
++/*
++ * The NT36675 is display and touch in one chip. Called by the touch half from
++ * its panel_unpreparing callback: keep the chip powered and out of reset
++ * through this unprepare, so that it can watch for a double tap.
++ */
++void nt36675_panel_keep_power(struct drm_panel *panel);
++
++#endif
+--- a/drivers/input/touchscreen/nt36523/nt36xxx.h
++++ b/drivers/input/touchscreen/nt36523/nt36xxx.h
+@@ -125,6 +125,7 @@
+ 	enum nvt_input_calc_method input_calc_method;
+ 	/* bootloader CRC enable register, 0 if the chip has none */
+ 	uint32_t bld_crc_en_addr;
++	bool wakeup_gesture;	/* the panel can keep the chip powered for it */
+ };
+ 
+ struct nvt_ts_data {
+@@ -189,7 +190,7 @@
+ 	bool dev_pm_suspend;
+ 	struct completion dev_pm_suspend_completion;
+ 	bool palm_sensor_switch;
+-	int gesture_command_delayed;
++	bool irq_wake;
+ 	struct pinctrl *ts_pinctrl;
+ 	struct pinctrl_state *pinctrl_state_active;
+ 	struct pinctrl_state *pinctrl_state_suspend;
+--- a/drivers/input/touchscreen/nt36523/nt36xxx.c
++++ b/drivers/input/touchscreen/nt36523/nt36xxx.c
+@@ -24,6 +24,7 @@
+ #include <linux/gpio.h>
+ #include <linux/proc_fs.h>
+ #include <linux/input/mt.h>
++#include <linux/input/nt36675.h>
+ #include <linux/debugfs.h>
+ #include <linux/of_irq.h>
+ 
+@@ -67,6 +68,13 @@
+ 
+ static uint8_t bTouchIsAwake = 0;
+ 
++static bool double_tap = true;
++module_param(double_tap, bool, 0644);
++MODULE_PARM_DESC(double_tap, "Watch for a double tap while the panel is off (NT36675; default on)");
++
++/* What the firmware's wakeup gesture mode reports, in the first byte's id */
++#define NVT_GESTURE_DOUBLE_TAP 15
++
+ /*******************************************************
+ Description:
+ 	Novatek touchscreen irq enable/disable function.
+@@ -897,6 +905,17 @@
+ 		goto XFER_ERROR;
+ 	}
+ 
++	/* Panel off, in wakeup gesture mode: gestures, not points */
++	if (!bTouchIsAwake) {
++		if (ts->db_wakeup && !ts->panel_on &&
++		    (point_data[1] >> 3) == NVT_GESTURE_DOUBLE_TAP) {
++			pm_wakeup_event(&ts->client->dev, 1000);
++			input_event(ts->input_dev, EV_MSC, MSC_GESTURE, 1);
++			input_sync(ts->input_dev);
++		}
++		goto XFER_ERROR;
++	}
++
+ 	/* ESD protect by FW handshake */
+ 	if (nvt_fw_recovery(point_data)) {
+ #if NVT_TOUCH_ESD_PROTECT
+@@ -1364,6 +1383,11 @@
+ 	}
+ #endif
+ 
++	if (ts->desc->wakeup_gesture) {
++		input_set_capability(ts->input_dev, EV_MSC, MSC_GESTURE);
++		device_init_wakeup(&client->dev, true);
++	}
++
+ 	sprintf(ts->phys, "input/ts");
+ 	ts->input_dev->name = NVT_TS_NAME;
+ 	ts->input_dev->phys = ts->phys;
+@@ -1450,7 +1474,6 @@
+ 
+ 	ts->ic_state = NVT_IC_INIT;
+ 	ts->dev_pm_suspend = false;
+-	ts->gesture_command_delayed = -1;
+ 	init_completion(&ts->dev_pm_suspend_completion);
+ 	ts->fw_debug = false;
+ 
+@@ -1675,6 +1698,8 @@
+ 	pm_stay_awake(dev);
+ 	ts->ic_state = NVT_IC_SUSPEND_IN;
+ 
++	ts->db_wakeup = ts->desc->wakeup_gesture && double_tap && !ts->panel_on;
++
+ 	if (!ts->db_wakeup) {
+ 		if (!ts->irq_enabled)
+ 			NVT_LOG("IRQ already disabled\n");
+@@ -1701,13 +1726,10 @@
+ 
+ 	if (ts->db_wakeup) {
+ 		/*---write command to enter "wakeup gesture mode"---*/
+-		/*DoubleClick wakeup CMD was sent by display to meet timing*/
+-		/*
+ 		buf[0] = EVENT_MAP_HOST_CMD;
+ 		buf[1] = 0x13;
+ 		CTP_SPI_WRITE(ts->client, buf, 2);
+-		*/
+-		enable_irq_wake(ts->client->irq);
++		nt36675_panel_keep_power(ts->panel_follower.panel);
+ 
+ 		NVT_LOG("Enabled touch wakeup gesture\n");
+ 	} else {
+@@ -1785,7 +1807,7 @@
+ 
+ 	nvt_check_fw_reset_state(RESET_STATE_REK);
+ 
+-	if (!ts->db_wakeup && !ts->irq_enabled) {
++	if (!ts->irq_enabled) {
+ 		nvt_irq_enable(true);
+ 	}
+ 
+@@ -1805,12 +1827,6 @@
+ 	} else {
+ 		NVT_ERR("IC state may error,caused by suspend/resume flow, please CHECK!!");
+ 	}
+-	if (ts->gesture_command_delayed >= 0){
+-		ts->db_wakeup = ts->gesture_command_delayed;
+-		ts->gesture_command_delayed = -1;
+-		NVT_LOG("execute delayed command, set double click wakeup %d\n", ts->db_wakeup);
+-	}
+-
+ 	if (ts->dev_pm_suspend)
+ 		pm_relax(dev);
+ 	NVT_LOG("end\n");
+@@ -1820,10 +1836,8 @@
+ 
+ static int nvt_pm_suspend(struct device *dev)
+ {
+-	if (device_may_wakeup(dev) && ts->db_wakeup) {
+-		NVT_LOG("enable touch irq wake\n");
+-		enable_irq_wake(ts->client->irq);
+-	}
++	if (device_may_wakeup(dev) && ts->db_wakeup && !bTouchIsAwake)
++		ts->irq_wake = !enable_irq_wake(ts->client->irq);
+ 	ts->dev_pm_suspend = true;
+ 	reinit_completion(&ts->dev_pm_suspend_completion);
+ 
+@@ -1832,9 +1846,9 @@
+ 
+ static int nvt_pm_resume(struct device *dev)
+ {
+-	if (device_may_wakeup(dev) && ts->db_wakeup) {
+-		NVT_LOG("disable touch irq wake\n");
++	if (ts->irq_wake) {
+ 		disable_irq_wake(ts->client->irq);
++		ts->irq_wake = false;
+ 	}
+ 	ts->dev_pm_suspend = false;
+ 	complete(&ts->dev_pm_suspend_completion);
+@@ -1913,6 +1927,7 @@
+ 	.auto_copy = AUTOCOPY_NOSUPPORT,
+ 	.input_calc_method = NVT_INPUT_CALC_NT36523,
+ 	.bld_crc_en_addr = 0x3F30E,
++	.wakeup_gesture = true,
+ };
+ 
+ static const struct nvt_ts_desc nt36532_desc = {

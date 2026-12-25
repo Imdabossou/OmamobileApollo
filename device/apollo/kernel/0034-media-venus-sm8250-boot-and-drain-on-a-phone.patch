@@ -1,0 +1,83 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 03:10:00 +0000
+Subject: [PATCH] media: venus: sm8250: boot and drain with a phone's firmware
+
+Two things kept the video codec from working with firmware that TrustZone
+loads and a phone's vendor signed (VIDEO.VPU.1.0-00094):
+
+- the content protection ranges were missing, so the firmware's first
+  access faulted in the SMMU ("failed to reset venus core"). They are the
+  ones the iris driver uses for this chip.
+- the end of a stream was an address with no length, on which the firmware
+  dies in a division by zero for H.264 (exception, cause 6) and takes the
+  last frames with it. Hand it a real, empty 4 KiB buffer.
+---
+--- a/drivers/media/platform/qcom/venus/core.c
++++ b/drivers/media/platform/qcom/venus/core.c
+@@ -1048,6 +1048,10 @@
+ 	.vmem_id = VIDC_RESOURCE_NONE,
+ 	.vmem_size = 0,
+ 	.vmem_addr = 0,
++	.cp_start = 0,
++	.cp_size = 0x25800000,
++	.cp_nonpixel_start = 0x1000000,
++	.cp_nonpixel_size = 0x24800000,
+ 	.dma_mask = 0xe0000000 - 1,
+ 	.fwname = "qcom/vpu-1.0/venus.mbn",
+ 	.dec_nodename = "video-decoder",
+--- a/drivers/media/platform/qcom/venus/core.h
++++ b/drivers/media/platform/qcom/venus/core.h
+@@ -188,6 +188,7 @@
+  * @venus_ver:	the venus firmware version
+  * @dump_core:	a flag indicating that a core dump is required
+  * @ocs:	OF changeset pointer
++ * @eos_da:	an empty buffer that carries the end of a stream to the decoder
+  * @hwmode_dev:	a flag indicating that HW_CTRL_TRIGGER is used in clock driver
+  */
+ struct venus_core {
+@@ -249,6 +250,7 @@
+ 	struct firmware_version venus_ver;
+ 	unsigned long dump_core;
+ 	struct of_changeset *ocs;
++	dma_addr_t eos_da;
+ 	bool hwmode_dev;
+ };
+ 
+--- a/drivers/media/platform/qcom/venus/vdec.c
++++ b/drivers/media/platform/qcom/venus/vdec.c
+@@ -4,6 +4,7 @@
+  * Copyright (C) 2017 Linaro Ltd.
+  */
+ #include <linux/clk.h>
++#include <linux/dma-mapping.h>
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_runtime.h>
+@@ -579,6 +580,16 @@
+ 		else
+ 			fdata.device_addr = 0xdeadb000;
+ 
++		/*
++		 * The phones' firmware (VIDEO.VPU.1.0-00094) dies on a division
++		 * by zero when the last H.264 buffer has an address and no
++		 * length: hand it a real, empty one.
++		 */
++		if (inst->core->eos_da) {
++			fdata.device_addr = inst->core->eos_da;
++			fdata.alloc_len = SZ_4K;
++		}
++
+ 		ret = hfi_session_process_buf(inst, &fdata);
+ 
+ 		if (!ret && inst->codec_state == VENUS_DEC_STATE_DECODING) {
+@@ -1791,6 +1802,10 @@
+ 
+ 	platform_set_drvdata(pdev, core);
+ 
++	if (IS_IRIS2(core) && !core->eos_da &&
++	    !dmam_alloc_coherent(core->dev, SZ_4K, &core->eos_da, GFP_KERNEL))
++		return -ENOMEM;
++
+ 	if (core->pm_ops->vdec_get) {
+ 		ret = core->pm_ops->vdec_get(dev);
+ 		if (ret)

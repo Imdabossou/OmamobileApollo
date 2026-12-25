@@ -1519,6 +1519,12 @@
 	};
 };
 
+/* The video codec: H.264, HEVC, VP8 and VP9 in hardware */
+&venus {
+	firmware-name = "qcom/sm8250/xiaomi/apollo/venus.mdt";
+	status = "okay";
+};
+
 &cci0 {
 	status = "okay";
 };

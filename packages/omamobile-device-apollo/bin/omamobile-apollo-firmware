@@ -4,7 +4,7 @@
 
 Everything is opened read-only. Sources, as in Clap404/pmos-xiaomi-apollo,
 whose xiaomi-apollo-firmware this derives from:
-  modem (vfat)       audio DSP, sensor DSP (staged); the SDX55M modem's images and its MPSS
+  modem (vfat)       audio DSP, video codec, sensor DSP (staged); the SDX55M modem's images and its MPSS
                      configuration (modem_pr), staged for when the modem is
                      switched on (apollo-modem)
   bluetooth (vfat)   QCA6390 Bluetooth
@@ -25,7 +25,7 @@ once, so every driver starts with its firmware. A marker stops a loop.
 """
 import argparse, glob, hashlib, os, struct, subprocess, sys, tempfile, time, zlib
 
-VERSION = "4"
+VERSION = "5"
 FW = "/usr/lib/firmware/updates"
 BOARD = "qcom/sm8250/xiaomi/apollo"
 STATE = "/var/lib/omamobile"
@@ -100,7 +100,8 @@ def from_modem():
         files = sorted(glob.glob(m + "/image/adsp.*"))
         if not any(p.endswith(".mdt") for p in files):
             raise RuntimeError("no adsp.mdt on the modem partition")
-        for p in files + [m + "/image/adspr.jsn", m + "/image/adspua.jsn"]:
+        venus = sorted(glob.glob(m + "/image/venus.*"))
+        for p in files + venus + [m + "/image/adspr.jsn", m + "/image/adspua.jsn"]:
             install(p, os.path.join(FW, BOARD, os.path.basename(p)))
         # The modem's images, for the sahara loader (qcom/sdx55m/...); its
         # efs*.bin are blank stand-ins, never served (apollo-modem maps the

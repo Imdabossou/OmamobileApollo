@@ -80,6 +80,7 @@ echo ok firmware-parsers
 grep -q 'ENV{PARTNAME}!="userdata", RUN+="/usr/bin/blockdev --setro' udev/10-omamobile-storage.rules
 grep -q 'opts = "ro,nodev,nosuid,noexec"' bin/omamobile-apollo-firmware
 grep -q '"create", "--readonly"' bin/omamobile-apollo-firmware
+grep -q '/image/venus\.\*' bin/omamobile-apollo-firmware
 grep -q 'mount -t ext4 -o ro,noload' bin/apollo-speaker-cal
 grep -q 'blacklist sdx55m_pon' modprobe.d/omamobile-apollo.conf
 grep -q '^blacklist aw8695_haptics$' modprobe.d/omamobile-apollo-vibration.conf

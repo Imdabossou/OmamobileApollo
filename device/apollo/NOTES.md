@@ -819,6 +819,36 @@ Also:
   a few 20 ms drop-outs in some 4 s takes; whose they are isn't known. Not
   tried yet: a real headset, and a phone call over one.
 
+## The video codec (2026-12-25)
+
+H.264, HEVC, VP8 and VP9 decoding and H.264 and HEVC encoding in hardware,
+through the `venus` driver (`/dev/video14`, `/dev/video15` for the `video`
+group). Its firmware, `venus.*` (VIDEO.VPU.1.0-00094), is copied from the modem
+partition with the audio DSP's; TrustZone wants Xiaomi's signature.
+
+What it took, each found by a crash:
+
+- Patch 0034: the content protection ranges. Without them the firmware's first
+  access faults in the SMMU, "failed to reset venus core".
+- Patch 0035, two upstream patches still in review: the MMCX rail, and a clock
+  table three times too high. The codec ran at its top clock on the lowest
+  voltage, crashed and took the phone with it.
+- Patch 0034 again: how the end of a stream is signalled. An address with no
+  length makes the firmware divide by zero for H.264 only, and the last 20
+  frames are lost.
+- `iris`, the newer driver, starts with the same fixes but signals the end the
+  same way, so H.264 hangs. Building it also takes this chip away from `venus`.
+
+Measured with test modules in the running kernel, before the image was flashed:
+1080p60 in all three codecs and 4K60 HEVC give the same frames as the software
+decoder, bit for bit, every time; 4K60 costs 0.45 s of processor time for 4 s of
+video against 8.9 s in software. Two streams at once, six rounds of sleep and
+powering down when idle work. mpv uses it by itself (Omarchy's `hwdec`).
+ffmpeg's own `*_v4l2m2m` loses a few last frames in about one H.264 run of 20;
+GStreamer never did. Firefox opens the decoder, but wants its frames as
+DMA-BUFs, which ffmpeg's V4L2 decoders don't hand out: after the first frame it
+goes back to software. An ffmpeg that does would be the next step.
+
 ## Kernel options and the module folder (2026-12-25)
 
 Memory that keeps open apps longer (`LRU_GEN`), IPv6 router preferences and

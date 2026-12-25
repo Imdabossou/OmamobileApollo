@@ -23,8 +23,8 @@ optdepends=('qrtr: the modem (apollo-modem)' 'tqftpserv: the modem (apollo-modem
             'v4l-utils: ir-ctl, to send with the IR blaster (apollo-ir)')
 provides=(omamobile-device)
 # this package has its own omamobile-gnss (the Location switch, GPS in the modem);
-# an older camera app refuses the lens table's still_shutter_us and macro
-conflicts=(omamobile-device omamobile-gnss 'omacam<0.3.3-3')
+# an older camera app refuses the lens table's full
+conflicts=(omamobile-device omamobile-gnss 'omacam<0.3.3-4')
 install=omamobile-device-apollo.install
 backup=(etc/pacman.d/omamobile-mirrorlist etc/geoclue/conf.d/90-omamobile-apollo.conf
         etc/omamobile-apollo/gnss.conf etc/NetworkManager/conf.d/zz-omamobile-wifi-powersave.conf

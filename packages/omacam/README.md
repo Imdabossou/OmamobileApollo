@@ -15,4 +15,10 @@ It lives in its own repository, [github.com/omamobile/omacam](https://github.com
   (0.1.6 on the laptop, 2026-10-14). While developing omacam itself,
   cross-compile with its `bin/cross` (minutes, then seconds) and copy the
   binary to the phone; the package is for releases.
-- `check()` runs omacam-core's tests (the camera logic) under qemu.
+- `check()` runs omacam-core's tests (the camera logic) and omacam-merge's (the
+  photo processing) under qemu.
+- **Our patches:** `0001` stills with a shorter shutter, `0002` the macro
+  camera's button, `0003` a sensor's full mode (108 MP on the Mi 10T Pro)
+  behind a button, developed by the app, and lens shading in raw merges.
+  `cargo run --release -p omacam-merge --example tetra_bench 2048 1536` times
+  the developing.

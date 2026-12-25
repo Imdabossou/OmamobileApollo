@@ -356,9 +356,7 @@ ultra-wide uses the mainline OV13B10 driver, whose tables are not
 Xiaomi's: the same PLL within 1%, but other frame lengths, a row offset
 of 9 rather than 8, and Xiaomi sets analogue registers mainline leaves
 alone (0x0325, 0x3502, 0x371a); royka1 reports it working as is. Of the
-S5KHMX's ten stock modes, six are not ported: full 108 Mpixel at 10 fps
-(no binning, so it may come out in the sensor's 2x2 colour pattern rather
-than Bayer), 1080p120 (uneven binning and the sensor's scaler), three
+S5KHMX's ten stock modes, five are not ported: 1080p120 (uneven binning and the sensor's scaler), three
 video crops and a 1600x1216 centre crop (7.5x zoom). The vendor blobs stay out of this repo.
 
 Checked off the phone (2026-12-19): the patches apply to the 7.2 tree and
@@ -468,8 +466,29 @@ second on the 1798 MHz link, 135.7 MB a frame as packed raw.
 The colour filter covers 2x2 pixels (GG RR / GG RR / BB GG / BB GG), seen in a
 frame lit by the torch, and the 5760x4320 full-resolution crop is the same. The
 sensor does not rearrange it in either, so an ordinary Bayer debayer gets the
-colours wrong. It has to be rearranged first, and a frame as RGBA would be
-434 MB: the camera app has to work from the raw frame, in strips.
+colours wrong, and a frame as RGBA would be 434 MB.
+
+The camera app therefore develops the raw frame itself (`packages/omacam`,
+patch 0003), behind a button beside HDR:
+
+- libcamera runs the mode as a raw stream beside a 2992x2244 processed one,
+  whose colours are wrong and which is only there for the exposure controls to
+  work. Nothing in its exposure loop or white balance can be used (every colour
+  averages the same), so the app sets the preview's by hand. At one exposure
+  and gain a pixel of this mode reads 0.50 times a pixel of the 27 MP mode or
+  the preview's: hence `light = 2.0`.
+- Green is interpolated between blocks along the smaller gradient, plus the
+  detail of the red and blue samples themselves; then red and blue from
+  smoothed colour differences. In a simulation on a photo, with a slightly soft
+  lens, that is 2.4 dB nearer the truth than a perfect 27 MP picture enlarged;
+  with much noise it is no better, so the mode is for good light.
+- No 2x2 or 4x4 pattern is left on a flat surface (under 0.6 of 255 levels in
+  the middle, 1.1 in a corner), so the module's own remosaic calibration isn't
+  used.
+- On the phone: 0.8 s to the frame, 8 s to develop, 1 s to save. The app takes
+  1 GB meanwhile, with 2.6 GB still free.
+
+Patch 0063 to libcamera keeps the mode from applications that name no size.
 
 ### The wide camera's stabiliser (2026-12-25)
 

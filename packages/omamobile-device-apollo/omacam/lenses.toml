@@ -19,6 +19,9 @@ still = [6000, 4500]
 # (and one half-wave of the mains, so lamps leave no bands).
 still_shutter_us = 10000
 still_max_gain = 16.0
+# The button beside HDR: all 108 megapixels. A pixel there gives half the level
+# of the preview's at the same exposure (measured), so it gets twice the light.
+full = { size = [12032, 9024], light = 2.0, max_gain = 16.0 }
 autofocus = true
 
 [[lens]]

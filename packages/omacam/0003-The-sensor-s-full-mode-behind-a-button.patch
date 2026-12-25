@@ -1,0 +1,2082 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] The sensor's full mode, behind a button
+
+A lens table may name a sensor's full mode, where every pixel is read on its
+own and each colour filter covers 2x2 of them (108 megapixels on the Xiaomi
+Mi 10T Pro). A button beside HDR then takes stills in it.
+
+The software ISP can't read that pattern. The app takes the raw frame, at an
+exposure worked out from the preview's, and develops it on the CPU: green
+along the direction with the smaller gradient, with the detail of the red and
+blue samples, then the colour differences and the same finish as the raw
+merge's, in tiles of 512x512. A phone takes about 9 seconds and 1 GB for 108
+megapixels.
+
+The raw finish also takes out the lens's shading as the tuning file gives it,
+so Night and HDR photos on such a lens keep their corners.
+
+diff --git a/crates/omacam-core/src/backend.rs b/crates/omacam-core/src/backend.rs
+index 06520f1..87eb543 100644
+--- a/crates/omacam-core/src/backend.rs
++++ b/crates/omacam-core/src/backend.rs
+@@ -82,6 +82,8 @@ pub struct CameraInfo {
+     pub crop_maximum: Option<Rect>,
+     /// The exposure, white balance and focus controls it offers.
+     pub caps: Caps,
++    /// The sizes of its raw frames.
++    pub raw_sizes: Vec<Size>,
+ }
+ 
+ /// What a camera's control map offers for manual exposure, white balance
+@@ -279,6 +281,10 @@ pub struct StreamRequest {
+     /// it at the processed frame's size ([`Frame::raw`]): a Night or HDR
+     /// burst merges the raw frames.
+     pub raw: bool,
++    /// Capture raw frames of this size beside the processed ones, from the
++    /// sensor's full mode ([`RawFrame::blocks`]). They are large: only
++    /// frames after the first [`Command::SetControls`] bring theirs.
++    pub full: Option<Size>,
+ }
+ 
+ /// Autofocus states, as libcamera reports them.
+@@ -459,7 +465,7 @@ pub struct Frame {
+ }
+ 
+ /// A raw Bayer frame: MIPI CSI-2 packed 10-bit samples, at the processed
+-/// frame's size.
++/// frame's size (or [`StreamRequest::full`]'s).
+ #[derive(Debug, Clone)]
+ pub struct RawFrame {
+     pub size: Size,
+@@ -467,6 +473,9 @@ pub struct RawFrame {
+     pub stride: u32,
+     /// Where the red sample of the 2x2 pattern sits: (column, row).
+     pub first_red: (u8, u8),
++    /// Each sample of the pattern is a block of 2x2 pixels of one colour:
++    /// a full mode's frame, which the software ISP can't read.
++    pub blocks: bool,
+     pub data: Vec<u8>,
+     pub isp: IspMeta,
+ }
+diff --git a/crates/omacam-core/src/capture.rs b/crates/omacam-core/src/capture.rs
+index 0ff9c12..6035b06 100644
+--- a/crates/omacam-core/src/capture.rs
++++ b/crates/omacam-core/src/capture.rs
+@@ -36,6 +36,12 @@
+ //! costs the photo: if the camera doesn't take the exposure, or the settled
+ //! one is short enough already, the settled frame's exposure is kept.
+ //!
++//! Full mode (a lens with `full` in the table) is one frame of every pixel
++//! on its own, raw. The software ISP can't read that mode's pattern, so its
++//! exposure loop and white balance mean nothing there: the preview's values
++//! are set by hand from the first frame, with the light the smaller pixels
++//! need on top.
++//!
+ //! The machine is pure: the controller feeds it frames and time, and acts
+ //! on the [`Step`]s it returns.
+ 
+@@ -131,6 +137,44 @@ impl ShortSpec {
+     }
+ }
+ 
++/// One frame of the sensor's full mode.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct FullSpec {
++    /// How much more light a frame needs than the preview's.
++    pub light: f32,
++    /// The shutter to aim for.
++    pub shutter_us: i32,
++    /// The most analog gain; past that the shutter gives way.
++    pub max_gain: f32,
++}
++
++impl FullSpec {
++    /// The shutter to aim for when the table doesn't say: hand shake shows
++    /// in pixels this small.
++    pub const SHUTTER_US: i32 = 10_000;
++    /// The longest shutter; the photo is brightened for the rest.
++    pub const MAX_SHUTTER_US: f64 = 66_000.0;
++
++    /// The light a frame needs, in microseconds at gain 1, to look as bright
++    /// as the preview's frame `meta`.
++    pub fn needs(&self, meta: &FrameMeta) -> Option<f64> {
++        let gain = meta.analog_gain? as f64 * meta.digital_gain.unwrap_or(1.0).max(1.0) as f64;
++        let light = meta.exposure_us? as f64 * gain * self.light as f64;
++        (light.is_finite() && light > 0.0).then_some(light)
++    }
++
++    /// The shutter and analog gain for that light.
++    pub fn exposure(&self, light: f64) -> (i32, f32) {
++        let t = (light / self.max_gain as f64)
++            .max((self.shutter_us as f64).min(light))
++            .min(Self::MAX_SHUTTER_US)
++            .round()
++            .max(1.0);
++        let g = (light / t).clamp(1.0, self.max_gain as f64);
++        (t as i32, g as f32)
++    }
++}
++
+ #[derive(Debug, Clone, Copy, PartialEq)]
+ pub enum Mode {
+     /// A preview frame, at preview resolution.
+@@ -139,6 +183,8 @@ pub enum Mode {
+     Full,
+     /// The same with a shorter shutter, against hand shake.
+     Short(ShortSpec),
++    /// Every pixel of the sensor, raw.
++    FullRes(FullSpec),
+     /// Several frames from the still mode at one locked exposure.
+     Burst(BurstSpec),
+ }
+@@ -232,6 +278,10 @@ pub struct CaptureController {
+     burst: Option<BurstSpec>,
+     /// The shorter shutter this capture asks for.
+     short: Option<ShortSpec>,
++    /// The full mode this capture uses.
++    full: Option<FullSpec>,
++    /// The light its frame needs, from the preview.
++    full_light: Option<f64>,
+     /// An exposure was locked: the preview must unlock it.
+     held: bool,
+ }
+@@ -273,6 +323,8 @@ impl CaptureController {
+             last_still: None,
+             burst: None,
+             short: None,
++            full: None,
++            full_light: None,
+             held: false,
+         }
+     }
+@@ -307,6 +359,24 @@ impl CaptureController {
+         self.burst
+     }
+ 
++    /// The full mode the current (or last) capture uses, if it does.
++    pub fn full(&self) -> Option<FullSpec> {
++        self.full
++    }
++
++    /// Put the preview's exposure and color on a full mode's frame, whose own
++    /// mean nothing: the digital gain is what its exposure lacks.
++    pub fn finish_full(&self, meta: &mut FrameMeta) {
++        let Some(light) = self.full_light else {
++            return;
++        };
++        let got = meta.exposure_us.unwrap_or(0) as f64 * meta.analog_gain.unwrap_or(1.0) as f64;
++        if got > 0.0 {
++            meta.digital_gain = Some((light / got).clamp(0.25, 16.0) as f32);
++        }
++        meta.color_gains = self.locked.color_gains.or(meta.color_gains);
++    }
++
+     /// The shutter was pressed.
+     pub fn begin(
+         &mut self,
+@@ -326,13 +396,18 @@ impl CaptureController {
+             Mode::Short(spec) => Some(spec),
+             _ => None,
+         };
++        self.full = match mode {
++            Mode::FullRes(spec) => Some(spec),
++            _ => None,
++        };
++        self.full_light = None;
+         self.held = false;
+         match mode {
+             Mode::Quick => {
+                 self.state = State::QuickWait;
+                 Step::Nothing
+             }
+-            Mode::Full | Mode::Short(_) | Mode::Burst(_) => {
++            Mode::Full | Mode::Short(_) | Mode::FullRes(_) | Mode::Burst(_) => {
+                 let scanning = last.and_then(|m| m.af_state) == Some(AfState::Scanning);
+                 if autofocus && scanning {
+                     self.state = State::WaitFocus {
+@@ -348,6 +423,7 @@ impl CaptureController {
+ 
+     fn go_still(&mut self, last: Option<&FrameMeta>, now: Instant) -> Step {
+         self.locked = lock_from(last);
++        self.full_light = self.full.zip(last).and_then(|(spec, m)| spec.needs(m));
+         self.state = State::Still {
+             seen: 0,
+             deadline: now + STILL_TIMEOUT,
+@@ -408,6 +484,22 @@ impl CaptureController {
+         let seen = *seen;
+         let elapsed = now.saturating_duration_since(*first.get_or_insert(now));
+         let previous = std::mem::replace(last_gains, meta.color_gains);
++        if let (Some(spec), Some(light)) = (self.full, self.full_light) {
++            let (t, g) = spec.exposure(light);
++            self.held = true;
++            self.state = State::ShortApply {
++                target: (t, g),
++                waited: 0,
++                deadline: now + STILL_TIMEOUT,
++                first: now - elapsed,
++                seen,
++            };
++            return Step::Apply(Controls {
++                exposure_us: Some(t),
++                analog_gain: Some(g),
++                ..self.locked.clone()
++            });
++        }
+         if seen <= MIN_DISCARD {
+             return Step::Discard;
+         }
+@@ -1085,4 +1177,59 @@ mod tests {
+         assert!(matches!(step, Step::KeepAndRestore(_)), "{step:?}");
+         assert_eq!(c.burst(), None);
+     }
++
++    const FULL: FullSpec = FullSpec {
++        light: 2.0,
++        shutter_us: 10_000,
++        max_gain: 16.0,
++    };
++
++    #[test]
++    fn a_full_frame_gets_the_light_its_pixels_need() {
++        // Bright: base gain, as short as it takes.
++        assert_eq!(FULL.exposure(4_000.0), (4_000, 1.0));
++        // The aimed shutter, the gain making up the rest.
++        assert_eq!(FULL.exposure(80_000.0), (10_000, 8.0));
++        // Past the gain's top the shutter gives way, to its longest.
++        assert_eq!(FULL.exposure(320_000.0), (20_000, 16.0));
++        assert_eq!(FULL.exposure(9e6), (66_000, 16.0));
++        // The preview's digital gain counts.
++        let mut m = settled(33_000, 2.0);
++        m.digital_gain = Some(1.5);
++        assert!((FULL.needs(&m).unwrap() - 198_000.0).abs() < 1.0);
++    }
++
++    #[test]
++    fn a_full_frame_takes_its_exposure_from_the_preview() {
++        let t0 = Instant::now();
++        let mut c = CaptureController::new();
++        let preview = settled(20_000, 2.0);
++        assert!(matches!(
++            c.begin(Mode::FullRes(FULL), false, Some(&preview), t0),
++            Step::StartStill(_)
++        ));
++        // At once: what the full mode's own exposure loop says is worthless.
++        let own = settled(99_000, 1.0);
++        let Step::Apply(set) = c.on_still_frame(&own, t0) else {
++            panic!("no exposure set");
++        };
++        assert_eq!(
++            (set.exposure_us, set.analog_gain),
++            (Some(10_000), Some(8.0))
++        );
++        assert_eq!(set.color_gains, preview.color_gains);
++        assert_eq!(c.on_still_frame(&own, t0), Step::Discard);
++        let mut taken = settled(10_000, 7.8);
++        taken.color_gains = Some([1.0, 1.0]);
++        taken.digital_gain = None;
++        assert!(matches!(
++            c.on_still_frame(&taken, t0),
++            Step::KeepAndRestore(_)
++        ));
++        c.finish_full(&mut taken);
++        assert!((taken.digital_gain.unwrap() - 8.0 / 7.8).abs() < 1e-3);
++        assert_eq!(taken.color_gains, preview.color_gains);
++        // The preview's exposure loop runs again.
++        assert_eq!(c.on_preview_frame(&preview, t0), Step::Unlock);
++    }
+ }
+diff --git a/crates/omacam-core/src/controller.rs b/crates/omacam-core/src/controller.rs
+index 399e355..7008ba8 100644
+--- a/crates/omacam-core/src/controller.rs
++++ b/crates/omacam-core/src/controller.rs
+@@ -45,6 +45,8 @@ pub struct Options {
+     pub raw_merge: bool,
+     /// Single stills use the lens's shorter shutter, if the table has one.
+     pub fast_shutter: bool,
++    /// Single stills use the sensor's full mode, if the lens has one.
++    pub full_res: bool,
+ }
+ 
+ impl Default for Options {
+@@ -59,6 +61,7 @@ impl Default for Options {
+             video_fps: 30,
+             raw_merge: true,
+             fast_shutter: true,
++            full_res: false,
+         }
+     }
+ }
+@@ -139,6 +142,8 @@ pub struct ViewState {
+     pub can_flip: bool,
+     /// There is a close-up camera to switch to, beside others.
+     pub can_macro: bool,
++    /// The lens has a full mode, of this many megapixels.
++    pub full_mp: Option<u32>,
+     pub last_switch: Option<Duration>,
+     /// Exposure, white balance and focus: what the camera offers, what's
+     /// set, and what auto chose.
+@@ -382,6 +387,10 @@ impl Controller {
+             switching: self.switch.is_switching(),
+             capturing: self.capture.is_busy(),
+             can_flip: self.back.is_some() && self.front.is_some(),
++            full_mp: self.side().and_then(|s| {
++                let (size, _) = self.table.get(s.lens()).full?;
++                Some((size.width as f64 * size.height as f64 / 1e6).floor() as u32)
++            }),
+             can_macro: self.back.is_some() && self.close_up.is_some(),
+             last_switch: self.switch.last_switch_time(),
+             exposure: self.exposure_view(),
+@@ -533,6 +542,17 @@ impl Controller {
+                         buffers: self.opts.preview_buffers,
+                         fallbacks: Vec::new(),
+                         raw: false,
++                        full: None,
++                    },
++                    Purpose::Still if self.capture.full().is_some() => StreamRequest {
++                        purpose: Purpose::Still,
++                        // The processed picture is only there for the
++                        // camera to run.
++                        size: lens.preview,
++                        buffers: self.opts.still_buffers,
++                        fallbacks: Vec::new(),
++                        raw: true,
++                        full: lens.full.map(|(size, _)| size),
+                     },
+                     Purpose::Still => {
+                         let size = lens.still.or(lens.preview);
+@@ -548,6 +568,7 @@ impl Controller {
+                                 .collect(),
+                             // A burst merges the raw frames.
+                             raw: self.opts.raw_merge && self.capture.burst().is_some(),
++                            full: None,
+                         }
+                     }
+                 };
+@@ -645,6 +666,11 @@ impl Controller {
+         self.opts.fast_shutter = on;
+     }
+ 
++    /// Change whether stills use the sensor's full mode (a setting).
++    pub fn set_full_res(&mut self, on: bool) {
++        self.opts.full_res = on;
++    }
++
+     /// Change the photo mode (a setting).
+     pub fn set_capture_mode(&mut self, mode: capture::Mode) {
+         self.opts.capture_mode = mode;
+@@ -1036,23 +1062,16 @@ impl Controller {
+         // A still mode no bigger than the preview's gains nothing from a
+         // stop and a start: take the next preview frame.
+         let same_mode = l.still.is_none() || l.still == l.preview;
+-        let mode = if same_mode {
+-            capture::Mode::Quick
+-        } else {
+-            match (self.opts.capture_mode, l.short_still) {
+-                // Not over the owner's own shutter or gain (Pro).
+-                (capture::Mode::Full, Some(short)) if self.opts.fast_shutter => {
+-                    let set = self.exposure.effective(&l.caps);
+-                    let auto = !matches!(set.shutter, Setting::Manual(_))
+-                        && !matches!(set.gain, Setting::Manual(_));
+-                    if auto {
+-                        capture::Mode::Short(short)
+-                    } else {
+-                        capture::Mode::Full
+-                    }
+-                }
+-                (mode, _) => mode,
+-            }
++        // Not over the owner's own shutter or gain (Pro).
++        let set = self.exposure.effective(&l.caps);
++        let auto =
++            !matches!(set.shutter, Setting::Manual(_)) && !matches!(set.gain, Setting::Manual(_));
++        let single = self.opts.capture_mode == capture::Mode::Full && auto;
++        let mode = match (l.full, l.short_still) {
++            (Some((_, full)), _) if single && self.opts.full_res => capture::Mode::FullRes(full),
++            _ if same_mode => capture::Mode::Quick,
++            (_, Some(short)) if single && self.opts.fast_shutter => capture::Mode::Short(short),
++            _ => self.opts.capture_mode,
+         };
+         let meta = self.last_meta.as_ref().map(|(_, m)| m);
+         let step = self.capture.begin(mode, autofocus, meta, now);
+@@ -1174,7 +1193,10 @@ impl Controller {
+         out
+     }
+ 
+-    fn picture(&self, frame: Frame, lens_idx: usize, purpose: Purpose) -> Output {
++    fn picture(&self, mut frame: Frame, lens_idx: usize, purpose: Purpose) -> Output {
++        if purpose == Purpose::Still && frame.raw.as_ref().is_some_and(|r| r.blocks) {
++            self.capture.finish_full(&mut frame.meta);
++        }
+         let lens = self.table.get(lens_idx).clone();
+         let zoom = self.side().map(|s| s.planner.zoom()).unwrap_or(1.0);
+         let transform = self.transform_for(&lens.id, purpose).unwrap_or_default();
+diff --git a/crates/omacam-core/src/lens.rs b/crates/omacam-core/src/lens.rs
+index dd1764e..e63abce 100644
+--- a/crates/omacam-core/src/lens.rs
++++ b/crates/omacam-core/src/lens.rs
+@@ -88,6 +88,9 @@ pub struct Lens {
+     /// Stills with a shorter shutter, for a mode whose small pixels show
+     /// hand shake (`still_shutter_us` and `still_max_gain` in the table).
+     pub short_still: Option<crate::capture::ShortSpec>,
++    /// The sensor's full mode, every pixel on its own (`full` in the
++    /// table), where the camera has it.
++    pub full: Option<(Size, crate::capture::FullSpec)>,
+ }
+ 
+ /// The share of a still mode's field of view that a preview mode shows,
+@@ -178,6 +181,24 @@ struct LensEntry {
+     /// gain to pay for it (see [`Lens::short_still`]).
+     still_shutter_us: Option<u32>,
+     still_max_gain: Option<f32>,
++    /// The sensor's full mode (see [`Lens::full`]).
++    full: Option<FullEntry>,
++}
++
++#[derive(Debug, Clone, Deserialize)]
++#[serde(deny_unknown_fields)]
++struct FullEntry {
++    size: [u32; 2],
++    /// How much more light a frame needs than the preview's to look as
++    /// bright: the smaller modes add up or average the pixels.
++    #[serde(default = "one")]
++    light: f32,
++    /// The most analog gain the mode takes.
++    max_gain: Option<f32>,
++}
++
++fn one() -> f32 {
++    1.0
+ }
+ 
+ /// The most gain a shorter shutter may cost when the table doesn't say.
+@@ -240,6 +261,21 @@ impl TableSpec {
+                     e.id
+                 )));
+             }
++            if let Some(f) = &e.full {
++                let [w, h] = f.size;
++                if w == 0 || h == 0 || w % 4 != 0 || h % 4 != 0 {
++                    return Err(TableError::Invalid(format!(
++                        "{}: the full mode's sides must be multiples of 4",
++                        e.id
++                    )));
++                }
++                if !(f.light.is_finite() && f.light > 0.0) {
++                    return Err(TableError::Invalid(format!(
++                        "{}: the full mode's light must be > 0",
++                        e.id
++                    )));
++                }
++            }
+             if let Some(r) = e.rotation {
+                 if r % 90 != 0 || r >= 360 {
+                     return Err(TableError::Invalid(format!(
+@@ -313,6 +349,19 @@ impl TableSpec {
+                         shutter_us: us.min(i32::MAX as u32) as i32,
+                         max_gain: e.still_max_gain.unwrap_or(DEFAULT_STILL_MAX_GAIN),
+                     }),
++                    full: e.full.as_ref().and_then(|f| {
++                        let size = Size::new(f.size[0], f.size[1]);
++                        let spec = crate::capture::FullSpec {
++                            light: f.light,
++                            shutter_us: e
++                                .still_shutter_us
++                                .map_or(crate::capture::FullSpec::SHUTTER_US, |us| {
++                                    us.min(i32::MAX as u32) as i32
++                                }),
++                            max_gain: f.max_gain.unwrap_or(DEFAULT_STILL_MAX_GAIN).max(1.0),
++                        };
++                        cam.raw_sizes.contains(&size).then_some((size, spec))
++                    }),
+                 });
+             }
+         }
+@@ -349,6 +398,7 @@ impl TableSpec {
+                 axis: (0.5, 0.5),
+                 true_framing: false,
+                 short_still: None,
++                full: None,
+             });
+         }
+         LensTable {
+@@ -617,4 +667,25 @@ mod tests {
+         .is_err());
+         assert!(TableSpec::parse("[[lens]]\nrole = \"side\"\nid = \"a\"\nzoom = 1\n").is_err());
+     }
++
++    #[test]
++    fn the_full_mode_needs_a_camera_that_has_it() {
++        let text = "[[lens]]\nrole = \"main\"\nid = \"main\"\nzoom = 1.0\n\
++                    still_shutter_us = 10000\n\
++                    full = { size = [12032, 9024], light = 2.0, max_gain = 16.0 }\n";
++        let spec = TableSpec::parse(text).unwrap();
++        let mut cam = CameraInfo {
++            id: "main".into(),
++            ..CameraInfo::default()
++        };
++        assert!(spec.resolve(&[cam.clone()]).get(0).full.is_none());
++        cam.raw_sizes = vec![Size::new(6016, 4512), Size::new(12032, 9024)];
++        let (size, full) = spec.resolve(&[cam]).get(0).full.unwrap();
++        assert_eq!(size, Size::new(12032, 9024));
++        assert_eq!(
++            (full.light, full.shutter_us, full.max_gain),
++            (2.0, 10_000, 16.0)
++        );
++        assert!(TableSpec::parse(&text.replace("12032", "12030")).is_err());
++    }
+ }
+diff --git a/crates/omacam-fake/src/lib.rs b/crates/omacam-fake/src/lib.rs
+index 0cd4525..02ac506 100644
+--- a/crates/omacam-fake/src/lib.rs
++++ b/crates/omacam-fake/src/lib.rs
+@@ -38,6 +38,12 @@ pub fn cheetah_cameras() -> Vec<CameraInfo> {
+     let cam = |id: &str, location, rotation, model: &str| {
+         let af = matches!(model, "s5kgn1" | "imx386");
+         CameraInfo {
++            // Only the main camera has a full mode, and only a lens table with
++            // `full` uses it.
++            raw_sizes: match model {
++                "s5kgn1" => vec![FULL],
++                _ => Vec::new(),
++            },
+             id: id.into(),
+             location,
+             rotation,
+@@ -185,6 +191,12 @@ impl Drop for FakeBackend {
+     }
+ }
+ 
++/// The main camera's full mode.
++const FULL: Size = Size {
++    width: 8160,
++    height: 6144,
++};
++
+ struct Stream {
+     generation: u64,
+     camera: String,
+@@ -203,6 +215,7 @@ struct Stream {
+     aperture: f64,
+     /// Give each frame a raw picture too.
+     raw: bool,
++    full: Option<Size>,
+ }
+ 
+ /// The aperture of the Pixel 7 Pro's cameras by sensor model, against the
+@@ -376,6 +389,7 @@ fn handle(
+                 camera,
+                 size: fit(size.expect("checked"), opts.max_size),
+                 raw: req.raw,
++                full: req.full,
+                 started_at: now + opts.start_delay,
+                 started: false,
+                 notice,
+@@ -465,12 +479,14 @@ fn step(s: &mut Stream, sink: &EventSink, opts: &Options, epoch: Instant) {
+         },
+         // A flat mid-gray raw picture, 10-bit packed.
+         raw: s.raw.then(|| {
+-            let stride = s.size.width / 4 * 5;
++            let size = s.full.unwrap_or(s.size);
++            let stride = size.width / 4 * 5;
+             Box::new(RawFrame {
+-                size: s.size,
++                blocks: s.full.is_some(),
++                size,
+                 stride,
+                 first_red: (1, 0),
+-                data: vec![128; (stride * s.size.height) as usize],
++                data: vec![128; (stride * size.height) as usize],
+                 isp: IspMeta {
+                     sensor_model: Some("fake".into()),
+                     ..IspMeta::default()
+@@ -545,6 +561,7 @@ mod tests {
+             tint: [100, 100, 100],
+             aperture: 1.0,
+             raw: false,
++            full: None,
+         };
+         let px = render(&s);
+         let at = |x: usize, y: usize| px[(y * 64 + x) * 4..(y * 64 + x) * 4 + 3].to_vec();
+diff --git a/crates/omacam-libcamera/src/lib.rs b/crates/omacam-libcamera/src/lib.rs
+index 0487ad6..0414ba5 100644
+--- a/crates/omacam-libcamera/src/lib.rs
++++ b/crates/omacam-libcamera/src/lib.rs
+@@ -165,6 +165,9 @@ struct Active {
+     /// The raw stream beside the processed one, when the start asked for it
+     /// and the camera gives it at the same size.
+     raw: Option<RawStream>,
++    /// Controls came since the start: a full mode's raw frames are copied
++    /// out from then on.
++    controlled: bool,
+     /// The sensor's model, for the raw frames' tuning file.
+     sensor_model: Option<String>,
+     _alloc: FrameBufferAllocator,
+@@ -175,6 +178,7 @@ struct RawStream {
+     size: Size,
+     stride: u32,
+     first_red: (u8, u8),
++    blocks: bool,
+ }
+ 
+ struct Worker {
+@@ -338,6 +342,7 @@ impl Worker {
+                     af_windows: has(<controls::AfWindows as ControlEntry>::ID),
+                     crop_maximum,
+                     caps,
++                    raw_sizes: raw_sizes(&cam),
+                 }
+             })
+             .collect()
+@@ -403,6 +408,7 @@ impl Worker {
+                 controls,
+             } => {
+                 if let Some(a) = self.active.as_mut().filter(|a| a.generation == generation) {
++                    a.controlled = true;
+                     // Two changes before the next request both apply.
+                     a.pending_controls = Some(match a.pending_controls.take() {
+                         Some(older) => older.merged(controls),
+@@ -532,7 +538,7 @@ impl Worker {
+             }
+             if want_raw {
+                 let mut rc = cfgs.get_mut(1).expect("a raw stream");
+-                if let Some(s) = size_wanted {
++                if let Some(s) = req.full.or(size_wanted) {
+                     rc.set_size(LcSize::new(s.width, s.height));
+                 }
+                 rc.set_buffer_count(buffers.max(1));
+@@ -552,7 +558,9 @@ impl Worker {
+             if !want_raw {
+                 break (cfgs, status, None);
+             }
+-            let layout = (!status.is_invalid()).then(|| raw_layout(&cfgs)).flatten();
++            let layout = (!status.is_invalid())
++                .then(|| raw_layout(&cfgs, req.full))
++                .flatten();
+             if layout.is_none() {
+                 tracing::warn!(
+                     generation,
+@@ -610,6 +618,7 @@ impl Worker {
+                 size,
+                 stride,
+                 first_red,
++                blocks: req.full.is_some(),
+             }),
+             None => None,
+         };
+@@ -697,6 +706,7 @@ impl Worker {
+             pending_controls: None,
+             max_fps,
+             raw,
++            controlled: false,
+             sensor_model,
+             _alloc: alloc,
+         };
+@@ -749,6 +759,10 @@ impl Worker {
+         }
+         let meta = frame_meta(&req);
+         let raw = a.raw.as_ref().and_then(|r| {
++            // 135 MB each: not for the frames that are dropped anyway.
++            if r.blocks && !a.controlled {
++                return None;
++            }
+             let fb = req.buffer::<MappedBuffer>(&r.stream)?;
+             let ok = fb
+                 .metadata()
+@@ -763,6 +777,7 @@ impl Worker {
+                 size: r.size,
+                 stride: r.stride,
+                 first_red: r.first_red,
++                blocks: r.blocks,
+                 data: plane[..len].to_vec(),
+                 isp: isp_meta(&req, a.sensor_model.clone()),
+             }))
+@@ -1052,13 +1067,32 @@ fn set_controls(list: &mut ControlList, c: &Controls, exposure_hints: bool, awb_
+     }
+ }
+ 
++/// The sizes of a camera's raw frames in the formats the raw path reads.
++fn raw_sizes(cam: &libcamera::camera::Camera<'_>) -> Vec<Size> {
++    let Some(cfgs) = cam.generate_configuration(&[StreamRole::Raw]) else {
++        return Vec::new();
++    };
++    let Some(sc) = cfgs.get(0) else {
++        return Vec::new();
++    };
++    let formats = sc.formats();
++    RAW_FORMATS
++        .iter()
++        .flat_map(|(f, _)| formats.sizes(*f))
++        .map(|s| Size::new(s.width, s.height))
++        .collect()
++}
++
+ /// The raw stream's size, stride and Bayer phase, if the validated
+ /// configuration has one at the processed stream's size in a format the
+ /// raw merge reads.
+ /// How much wider than the processed frame a raw frame may be.
+ const RAW_EXTRA_COLUMNS: u32 = 16;
+ 
+-fn raw_layout(cfgs: &libcamera::camera::CameraConfiguration) -> Option<(Size, u32, (u8, u8))> {
++fn raw_layout(
++    cfgs: &libcamera::camera::CameraConfiguration,
++    full: Option<Size>,
++) -> Option<(Size, u32, (u8, u8))> {
+     let (processed, raw) = (cfgs.get(0)?, cfgs.get(1)?);
+     let fmt = raw.get_pixel_format();
+     let first_red = RAW_FORMATS
+@@ -1068,8 +1102,13 @@ fn raw_layout(cfgs: &libcamera::camera::CameraConfiguration) -> Option<(Size, u3
+     let (ps, rs) = (processed.get_size(), raw.get_size());
+     // The software ISP's output can be a few columns narrower than the
+     // sensor's (4072 of 4080 on the S5KGN1): the raw frame's left part.
+-    (ps.height == rs.height && (ps.width..=ps.width + RAW_EXTRA_COLUMNS).contains(&rs.width))
+-        .then(|| (Size::new(rs.width, rs.height), raw.get_stride(), first_red))
++    let fits = match full {
++        Some(f) => (rs.width, rs.height) == (f.width, f.height),
++        None => {
++            ps.height == rs.height && (ps.width..=ps.width + RAW_EXTRA_COLUMNS).contains(&rs.width)
++        }
++    };
++    fits.then(|| (Size::new(rs.width, rs.height), raw.get_stride(), first_red))
+ }
+ 
+ /// What the ISP used for this frame, from its metadata.
+diff --git a/crates/omacam-merge/examples/raw_files.rs b/crates/omacam-merge/examples/raw_files.rs
+index ba1dc5b..82907bf 100644
+--- a/crates/omacam-merge/examples/raw_files.rs
++++ b/crates/omacam-merge/examples/raw_files.rs
+@@ -37,7 +37,8 @@ fn params(tuning: &str, awb_r: f32, awb_b: f32, gain: f32) -> IspParams {
+         ccm: with_saturation(CCM, 1.1),
+         gamma: 1.0 / 2.2,
+         contrast_exp: contrast_exp(1.2),
+-        look: t.look,
++        shading: t.shading,
++            look: t.look,
+         detail: Detail::for_gain(t.detail, 1.0, gain),
+     }
+ }
+diff --git a/crates/omacam-merge/examples/tetra_bench.rs b/crates/omacam-merge/examples/tetra_bench.rs
+new file mode 100644
+index 0000000..cee778d
+--- /dev/null
++++ b/crates/omacam-merge/examples/tetra_bench.rs
+@@ -0,0 +1,82 @@
++//! Time a full mode's finish on a noisy synthetic frame, or develop a raw
++//! file: `tetra_bench WIDTH HEIGHT [RAW STRIDE AWB_R AWB_B DIGITAL GAIN TUNING OUT.ppm]`.
++
++use omacam_merge::isp::{contrast_exp, Detail, IspParams, Tuning};
++use omacam_merge::tetra::{develop, TetraRaw};
++use std::{env, fs, time::Instant};
++
++fn main() {
++    let a: Vec<String> = env::args().skip(1).collect();
++    let n = |i: usize| a[i].parse::<f32>().expect("a number");
++    let (w, h) = (n(0) as usize, n(1) as usize);
++    let file = a.len() > 9;
++    let stride = if file { n(3) as usize } else { w / 4 * 5 };
++    let data = if file {
++        fs::read(&a[2]).expect("the raw file")
++    } else {
++        let mut s = 1u32;
++        (0..stride * h)
++            .map(|_| {
++                s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
++                60 + (s >> 27) as u8
++            })
++            .collect()
++    };
++    let (awb, digital, gain) = if file {
++        ([n(4), 1.0, n(5)], n(6), n(7))
++    } else {
++        ([1.8, 1.0, 1.7], 1.0, 4.0)
++    };
++    let t = if file {
++        Tuning::parse(&fs::read_to_string(&a[8]).expect("the tuning file"))
++    } else {
++        Tuning {
++            detail: Detail {
++                denoise: 0.015,
++                chroma_denoise: 0.03,
++                sharpen: 0.6,
++            },
++            ..Tuning::default()
++        }
++    };
++    let p = IspParams {
++        black: 64.0 / 1020.0,
++        awb,
++        ccm: [
++            [1.7479, -0.8247, 0.0768],
++            [-0.1892, 1.2622, -0.0730],
++            [-0.0387, -0.5259, 1.5646],
++        ],
++        gamma: 1.0 / 2.2,
++        contrast_exp: contrast_exp(1.2),
++        // A crop has none of its own.
++        shading: Default::default(),
++        look: t.look,
++        detail: Detail::for_gain(t.detail, 1.0, gain * digital),
++    };
++    let raw = TetraRaw {
++        data: &data,
++        width: w,
++        height: h,
++        stride,
++        first_red: (1, 0),
++    };
++    let began = Instant::now();
++    let mut out = vec![0u8; w * h * 3];
++    develop(&raw, &p, digital, gain, (0, 0, w, h), |t| {
++        for (r, row) in t.rgb.chunks_exact(t.width * 3).enumerate() {
++            out[((t.y + r) * w + t.x) * 3..][..row.len()].copy_from_slice(row);
++        }
++    })
++    .expect("developed");
++    let ms = began.elapsed().as_secs_f64() * 1e3;
++    println!(
++        "{w}x{h}: {ms:.0} ms, {:.1} ns a pixel",
++        ms * 1e6 / (w * h) as f64
++    );
++    if file {
++        let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
++        ppm.extend(out);
++        fs::write(&a[9], ppm).expect("written");
++    }
++}
+diff --git a/crates/omacam-merge/src/isp.rs b/crates/omacam-merge/src/isp.rs
+index 6e83a44..12b2187 100644
+--- a/crates/omacam-merge/src/isp.rs
++++ b/crates/omacam-merge/src/isp.rs
+@@ -74,6 +74,29 @@ impl Detail {
+     }
+ }
+ 
++/// The lens's vignetting and colour shading (libcamera's LensShading): each
++/// colour times `1 + k1 r^2 + k2 r^4`, r from the centre of the picture
++/// over half its diagonal. The raw picture is taken to cover the sensor's
++/// whole active area, as the still modes do.
++#[derive(Clone, Copy, Debug, PartialEq, Default)]
++pub struct Shading {
++    /// Red, green, blue.
++    pub k1: [f32; 3],
++    pub k2: [f32; 3],
++}
++
++impl Shading {
++    /// The gains at pixel (x, y) of a `w` x `h` picture.
++    #[inline]
++    pub fn at(&self, x: usize, y: usize, w: usize, h: usize) -> [f32; 3] {
++        let (w, h) = (w as f32, h as f32);
++        let dx = x as f32 + 0.5 - w * 0.5;
++        let dy = y as f32 + 0.5 - h * 0.5;
++        let r2 = 4.0 * (dx * dx + dy * dy) / (w * w + h * h);
++        std::array::from_fn(|c| 1.0 + r2 * (self.k1[c] + r2 * self.k2[c]))
++    }
++}
++
+ /// Everything the finish takes: the debayer's uniforms.
+ #[derive(Clone, Debug, PartialEq)]
+ pub struct IspParams {
+@@ -87,21 +110,24 @@ pub struct IspParams {
+     pub gamma: f32,
+     /// The contrast curve's exponent ([`contrast_exp`]).
+     pub contrast_exp: f32,
++    pub shading: Shading,
+     pub look: Look,
+     pub detail: Detail,
+ }
+ 
+ /// What a camera's libcamera tuning file (the simple pipeline's YAML)
+-/// says about the finish: the Look and the Detail base values. The rest of
++/// says about the finish: the lens shading, the Look and the Detail base
++/// values. The rest of
+ /// [`IspParams`] comes from each frame's metadata.
+ #[derive(Clone, Debug, PartialEq, Default)]
+ pub struct Tuning {
++    pub shading: Shading,
+     pub look: Look,
+     pub detail: Detail,
+ }
+ 
+ impl Tuning {
+-    /// Read the `Look` and `Detail` sections of a tuning file. Missing
++    /// Read the `LensShading`, `Look` and `Detail` sections of a tuning file. Missing
+     /// sections or keys keep libcamera's defaults (no look; no detail).
+     /// Only the flow style the tuning files use is understood: `key: 1.0`
+     /// and `key: [ 1, 2, ... ]`, a list possibly over several lines.
+@@ -135,6 +161,12 @@ impl Tuning {
+                 .collect();
+             let one = nums.first().copied();
+             match (section.as_str(), key.trim()) {
++                ("LensShading", "k1") if nums.len() == 3 => {
++                    t.shading.k1.copy_from_slice(&nums);
++                }
++                ("LensShading", "k2") if nums.len() == 3 => {
++                    t.shading.k2.copy_from_slice(&nums);
++                }
+                 ("Look", "hueShift") if nums.len() == 12 => {
+                     for (o, v) in t.look.hue_shift.iter_mut().zip(&nums) {
+                         *o = v.to_radians();
+@@ -263,7 +295,7 @@ fn debayer_at(d: &[f32], w: usize, h: usize, x: usize, y: usize, fr: (usize, usi
+ }
+ 
+ const LUMA709: [f32; 3] = [0.2126, 0.7152, 0.0722];
+-const LUMA601: [f32; 3] = [0.299, 0.587, 0.114];
++pub(crate) const LUMA601: [f32; 3] = [0.299, 0.587, 0.114];
+ 
+ #[inline]
+ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+@@ -311,16 +343,37 @@ fn shoulder(x: f32) -> f32 {
+ }
+ 
+ /// One demosaiced pixel to display-encoded RGB in 0..1: black level, white
+-/// balance, the clipped-highlight fade, color matrix, look, roll-off, tone
++/// balance and lens shading (`shade`), the clipped-highlight fade, color matrix, look, roll-off, tone
+ /// lift, gamut, contrast and gamma.
+-fn finish_pixel(rgb: [f32; 3], p: &IspParams) -> [f32; 3] {
++fn finish_pixel(rgb: [f32; 3], shade: [f32; 3], p: &IspParams) -> [f32; 3] {
+     let k = 1.0 / (1.0 - p.black);
+     let sensor = rgb.map(|v| (v - p.black) * k);
+-    let mut c = [
+-        sensor[0] * p.awb[0],
+-        sensor[1] * p.awb[1],
+-        sensor[2] * p.awb[2],
+-    ];
++    let c = std::array::from_fn(|i| sensor[i] * p.awb[i] * shade[i]);
++    finish_sensor(sensor, c, p, true, |v| curve(v, p))
++}
++
++/// The contrast curve and the display encoding of a value in 0..1.
++pub(crate) fn curve(v: f32, p: &IspParams) -> f32 {
++    let e = p.contrast_exp;
++    let v = if v < 0.5 {
++        0.5 * (v / 0.5).powf(e)
++    } else {
++        1.0 - 0.5 * ((1.0 - v) / 0.5).powf(e)
++    };
++    v.powf(p.gamma)
++}
++
++/// The rest of [`finish_pixel`]: `sensor` without the black level, 0..1, and
++/// the same pixel with its gains. `hues` is whether the Look has any hue
++/// shift or vibrance, `curve` the contrast and display encoding.
++#[inline]
++pub(crate) fn finish_sensor(
++    sensor: [f32; 3],
++    mut c: [f32; 3],
++    p: &IspParams,
++    hues: bool,
++    curve: impl Fn(f32) -> f32,
++) -> [f32; 3] {
+     // Where the sensor clipped, fade towards the brightest channel (white).
+     let smax = sensor[0].max(sensor[1]).max(sensor[2]);
+     let mut hl = ((smax - 0.8) / 0.2).clamp(0.0, 1.0);
+@@ -332,7 +385,9 @@ fn finish_pixel(rgb: [f32; 3], p: &IspParams) -> [f32; 3] {
+     }
+     let m = &p.ccm;
+     c = [dot(m[0], c), dot(m[1], c), dot(m[2], c)];
+-    c = look(c, &p.look);
++    if hues {
++        c = look(c, &p.look);
++    }
+     let peak = c[0].max(c[1]).max(c[2]);
+     if peak > 0.6 {
+         let s = shoulder(peak) / peak;
+@@ -358,21 +413,12 @@ fn finish_pixel(rgb: [f32; 3], p: &IspParams) -> [f32; 3] {
+             g = g.min(luma / -ch);
+         }
+     }
+-    let e = p.contrast_exp;
+-    c.map(|v| {
+-        let v = (luma + (v - luma) * g).clamp(0.0, 1.0);
+-        let v = if v < 0.5 {
+-            0.5 * (v / 0.5).powf(e)
+-        } else {
+-            1.0 - 0.5 * ((1.0 - v) / 0.5).powf(e)
+-        };
+-        v.powf(p.gamma)
+-    })
++    c.map(|v| curve((luma + (v - luma) * g).clamp(0.0, 1.0)))
+ }
+ 
+ /// The chroma filter's 16 taps: 8 at radius 2, 8 at radius 4, as the
+ /// shader's nearest-texel sampling rounds them.
+-fn chroma_taps() -> [(isize, isize, f32); 16] {
++pub(crate) fn chroma_taps() -> [(isize, isize, f32); 16] {
+     let mut t = [(0, 0, 0.0); 16];
+     for (k, o) in t.iter_mut().enumerate() {
+         let a = k as f32 * std::f32::consts::FRAC_PI_4;
+@@ -476,7 +522,8 @@ pub fn finish(m: &Mosaic, p: &IspParams) -> Vec<f32> {
+     let mut rgb = vec![0.0f32; w * h * 3];
+     rgb.par_chunks_mut(w * 3).enumerate().for_each(|(y, row)| {
+         for (x, o) in row.chunks_exact_mut(3).enumerate() {
+-            o.copy_from_slice(&finish_pixel(debayer_at(&d, w, h, x, y, m.first_red), p));
++            let rgb = debayer_at(&d, w, h, x, y, m.first_red);
++            o.copy_from_slice(&finish_pixel(rgb, p.shading.at(x, y, w, h), p));
+         }
+     });
+     drop(d);
+@@ -495,6 +542,7 @@ mod tests {
+             awb: [1.0; 3],
+             ccm: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+             gamma: 1.0 / 2.2,
++            shading: Shading::default(),
+             contrast_exp: 1.0,
+             look: Look::default(),
+             detail: Detail::default(),
+diff --git a/crates/omacam-merge/src/lib.rs b/crates/omacam-merge/src/lib.rs
+index 5831b28..3e28055 100644
+--- a/crates/omacam-merge/src/lib.rs
++++ b/crates/omacam-merge/src/lib.rs
+@@ -26,6 +26,7 @@ mod merge;
+ pub mod raw;
+ #[doc(hidden)]
+ pub mod synth;
++pub mod tetra;
+ mod tiles;
+ 
+ use rayon::prelude::*;
+diff --git a/crates/omacam-merge/src/raw.rs b/crates/omacam-merge/src/raw.rs
+index b91de0b..1725b6a 100644
+--- a/crates/omacam-merge/src/raw.rs
++++ b/crates/omacam-merge/src/raw.rs
+@@ -223,6 +223,7 @@ mod tests {
+             ccm: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+             gamma: 1.0 / 2.2,
+             contrast_exp: 1.0,
++            shading: isp::Shading::default(),
+             look: Default::default(),
+             detail: Default::default(),
+         };
+diff --git a/crates/omacam-merge/src/tetra.rs b/crates/omacam-merge/src/tetra.rs
+new file mode 100644
+index 0000000..054905a
+--- /dev/null
++++ b/crates/omacam-merge/src/tetra.rs
+@@ -0,0 +1,650 @@
++//! One picture from a sensor whose colour filters cover 2x2 pixels each
++//! (Samsung's Tetracell and its like), read out at every pixel.
++//!
++//! Such a sensor sums or averages each 2x2 group in its usual modes, which
++//! gives a plain Bayer picture. Its full mode gives every pixel, and the
++//! pattern is a Bayer pattern of 2x2 blocks (GG RR / GG RR / BB GG / BB GG),
++//! which the software ISP can't read. This turns it into RGB:
++//!
++//! - green where the filter is red or blue: from the nearest green on each
++//!   side, along the direction with the smaller gradient, plus the detail
++//!   the red or blue samples themselves have (less of it as the gain, and so
++//!   the noise, goes up);
++//! - red and blue: green plus the smoothed colour difference;
++//! - then the ISP's finish ([`crate::isp`]).
++//!
++//! At 108 Mpixel one RGB picture in floats would take 1.3 GB, so the picture
++//! is developed in tiles, which the caller takes one at a time.
++
++use rayon::prelude::*;
++
++use crate::isp::{self, Detail, IspParams, LUMA601};
++use crate::raw::RawError;
++
++/// Samples of a 10-bit sensor on the 0..1 scale of [`IspParams::black`].
++const SCALE: f32 = 1020.0;
++/// A tile's side in the finished picture.
++const TILE: usize = 512;
++/// What a tile reads around itself: the defect filter's 4, the gradient's 4,
++/// twice the colour filter's 3 and the post-filter's 5, in whole patterns.
++const MARGIN: usize = 24;
++/// The pattern repeats every this many pixels.
++const PERIOD: isize = 4;
++
++/// A raw frame of MIPI CSI-2 packed 10-bit samples.
++#[derive(Clone, Copy, Debug)]
++pub struct TetraRaw<'a> {
++    pub data: &'a [u8],
++    pub width: usize,
++    pub height: usize,
++    pub stride: usize,
++    /// Where the red block of the pattern sits: (column, row) in blocks.
++    pub first_red: (usize, usize),
++}
++
++/// A finished part of the picture: RGB, three bytes a pixel.
++pub struct Tile {
++    /// Its place in the requested part of the picture.
++    pub x: usize,
++    pub y: usize,
++    pub width: usize,
++    pub height: usize,
++    pub rgb: Vec<u8>,
++}
++
++/// Row `y`'s sample at `x`.
++#[inline]
++fn sample(row: &[u8], x: usize) -> f32 {
++    let b = &row[x / 4 * 5..x / 4 * 5 + 5];
++    let i = x % 4;
++    ((b[i] as u16) << 2 | (b[4] as u16 >> (2 * i)) & 3) as f32
++}
++
++/// The nearest place inside 0..n with the same place in the pattern.
++#[inline]
++fn wrap(i: isize, n: usize) -> usize {
++    let n = n as isize;
++    let j = if i < 0 {
++        i.rem_euclid(PERIOD)
++    } else if i >= n {
++        n - PERIOD + (i - n).rem_euclid(PERIOD)
++    } else {
++        i
++    };
++    j as usize
++}
++
++/// The filter over pixel (x, y): 0 red, 1 green, 2 blue.
++#[inline]
++fn colour(x: usize, y: usize, first_red: (usize, usize)) -> usize {
++    let red_col = (x / 2 + first_red.0).is_multiple_of(2);
++    let red_row = (y / 2 + first_red.1).is_multiple_of(2);
++    match (red_col, red_row) {
++        (true, true) => 0,
++        (false, false) => 2,
++        _ => 1,
++    }
++}
++
++/// How much of the red and blue samples' own detail goes into green: all of
++/// it in good light, less as the gain brings the noise up.
++fn detail_share(gain: f32) -> f32 {
++    (1.0 / gain.max(1.0).sqrt()).clamp(0.2, 1.0)
++}
++
++/// Develop the part `rect` (x, y, width, height) of a raw frame, brightened
++/// `digital` times. `gain` is the analog gain it was taken at. `sink` gets
++/// the tiles in no particular order.
++pub fn develop(
++    raw: &TetraRaw<'_>,
++    p: &IspParams,
++    digital: f32,
++    gain: f32,
++    rect: (usize, usize, usize, usize),
++    mut sink: impl FnMut(Tile),
++) -> Result<(), RawError> {
++    let (w, h, stride) = (raw.width, raw.height, raw.stride);
++    if w == 0 || h == 0 || !w.is_multiple_of(4) || !h.is_multiple_of(4) {
++        return Err(RawError::OddSize(w, h));
++    }
++    let need = stride * (h - 1) + w / 4 * 5;
++    if raw.data.len() < need || stride < w / 4 * 5 {
++        return Err(RawError::Short(w, h, stride, need, raw.data.len()));
++    }
++    let (rx, ry) = (rect.0.min(w), rect.1.min(h));
++    let (rw, rh) = (rect.2.min(w - rx), rect.3.min(h - ry));
++    let tone = Tone::new(p);
++    let tiles: Vec<(usize, usize)> = (0..rh)
++        .step_by(TILE)
++        .flat_map(|y| (0..rw).step_by(TILE).map(move |x| (x, y)))
++        .collect();
++    // A few tiles at a time, so finished ones don't pile up.
++    for some in tiles.chunks(rayon::current_num_threads() * 2) {
++        let done: Vec<Tile> = some
++            .par_iter()
++            .map(|&(x, y)| {
++                let (tw, th) = (TILE.min(rw - x), TILE.min(rh - y));
++                Tile {
++                    x,
++                    y,
++                    width: tw,
++                    height: th,
++                    rgb: tile(raw, p, &tone, digital, gain, (rx + x, ry + y, tw, th)),
++                }
++            })
++            .collect();
++        done.into_iter().for_each(&mut sink);
++    }
++    Ok(())
++}
++
++/// The finish's curve as a table: a power function for each of 108 million
++/// pixels' colours takes longer than all the rest.
++struct Tone {
++    table: Vec<f32>,
++    /// The Look has a hue shift or vibrance.
++    hues: bool,
++}
++
++impl Tone {
++    /// Steps of the table, over the square root of the value: the curve is
++    /// steep near black.
++    const STEPS: usize = 4096;
++
++    fn new(p: &IspParams) -> Tone {
++        let table = (0..=Tone::STEPS + 1)
++            .map(|i| isp::curve((i as f32 / Tone::STEPS as f32).powi(2).min(1.0), p))
++            .collect();
++        let l = &p.look;
++        Tone {
++            table,
++            hues: l.hue_shift.iter().chain(&l.vibrance).any(|v| *v != 0.0),
++        }
++    }
++
++    #[inline]
++    fn at(&self, v: f32) -> f32 {
++        let s = v.sqrt() * Tone::STEPS as f32;
++        let i = (s as usize).min(Tone::STEPS);
++        let (a, b) = (self.table[i], self.table[i + 1]);
++        a + (b - a) * (s - i as f32)
++    }
++}
++
++/// `exp(-x)` for a filter's weight, to within 0.02.
++#[inline]
++fn falloff(x: f32) -> f32 {
++    let v = (1.0 - x * (1.0 / 16.0)).max(0.0);
++    let v = v * v;
++    let v = v * v;
++    let v = v * v;
++    v * v
++}
++
++/// The post-filter ([`isp`]'s) over a tile, a row at a time so that the
++/// compiler can do several pixels at once. `y`, `cb` and `cr` are the luma,
++/// blue less luma and red less luma with their margins.
++fn post(g: &Grid, y: &[f32], cb: &[f32], cr: &[f32], d: Detail) -> Vec<u8> {
++    let (n, rows) = (g.w - 2 * MARGIN, g.h - 2 * MARGIN);
++    let taps = isp::chroma_taps();
++    let inv = |v: f32| if v > 0.0 { 1.0 / v } else { 0.0 };
++    let (inv_den, inv_c) = (inv(d.denoise), inv(d.chroma_denoise));
++    let inv_y = 1.0 / (0.04 + 2.0 * d.denoise);
++    let mut out = vec![0u8; n * rows * 3];
++    // Sums over the taps, one row each: the blur, the weighted luma and its
++    // weights, the weighted colours and theirs.
++    let mut sums: [Vec<f32>; 6] = std::array::from_fn(|_| vec![0.0; n]);
++    for (r, out) in out.chunks_exact_mut(n * 3).enumerate() {
++        let start = (r + MARGIN) * g.w + MARGIN;
++        let part = |v: &'_ [f32], dx: isize, dy: isize| -> std::ops::Range<usize> {
++            let s = (start as isize + dy * g.w as isize + dx) as usize;
++            debug_assert!(s + n <= v.len());
++            s..s + n
++        };
++        let yc = &y[part(y, 0, 0)];
++        let (bc, rc) = (&cb[part(cb, 0, 0)], &cr[part(cr, 0, 0)]);
++        let [blur, ss, sw, sb, sr, sc] = &mut sums;
++        for i in 0..n {
++            blur[i] = 4.0 * yc[i];
++            ss[i] = 4.0 * yc[i];
++        }
++        sw.fill(4.0);
++        sb.copy_from_slice(bc);
++        sr.copy_from_slice(rc);
++        sc.fill(1.0);
++        for (dx, dy) in [
++            (-1, -1),
++            (0, -1),
++            (1, -1),
++            (-1, 0),
++            (1, 0),
++            (-1, 1),
++            (0, 1),
++            (1, 1),
++        ] {
++            let wt = if dx == 0 || dy == 0 { 2.0 } else { 1.0 };
++            let yn = &y[part(y, dx, dy)];
++            let (blur, ss, sw) = (&mut blur[..n], &mut ss[..n], &mut sw[..n]);
++            for i in 0..n {
++                let dd = (yn[i] - yc[i]) * inv_den;
++                let ws = wt * falloff(dd * dd);
++                blur[i] += wt * yn[i];
++                ss[i] += ws * yn[i];
++                sw[i] += ws;
++            }
++        }
++        if d.chroma_denoise > 0.0 {
++            for &(dx, dy, wk) in &taps {
++                let yn = &y[part(y, dx, dy)];
++                let bn = &cb[part(cb, dx, dy)];
++                let rn = &cr[part(cr, dx, dy)];
++                let (sb, sr, sc) = (&mut sb[..n], &mut sr[..n], &mut sc[..n]);
++                for i in 0..n {
++                    let ddy = (yn[i] - yc[i]) * inv_y;
++                    let db = (bn[i] - bc[i]) * inv_c;
++                    let dr = (rn[i] - rc[i]) * inv_c;
++                    let wt = wk * falloff(ddy * ddy + db * db + dr * dr);
++                    sb[i] += wt * bn[i];
++                    sr[i] += wt * rn[i];
++                    sc[i] += wt;
++                }
++            }
++        }
++        for (i, o) in out.chunks_exact_mut(3).enumerate() {
++            let v = if d.denoise > 0.0 {
++                ss[i] / sw[i]
++            } else {
++                yc[i]
++            };
++            let det = yc[i] - blur[i] / 16.0;
++            let det = det.signum() * (det.abs() - 0.5 * d.denoise).max(0.0);
++            let v = (v + d.sharpen * det).clamp(0.0, 1.0);
++            let blue = v + sb[i] / sc[i];
++            let red = v + sr[i] / sc[i];
++            let green = (v - LUMA601[0] * red - LUMA601[2] * blue) / LUMA601[1];
++            for (o, v) in o.iter_mut().zip([red, green, blue]) {
++                *o = (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
++            }
++        }
++    }
++    out
++}
++
++/// One plane of a tile with its margins.
++struct Grid {
++    w: usize,
++    h: usize,
++}
++
++impl Grid {
++    /// The plane's value at an offset from (x, y), held at the edges.
++    #[inline]
++    fn at(&self, d: &[f32], x: usize, y: usize, dx: isize, dy: isize) -> f32 {
++        let sx = (x as isize + dx).clamp(0, self.w as isize - 1) as usize;
++        let sy = (y as isize + dy).clamp(0, self.h as isize - 1) as usize;
++        d[sy * self.w + sx]
++    }
++
++    /// `d` through the odd, symmetric filter `k` along both sides.
++    fn filter<const N: usize>(&self, d: &[f32], k: [f32; N]) -> Vec<f32> {
++        let (w, h, r) = (self.w, self.h, N / 2);
++        let mut rows = vec![0.0f32; w * h];
++        for (src, out) in d.chunks_exact(w).zip(rows.chunks_exact_mut(w)) {
++            for (x, o) in out.iter_mut().enumerate() {
++                *o = if x >= r && x + r < w {
++                    src[x - r..=x + r].iter().zip(k).map(|(v, k)| v * k).sum()
++                } else {
++                    (0..N)
++                        .map(|i| src[(x + i).saturating_sub(r).min(w - 1)] * k[i])
++                        .sum()
++                };
++            }
++        }
++        let mut out = vec![0.0f32; w * h];
++        for (y, o) in out.chunks_exact_mut(w).enumerate() {
++            for (i, k) in k.into_iter().enumerate() {
++                let sy = (y + i).saturating_sub(r).min(h - 1);
++                for (o, v) in o.iter_mut().zip(&rows[sy * w..][..w]) {
++                    *o += v * k;
++                }
++            }
++        }
++        out
++    }
++}
++
++/// The colour filter: a triangle whose taps on either pair of pixels of a
++/// row or column of blocks sum to a half, so the mean of the samples of one
++/// colour (which sit in half of the columns and half of the rows) needs no
++/// weights of its own but a factor of four.
++const TENT: [f32; 7] = [0.0625, 0.125, 0.1875, 0.25, 0.1875, 0.125, 0.0625];
++
++fn tile(
++    raw: &TetraRaw<'_>,
++    p: &IspParams,
++    tone: &Tone,
++    digital: f32,
++    gain: f32,
++    (x0, y0, tw, th): (usize, usize, usize, usize),
++) -> Vec<u8> {
++    let g = Grid {
++        w: tw + 2 * MARGIN,
++        h: th + 2 * MARGIN,
++    };
++    let (w, h) = (g.w, g.h);
++    // The picture's columns and rows under the tile's.
++    let cols: Vec<usize> = (0..w)
++        .map(|x| wrap((x0 + x) as isize - MARGIN as isize, raw.width))
++        .collect();
++    let rows: Vec<usize> = (0..h)
++        .map(|y| wrap((y0 + y) as isize - MARGIN as isize, raw.height))
++        .collect();
++    let c: Vec<u8> = rows
++        .iter()
++        .flat_map(|&y| cols.iter().map(move |&x| colour(x, y, raw.first_red) as u8))
++        .collect();
++
++    // Samples without the black level.
++    let k = 1.0 / (SCALE * (1.0 - p.black));
++    let black = p.black * SCALE;
++    let mut s = Vec::with_capacity(w * h);
++    for &y in &rows {
++        let row = &raw.data[y * raw.stride..];
++        s.extend(cols.iter().map(|&x| (sample(row, x) - black) * k));
++    }
++
++    // Defective pixels: far from all the same colour nearby.
++    let mut m = vec![0.0f32; w * h];
++    let mut gains = vec![[1.0f32; 3]; w * h];
++    for y in 0..h {
++        for x in 0..w {
++            let i = y * w + x;
++            let v = s[i];
++            // The block mates sit on the other side of the pair.
++            let mx = if cols[x].is_multiple_of(2) { 1 } else { -1 };
++            let my = if rows[y].is_multiple_of(2) { 1 } else { -1 };
++            let near = [
++                g.at(&s, x, y, mx, 0),
++                g.at(&s, x, y, 0, my),
++                g.at(&s, x, y, mx, my),
++                g.at(&s, x, y, -PERIOD, 0),
++                g.at(&s, x, y, PERIOD, 0),
++                g.at(&s, x, y, 0, -PERIOD),
++                g.at(&s, x, y, 0, PERIOD),
++            ];
++            let hi = near.iter().copied().fold(f32::MIN, f32::max);
++            let lo = near.iter().copied().fold(f32::MAX, f32::min);
++            let v = if v - hi > hi.max(0.08) {
++                hi
++            } else if lo - v > (0.5 * lo).max(0.08) {
++                lo
++            } else {
++                v
++            };
++            // Every gain goes on before the colours meet, so that a grey
++            // is as bright in all three.
++            let shade = p.shading.at(cols[x], rows[y], raw.width, raw.height);
++            gains[i] = std::array::from_fn(|n| p.awb[n] * shade[n] * digital);
++            m[i] = v * gains[i][c[i] as usize];
++        }
++    }
++    drop(s);
++
++    // The two guesses at the other colour (green over red and blue), and
++    // how much the picture changes along each.
++    let mut along = vec![0.0f32; w * h];
++    let mut down = vec![0.0f32; w * h];
++    let mut grad_x = vec![0.0f32; w * h];
++    let mut grad_y = vec![0.0f32; w * h];
++    for y in 0..h {
++        for x in 0..w {
++            let i = y * w + x;
++            let first_x = cols[x].is_multiple_of(2);
++            let first_y = rows[y].is_multiple_of(2);
++            let (l, r, mate_x) = if first_x { (-1, 2, 1) } else { (-2, 1, -1) };
++            let (u, d, mate_y) = if first_y { (-1, 2, 1) } else { (-2, 1, -1) };
++            let (vl, vr) = (g.at(&m, x, y, l, 0), g.at(&m, x, y, r, 0));
++            let (vu, vd) = (g.at(&m, x, y, 0, u), g.at(&m, x, y, 0, d));
++            let near = |first: bool, a: f32, b: f32| {
++                if first {
++                    (2.0 * a + b) / 3.0
++                } else {
++                    (a + 2.0 * b) / 3.0
++                }
++            };
++            along[i] = near(first_x, vl, vr);
++            down[i] = near(first_y, vu, vd);
++            grad_x[i] = (vl - vr).abs() + (g.at(&m, x, y, mate_x, 0) - m[i]).abs();
++            grad_y[i] = (vu - vd).abs() + (g.at(&m, x, y, 0, mate_y) - m[i]).abs();
++        }
++    }
++    let box5 = [0.2f32; 5];
++    let grad_x = g.filter(&grad_x, box5);
++    let grad_y = g.filter(&grad_y, box5);
++    // A gradient no bigger than the noise says nothing.
++    let floor = (0.01 + 0.004 * gain * digital).min(0.15).powi(2);
++    let mut green: Vec<f32> = (0..w * h)
++        .map(|i| {
++            if c[i] == 1 {
++                return m[i];
++            }
++            let a = 1.0 / (grad_x[i] * grad_x[i] + floor);
++            let b = 1.0 / (grad_y[i] * grad_y[i] + floor);
++            (along[i] * a + down[i] * b) / (a + b)
++        })
++        .collect();
++    drop((along, down, grad_x, grad_y));
++
++    // The mean of `v` over the pixels of colour `n` nearby.
++    let mean = |n: u8, v: &dyn Fn(usize) -> f32| {
++        let masked: Vec<f32> = (0..w * h)
++            .map(|i| if c[i] == n { 4.0 * v(i) } else { 0.0 })
++            .collect();
++        g.filter(&masked, TENT)
++    };
++    let share = detail_share(gain);
++    for n in [0u8, 2] {
++        let own = mean(n, &|i| m[i]);
++        let guess = mean(n, &|i| green[i]);
++        for i in (0..w * h).filter(|&i| c[i] == n) {
++            // The detail as it would be in green, there being more or less
++            // of that than of this colour.
++            let ratio = (guess[i] / own[i].max(1e-3)).clamp(0.25, 4.0);
++            green[i] += share * ((m[i] - own[i]) * ratio - (green[i] - guess[i]));
++        }
++    }
++    let red = mean(0, &|i| m[i] - green[i]);
++    let blue = mean(2, &|i| m[i] - green[i]);
++
++    let mut luma = vec![0.0f32; w * h];
++    let (mut cb, mut cr) = (luma.clone(), luma.clone());
++    for i in 0..w * h {
++        let v = [green[i] + red[i], green[i], green[i] + blue[i]];
++        // What the sensor saw, for the highlights it clipped.
++        let sensor = std::array::from_fn(|n| v[n] / gains[i][n]);
++        let o = isp::finish_sensor(sensor, v, p, tone.hues, |v| tone.at(v));
++        luma[i] = o[0] * LUMA601[0] + o[1] * LUMA601[1] + o[2] * LUMA601[2];
++        cb[i] = o[2] - luma[i];
++        cr[i] = o[0] - luma[i];
++    }
++    post(&g, &luma, &cb, &cr, p.detail)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::isp::{Look, Shading};
++
++    fn params() -> IspParams {
++        IspParams {
++            black: 64.0 / SCALE,
++            awb: [2.0, 1.0, 1.6],
++            ccm: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
++            gamma: 1.0 / 2.2,
++            contrast_exp: 1.0,
++            shading: Shading::default(),
++            look: Look::default(),
++            detail: Detail::default(),
++        }
++    }
++
++    const FR: (usize, usize) = (1, 0);
++
++    /// A packed raw frame of the scene `f(x, y)` (linear RGB as it should
++    /// come out), the white balance and shading taken off again.
++    fn shoot(w: usize, h: usize, p: &IspParams, f: impl Fn(usize, usize) -> [f32; 3]) -> Vec<u8> {
++        let stride = w / 4 * 5;
++        let mut d = vec![0u8; stride * h];
++        for y in 0..h {
++            for x in 0..w {
++                let n = colour(x, y, FR);
++                let v = f(x, y)[n] / p.awb[n] / p.shading.at(x, y, w, h)[n];
++                let v = (64.0 + v * (SCALE - 64.0)).round().clamp(0.0, 1023.0) as u16;
++                let b = &mut d[y * stride + x / 4 * 5..][..5];
++                b[x % 4] = (v >> 2) as u8;
++                b[4] |= ((v & 3) as u8) << (2 * (x % 4));
++            }
++        }
++        d
++    }
++
++    fn picture(
++        d: &[u8],
++        w: usize,
++        h: usize,
++        p: &IspParams,
++        rect: (usize, usize, usize, usize),
++    ) -> Vec<u8> {
++        let raw = TetraRaw {
++            data: d,
++            width: w,
++            height: h,
++            stride: w / 4 * 5,
++            first_red: FR,
++        };
++        let mut out = vec![0u8; rect.2 * rect.3 * 3];
++        develop(&raw, p, 1.0, 1.0, rect, |t| {
++            for y in 0..t.height {
++                out[((t.y + y) * rect.2 + t.x) * 3..][..t.width * 3]
++                    .copy_from_slice(&t.rgb[y * t.width * 3..][..t.width * 3]);
++            }
++        })
++        .unwrap();
++        out
++    }
++
++    fn shown(v: f32) -> f32 {
++        v.powf(1.0 / 2.2) * 255.0
++    }
++
++    #[test]
++    fn the_pattern_is_the_sensors() {
++        // GG RR / GG RR / BB GG / BB GG.
++        let row = |y| (0..4).map(|x| colour(x, y, FR)).collect::<Vec<_>>();
++        assert_eq!(row(0), [1, 1, 0, 0]);
++        assert_eq!(row(1), [1, 1, 0, 0]);
++        assert_eq!(row(2), [2, 2, 1, 1]);
++        assert_eq!(row(3), [2, 2, 1, 1]);
++        for i in -30..70isize {
++            let j = wrap(i, 40);
++            assert!(j < 40);
++            assert_eq!((j as isize - i).rem_euclid(4), 0);
++        }
++    }
++
++    #[test]
++    fn a_flat_colour_comes_out_flat_to_the_edges() {
++        let p = params();
++        let want = [0.42f32, 0.25, 0.12];
++        let (w, h) = (80, 64);
++        let d = shoot(w, h, &p, |_, _| want);
++        for px in picture(&d, w, h, &p, (0, 0, w, h)).chunks_exact(3) {
++            for n in 0..3 {
++                assert!((px[n] as f32 - shown(want[n])).abs() < 2.5, "{px:?}");
++            }
++        }
++    }
++
++    #[test]
++    fn shading_is_taken_out() {
++        let mut p = params();
++        p.shading = Shading {
++            k1: [3.5, 3.2, 3.4],
++            k2: [0.2, 0.3, 0.1],
++        };
++        let (w, h) = (160, 120);
++        let d = shoot(w, h, &p, |_, _| [0.4; 3]);
++        for px in picture(&d, w, h, &p, (0, 0, w, h)).chunks_exact(3) {
++            for v in px {
++                assert!((*v as f32 - shown(0.4)).abs() < 5.0, "{px:?}");
++            }
++        }
++    }
++
++    #[test]
++    fn tiles_and_parts_have_no_seams() {
++        let p = IspParams {
++            detail: Detail {
++                denoise: 0.02,
++                chroma_denoise: 0.03,
++                sharpen: 0.5,
++            },
++            ..params()
++        };
++        let (w, h) = (TILE + 88, 96);
++        let scene = |x: usize, y: usize| {
++            let v = 0.3 + 0.15 * (x as f32 * 0.7).sin() * (y as f32 * 0.4).cos();
++            [v, 0.8 * v, 0.6 * v]
++        };
++        let d = shoot(w, h, &p, scene);
++        let whole = picture(&d, w, h, &p, (0, 0, w, h));
++        // The same pixels from a part whose tiles fall elsewhere.
++        let (x, y, pw, ph) = (30, 14, w - 60, 70);
++        let part = picture(&d, w, h, &p, (x, y, pw, ph));
++        for r in 0..ph {
++            let a = &whole[((y + r) * w + x) * 3..][..pw * 3];
++            assert_eq!(a, &part[r * pw * 3..][..pw * 3], "row {r}");
++        }
++    }
++
++    /// Detail finer than the 2x2 blocks survives: the point of this mode.
++    #[test]
++    fn single_pixel_detail_survives() {
++        let p = params();
++        let (w, h) = (128, 128);
++        let scene = |x: usize, y: usize| {
++            let v = 0.35 + 0.2 * ((x as f32 * 2.1).sin() + (y as f32 * 1.9).sin()) * 0.5;
++            [v; 3]
++        };
++        let d = shoot(w, h, &p, scene);
++        let out = picture(&d, w, h, &p, (0, 0, w, h));
++        let (mut err, mut binned, mut n) = (0.0f64, 0.0f64, 0);
++        for y in 8..h - 8 {
++            for x in 8..w - 8 {
++                let want = shown(scene(x, y)[1]);
++                let (bx, by) = (x / 2 * 2, y / 2 * 2);
++                let b = (0..4)
++                    .map(|i| scene(bx + i % 2, by + i / 2)[1])
++                    .sum::<f32>()
++                    / 4.0;
++                err += (out[(y * w + x) * 3 + 1] as f32 - want).powi(2) as f64;
++                binned += (shown(b) - want).powi(2) as f64;
++                n += 1;
++            }
++        }
++        let (err, binned) = ((err / n as f64).sqrt(), (binned / n as f64).sqrt());
++        assert!(err < 0.7 * binned, "off by {err:.1}, binned {binned:.1}");
++    }
++
++    #[test]
++    fn a_short_frame_is_an_error() {
++        let raw = TetraRaw {
++            data: &[0; 100],
++            width: 40,
++            height: 40,
++            stride: 50,
++            first_red: FR,
++        };
++        assert!(develop(&raw, &params(), 1.0, 1.0, (0, 0, 40, 40), |_| ()).is_err());
++    }
++}
+diff --git a/crates/omacam/src/app.rs b/crates/omacam/src/app.rs
+index 7fe3898..584188c 100644
+--- a/crates/omacam/src/app.rs
++++ b/crates/omacam/src/app.rs
+@@ -214,6 +214,11 @@ struct App {
+     /// Photo: HDR bursts on or off.
+     hdr_toggle: gtk::ToggleButton,
+     setting_hdr: Cell<bool>,
++    /// Photo: every pixel of the sensor, on or off.
++    full_toggle: gtk::ToggleButton,
++    setting_full: Cell<bool>,
++    /// A full mode's photo is being developed (the shutter waits for it).
++    developing: Cell<bool>,
+     /// "Hold still" while a burst is taken, then "Merging" until it's saved.
+     burst_chip: gtk::Box,
+     burst_label: gtk::Label,
+@@ -602,6 +607,16 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+     hdr_toggle.set_margin_end(64);
+     hdr_toggle.set_visible(false);
+     overlay.add_overlay(&hdr_toggle);
++    // Beside it: the sensor's full mode.
++    let full_toggle = gtk::ToggleButton::new();
++    full_toggle.add_css_class("fps-toggle");
++    full_toggle.set_tooltip_text(Some("Every pixel of the sensor, for good light"));
++    full_toggle.set_halign(gtk::Align::End);
++    full_toggle.set_valign(gtk::Align::Start);
++    full_toggle.set_margin_top(16);
++    full_toggle.set_margin_end(140);
++    full_toggle.set_visible(false);
++    overlay.add_overlay(&full_toggle);
+     let burst_label = gtk::Label::new(None);
+     let burst_spinner = gtk::Spinner::new();
+     burst_spinner.set_spinning(true);
+@@ -611,7 +626,8 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+     burst_chip.append(&burst_label);
+     burst_chip.set_halign(gtk::Align::Center);
+     burst_chip.set_valign(gtk::Align::Start);
+-    burst_chip.set_margin_top(14);
++    // Under the lock and low light notes, clear of the chips at the top.
++    burst_chip.set_margin_top(122);
+     burst_chip.set_visible(false);
+     burst_chip.set_can_target(false);
+     overlay.add_overlay(&burst_chip);
+@@ -721,6 +737,9 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+         setting_fps: Cell::new(false),
+         hdr_toggle: hdr_toggle.clone(),
+         setting_hdr: Cell::new(false),
++        full_toggle: full_toggle.clone(),
++        setting_full: Cell::new(false),
++        developing: Cell::new(false),
+         burst_chip,
+         burst_label,
+         merging: Cell::new(None),
+@@ -786,6 +805,24 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+             }
+             let mut s = a.settings.borrow().clone();
+             s.hdr = b.is_active();
++            s.full_res &= !s.hdr;
++            if let Err(e) = s.save(&a.settings_path) {
++                a.error(&format!("Settings not saved: {e}"));
++            }
++            *a.settings.borrow_mut() = s;
++            a.push_capture_mode();
++        });
++    }
++    {
++        let a = Rc::downgrade(&app);
++        full_toggle.connect_toggled(move |b| {
++            let Some(a) = a.upgrade() else { return };
++            if a.setting_full.get() {
++                return;
++            }
++            let mut s = a.settings.borrow().clone();
++            s.full_res = b.is_active();
++            s.hdr &= !s.full_res;
+             if let Err(e) = s.save(&a.settings_path) {
+                 a.error(&format!("Settings not saved: {e}"));
+             }
+@@ -808,6 +845,7 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+         app.low_light_chip.upcast_ref(),
+         app.fps_toggle.upcast_ref(),
+         app.hdr_toggle.upcast_ref(),
++        app.full_toggle.upcast_ref(),
+         app.burst_chip.upcast_ref(),
+         app.zoom_indicator.upcast_ref(),
+         app.status_box.upcast_ref(),
+@@ -895,6 +933,7 @@ async fn run_script(app: Rc<App>, steps: Vec<crate::script::Step>) {
+                 _ => app.mode_photo.set_active(true),
+             },
+             Step::Hdr(on) => app.hdr_toggle.set_active(on),
++            Step::FullRes(on) => app.full_toggle.set_active(on),
+             Step::Tap(u, v) => app.tap_at(u, v),
+             Step::Pro(on) => app.pro_toggle.set_active(on),
+             Step::ProEdit(which) => {
+@@ -1162,6 +1201,7 @@ impl App {
+                     transfer_exposure: self.cli.exposure_hints,
+                     tap_to_focus: self.settings.borrow().tap_to_focus,
+                     fast_shutter: self.settings.borrow().fast_shutter,
++                    full_res: self.settings.borrow().full_res,
+                     low_light: self.settings.borrow().low_light,
+                     video_fps: self.settings.borrow().video_fps,
+                     raw_merge: !self.cli.no_raw_merge,
+@@ -1226,6 +1266,10 @@ impl App {
+                     }
+                 }
+             }
++            Msg::Saved(result) if self.developing.take() => {
++                self.handle(Msg::Saved(result));
++                self.refresh();
++            }
+             Msg::Saved(Ok((path, thumb))) => {
+                 let tex = gdk::MemoryTexture::new(
+                     thumb.width as i32,
+@@ -1420,6 +1464,8 @@ impl App {
+                 ..exif::Info::default()
+             },
+         };
++        self.developing
++            .set(p.frame.raw.as_ref().is_some_and(|r| r.blocks));
+         let tx = self.tx.clone();
+         std::thread::spawn(move || {
+             let result = encode_and_write(&p, &dir, &stamp, opts).map_err(|e| format!("{e:#}"));
+@@ -1460,7 +1506,11 @@ impl App {
+ 
+     fn push_capture_mode(self: &Rc<Self>) {
+         let mode = self.capture_mode();
+-        self.with_controller(|c| c.set_capture_mode(mode));
++        let full = self.settings.borrow().full_res;
++        self.with_controller(|c| {
++            c.set_capture_mode(mode);
++            c.set_full_res(full);
++        });
+         self.refresh();
+     }
+ 
+@@ -1519,7 +1569,10 @@ impl App {
+             self.shutter.remove_css_class("busy");
+         }
+         self.shutter.set_sensitive(
+-            !view.capturing && self.merging.get().is_none() && (!view.switching || view.recording),
++            !view.capturing
++                && self.merging.get().is_none()
++                && !self.developing.get()
++                && (!view.switching || view.recording),
+         );
+         let video = view.mode == omacam_core::controller::Mode::Video;
+         if video {
+@@ -1669,17 +1722,34 @@ impl App {
+             self.hdr_toggle.set_active(hdr);
+             self.setting_hdr.set(false);
+         }
++        self.full_toggle
++            .set_visible(self.hdr_toggle.is_visible() && view.full_mp.is_some());
++        if let Some(mp) = view.full_mp {
++            self.full_toggle.set_label(&format!("{mp} MP"));
++        }
++        let full = self.settings.borrow().full_res;
++        if self.full_toggle.is_active() != full {
++            self.setting_full.set(true);
++            self.full_toggle.set_active(full);
++            self.setting_full.set(false);
++        }
+         // A burst: hold still while it's taken, then the merge. The merge
+         // starts while the preview is still coming back, which counts as
+         // capturing, so it wins.
+-        let bursting = view.capturing && matches!(self.capture_mode(), capture::Mode::Burst(_));
++        let full_shot =
++            full && view.full_mp.is_some() && self.capture_mode() == capture::Mode::Full;
++        let bursting = view.capturing
++            && !self.developing.get()
++            && (full_shot || matches!(self.capture_mode(), capture::Mode::Burst(_)));
+         if let Some(n) = self.merging.get() {
+             self.burst_label.set_label(&format!("Merging {n} frames…"));
+         } else if bursting {
+             self.burst_label.set_label("Hold still…");
++        } else if self.developing.get() {
++            self.burst_label.set_label("Developing…");
+         }
+         self.burst_chip
+-            .set_visible(bursting || self.merging.get().is_some());
++            .set_visible(bursting || self.merging.get().is_some() || self.developing.get());
+         let ev_on = ex.caps.ev.is_some()
+             && self
+                 .ev_shown_until
+@@ -2785,24 +2855,28 @@ fn encode_and_write(
+     stamp: &str,
+     opts: PhotoOptions,
+ ) -> anyhow::Result<(PathBuf, photo::Bgrx)> {
+-    let Some(data) = p.frame.data.bytes() else {
+-        anyhow::bail!("the still frame wasn't copied to memory");
+-    };
+     let started = Instant::now();
+-    let raw = photo::Raw {
+-        data,
+-        width: p.frame.size.width,
+-        height: p.frame.size.height,
+-        stride: p.frame.stride,
+-        layout: p.frame.layout,
+-    };
++    let full = p.frame.raw.as_ref().filter(|r| r.blocks);
++    let size = full.map_or(p.frame.size, |r| r.size);
+     // The view's window of the frame (zoom, its center, the photo's
+     // shape, upright as the phone is held in portrait), then turned as
+     // the phone was held.
+-    let window =
+-        omacam_core::framing::frame_window(&p.transform, p.frame.size, opts.portrait_aspect);
+-    let rect = photo::window_rect(raw.width, raw.height, window);
+-    let img = photo::crop_window_and_rotate(&raw, rect, opts.turn)?;
++    let window = omacam_core::framing::frame_window(&p.transform, size, opts.portrait_aspect);
++    let rect = photo::window_rect(size.width, size.height, window);
++    let img = match (full, p.frame.data.bytes()) {
++        (Some(r), _) => photo::develop_full(p, r, rect, opts.turn)?,
++        (None, Some(data)) => {
++            let raw = photo::Raw {
++                data,
++                width: size.width,
++                height: size.height,
++                stride: p.frame.stride,
++                layout: p.frame.layout,
++            };
++            photo::crop_window_and_rotate(&raw, rect, opts.turn)?
++        }
++        (None, None) => anyhow::bail!("the still frame wasn't copied to memory"),
++    };
+     let mut img = photo::crop_to_aspect(img, opts.aspect);
+     if opts.mirror {
+         photo::mirror(&mut img);
+diff --git a/crates/omacam/src/photo.rs b/crates/omacam/src/photo.rs
+index e4a984f..396efa6 100644
+--- a/crates/omacam/src/photo.rs
++++ b/crates/omacam/src/photo.rs
+@@ -319,11 +319,78 @@ fn raw_finish(
+             .unwrap_or(identity),
+         gamma: 1.0 / isp.gamma.unwrap_or(2.2),
+         contrast_exp: contrast_exp(isp.contrast.unwrap_or(1.0)),
++        shading: tuning.shading,
+         look: tuning.look,
+         detail: Detail::for_gain(tuning.detail, isp.sharpness.unwrap_or(1.0), gain),
+     }
+ }
+ 
++/// Develop a full mode's raw frame ([`omacam_merge::tetra`]): the part `rect`
++/// (x, y, w, h, in the raw frame's pixels) turned clockwise by `rotation`.
++pub fn develop_full(
++    p: &omacam_core::controller::Picture,
++    raw: &omacam_core::backend::RawFrame,
++    rect: (u32, u32, u32, u32),
++    rotation: u32,
++) -> Result<Bgrx> {
++    let started = std::time::Instant::now();
++    let isp = raw_finish(p, raw);
++    let meta = &p.frame.meta;
++    // What the preview's exposure had on top of this frame's.
++    let digital = meta.digital_gain.unwrap_or(1.0);
++    let (cx, cy, cw, ch) = rect;
++    let rotation = rotation % 360;
++    let (ow, oh) = if rotation % 180 == 90 {
++        (ch as usize, cw as usize)
++    } else {
++        (cw as usize, ch as usize)
++    };
++    let mut data = vec![0u8; ow * oh * 4];
++    let (cw, ch) = (cw as usize, ch as usize);
++    merge_pool()?.install(|| {
++        omacam_merge::tetra::develop(
++            &omacam_merge::tetra::TetraRaw {
++                data: &raw.data,
++                width: raw.size.width as usize,
++                height: raw.size.height as usize,
++                stride: raw.stride as usize,
++                first_red: (raw.first_red.0 as usize, raw.first_red.1 as usize),
++            },
++            &isp,
++            digital,
++            meta.analog_gain.unwrap_or(1.0),
++            (cx as usize, cy as usize, cw, ch),
++            |t| {
++                for (r, row) in t.rgb.chunks_exact(t.width * 3).enumerate() {
++                    let sy = t.y + r;
++                    for (c, px) in row.chunks_exact(3).enumerate() {
++                        let sx = t.x + c;
++                        // Where (sx, sy) lands after turning clockwise.
++                        let (ox, oy) = match rotation {
++                            90 => (ch - 1 - sy, sx),
++                            180 => (cw - 1 - sx, ch - 1 - sy),
++                            270 => (sy, cw - 1 - sx),
++                            _ => (sx, sy),
++                        };
++                        let i = (oy * ow + ox) * 4;
++                        data[i..i + 4].copy_from_slice(&[px[2], px[1], px[0], 255]);
++                    }
++                }
++            },
++        )
++    })?;
++    tracing::info!(
++        ms = started.elapsed().as_millis() as u64,
++        digital,
++        "full mode developed"
++    );
++    Ok(Bgrx {
++        width: ow as u32,
++        height: oh as u32,
++        data,
++    })
++}
++
+ /// The burst's raw frames as quads, if every frame has one and they match.
+ fn raw_quads(
+     frames: &[omacam_core::controller::Picture],
+diff --git a/crates/omacam/src/script.rs b/crates/omacam/src/script.rs
+index e39cf9d..9bf0b62 100644
+--- a/crates/omacam/src/script.rs
++++ b/crates/omacam/src/script.rs
+@@ -30,6 +30,7 @@ pub enum Step {
+     Mode(String),
+     /// The HDR chip.
+     Hdr(bool),
++    FullRes(bool),
+     /// Show or hide the Pro panel.
+     Pro(bool),
+     /// Open a Pro editor: shutter, iso, wb or focus.
+@@ -79,6 +80,7 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
+             "close-settings" => Step::CloseSettings,
+             "mode" if matches!(arg, "night" | "photo" | "video") => Step::Mode(arg.into()),
+             "hdr" if arg == "on" || arg == "off" => Step::Hdr(arg == "on"),
++            "full" if arg == "on" || arg == "off" => Step::FullRes(arg == "on"),
+             "pro" if arg == "on" || arg == "off" => Step::Pro(arg == "on"),
+             "pro-edit" if ["shutter", "iso", "wb", "focus"].contains(&arg) => {
+                 Step::ProEdit(arg.into())
+diff --git a/crates/omacam/src/settings.rs b/crates/omacam/src/settings.rs
+index 555f892..a6579ba 100644
+--- a/crates/omacam/src/settings.rs
++++ b/crates/omacam/src/settings.rs
+@@ -221,6 +221,9 @@ pub struct Settings {
+     pub stabilization: bool,
+     /// Photos are HDR bursts, merged and tone mapped (the HDR chip).
+     pub hdr: bool,
++    /// Photos use the sensor's full mode, where the lens has one (the chip
++    /// with its megapixels). Not together with HDR.
++    pub full_res: bool,
+ }
+ 
+ impl Default for Settings {
+@@ -246,6 +249,7 @@ impl Default for Settings {
+             video_fps: 30,
+             stabilization: true,
+             hdr: false,
++            full_res: false,
+         }
+     }
+ }
+@@ -385,6 +389,7 @@ mod tests {
+             video_fps: 60,
+             stabilization: false,
+             hdr: true,
++            full_res: true,
+         };
+         s.save(&p).unwrap();
+         let text = std::fs::read_to_string(&p).unwrap();
+diff --git a/data/cheetah.toml b/data/cheetah.toml
+index f48583e..0c01c20 100644
+--- a/data/cheetah.toml
++++ b/data/cheetah.toml
+@@ -25,6 +25,12 @@
+ #   covers the whole view is always drawn true. Turn it on for the main
+ #   camera once it previews in a 4:3 mode (CAMERA-PLAN CAM-M.5b), or drop
+ #   its 16:9 preview for a 4:3 one, which needs no flag.
++# full: { size = [w, h], light = 2.0, max_gain = 16.0 }, the sensor's full mode,
++#   where each pixel is read on its own and each colour filter covers 2x2 of
++#   them. The app offers it as a button when the camera lists raw frames of that
++#   size, and develops the frame itself. light: how much more exposure a frame
++#   needs than the preview's to look as bright. The gain is held to max_gain,
++#   and still_shutter_us is the shutter it aims for (1/100 s when left out).
+ # axis: [x, y], where the lens's optical axis lands on the main camera's
+ #   upright picture (0..1). The lenses sit 1-2 cm apart; at a lens switch the
+ #   crop moves by the difference so the subject stays put. The center until

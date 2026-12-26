@@ -17,7 +17,7 @@ run on a real Mi 10T Pro since 24 December 2026.
 
 ## Where it stands
 
-**20 of 33 parts work** on the phone; the others say what is missing. Each row
+**21 of 33 parts work** on the phone; the others say what is missing. Each row
 links to the notes behind it. Parts with a command in the last column ship
 switched off: run it as root, one per boot, so a fault points at one thing.
 
@@ -34,7 +34,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Wi-Fi hotspot | ❌ Not yet | It starts and guests join, but most get no address ([notes](device/apollo/NOTES.md#wi-fi-hotspot-starts-but-doesnt-work-yet-2026-12-25)) | |
 | Bluetooth | ✅ Works | Low Energy, aptX HD sound and headset calls' LC3-SWB, mSBC and CVSD, measured against a computer; not yet with real headphones ([notes](device/apollo/NOTES.md#bluetooth-on-the-phone-2026-12-25)) | |
 | Battery | ✅ Works | Level, a charge limit in Settings; set to power off cleanly at 3 % (not reached yet) ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
-| Charging | 🟡 Partly | About 1 A at 5 V. Up to 0.7.0 it went past the battery's limit; fixed in the source, not yet checked on the phone ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
+| Charging | 🟡 Partly | About 1 A at 5 V. Up to 0.7.0 it went past the battery's limit; fixed since, and seen to stay under it on the phone up to 71 %. The stop at the charge limit is still to be seen ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
 | Fast charging | 🧪 Not tested | 33 W through the charge pump, with a USB-PD PPS charger; never run ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | `apollo-fastcharge enable` |
 | Vibration | ✅ Works | AW8697, for typing and alerts ([notes](device/apollo/NOTES.md#vibration)) | `apollo-vibration enable` |
 | Torch | ✅ Works | The quick settings tile ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-camera enable` |
@@ -55,7 +55,10 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Clock | ✅ Works | Kept across restarts | |
 | Restart on a hang | ✅ Works | The hardware watchdog, with the crash log kept ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-watchdog enable` |
 | Camera stabiliser | 🟡 Next image | The wide camera's OIS starts and stops with the camera on the phone; how much it steadies isn't measured yet ([notes](device/apollo/NOTES.md#the-wide-cameras-stabiliser-2026-12-25)) | |
-| Notification light | 🟡 Next image | Pulses for what arrived while the screen was off; its driver comes with the next image ([notes](device/apollo/NOTES.md#the-notification-light-2026-12-25)) | |
+| Notification light | ✅ Works | Pulses for what arrived while the screen was off ([notes](device/apollo/NOTES.md#the-notification-light-2026-12-25)) | |
+
+The keyboard is [Squeekboard-Swipe](https://github.com/Imdabossou/Squeekboard-Swipe):
+slide from letter to letter to type a word. Settings, Keyboard turns it off.
 
 What each piece is, where it came from and what is still unknown:
 [`device/apollo/NOTES.md`](device/apollo/NOTES.md); the device package:

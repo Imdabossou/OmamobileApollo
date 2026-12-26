@@ -454,11 +454,13 @@ Item {
 
         DragHandler {
           target: null
-          xAxis.enabled: false
+          property real swipeX: 0
           property real swipeY: 0
-          onActiveTranslationChanged: swipeY = activeTranslation.y
+          onActiveTranslationChanged: { swipeX = activeTranslation.x; swipeY = activeTranslation.y }
           onActiveChanged: {
-            if (active) swipeY = 0
+            if (active) { swipeX = 0; swipeY = 0 }
+            // Sideways: back to the app used last, as over an app.
+            else if (root.sidewaysStep(swipeX, swipeY) !== 0) root.switchApp(root.sidewaysStep(swipeX, swipeY))
             // Through the CLI, like Omarchy's background does: a plugin may
             // only summon panels it owns, and the switcher is its own plugin.
             else if (swipeY < -24)
@@ -591,6 +593,18 @@ Item {
     // As the switcher's Home: an empty workspace, then the home page.
     Quickshell.execDetached(["hyprctl", "dispatch", "hl.dsp.focus({ workspace = \"empty\" })"])
     Quickshell.execDetached(["qs", "ipc", "-p", Quickshell.shellDir, "call", "shell", "call", "omamobile.home", "goHome", ""])
+  }
+
+  // The next open app: 1 is the one used before this, -1 back towards the
+  // newest. Hyprland's side knows the order (omamobile_switch_app in
+  // hypr/phone.lua) and does nothing at either end.
+  function switchApp(step) {
+    Quickshell.execDetached(["hyprctl", "eval", "omamobile_switch_app(" + (step > 0 ? 1 : -1) + ")"])
+  }
+  // Which way a finger that moved this far goes: 1 to the right (an older
+  // app), -1 to the left, 0 when it went more up than sideways, or not far.
+  function sidewaysStep(x, y) {
+    return Math.abs(x) >= 32 && Math.abs(x) > Math.abs(y) ? (x > 0 ? 1 : -1) : 0
   }
 
   // The on-screen keyboard's calls are omamobile.keyboard's (squeekboard's
@@ -739,11 +753,17 @@ Item {
       Item {
         anchors.fill: parent
 
-        HomePill { anchors.centerIn: parent }
+        // It goes along with a finger that moves sideways.
+        HomePill {
+          anchors.centerIn: parent
+          anchors.horizontalCenterOffset: homeSwipe.pull
+          Behavior on anchors.horizontalCenterOffset { NumberAnimation { duration: 90; easing.type: Easing.OutQuad } }
+        }
 
         // The whole strip: nothing of the app is under it, it is below
         // every key, and the side edges' back strips stop above it.
         HomeSwipe {
+          id: homeSwipe
           anchors.fill: parent
           strip: root.oskOpen ? "keyboard" : "pill"
         }
@@ -1216,7 +1236,8 @@ Item {
 
   // Where a home swipe starts. Swipe up and let go, however far: home. Swipe
   // up and hold still for a moment: recent apps, while the finger is still
-  // down, as Android's gesture navigation does. Double-tap: show or
+  // down, as Android's gesture navigation does. Swipe sideways: the next open
+  // app (switchApp), as there. Double-tap: show or
   // hide the on-screen keyboard. Hold still: ask the agent by voice
   // (omamobile.voice) until the finger lets go. strip names the surface in
   // the log: "pill" over an app, "keyboard" under the keyboard.
@@ -1227,6 +1248,9 @@ Item {
     // half of a double tap, and a hold there isn't the pill's. None since
     // 0.2.61 (the pill is the whole bar), kept for keys a layout may add.
     property var ownTaps: []
+    // How far the pill follows a finger that goes sideways.
+    readonly property real pull: swipe.active && !swipe.recents && Math.abs(swipe.swipeX) > Math.abs(swipe.swipeY)
+      && root.appOnScreen && !root.opened && !root.pageOpen ? Math.max(-48, Math.min(48, swipe.swipeX * 0.4)) : 0
 
     function onOwnKey(x, y) {
       var keys = swipeArea.ownTaps || []
@@ -1268,11 +1292,12 @@ Item {
     DragHandler {
       id: swipe
       target: null
-      xAxis.enabled: false
+      property real swipeX: 0
       property real swipeY: 0
       property bool recents: false
       property real restY: 0
       onActiveTranslationChanged: {
+        swipeX = activeTranslation.x
         swipeY = activeTranslation.y
         // Over the open drawer a swipe only closes it: recent apps from
         // there left the drawer half open over the next app.
@@ -1280,15 +1305,22 @@ Item {
         // Only a finger that stops opens recent apps, however far it went:
         // the wait starts again each time it has moved on by more than a
         // resting finger's tremble.
-        if (swipeY > -24) hold.stop()
+        if (swipeY > -24 || Math.abs(swipeX) > Math.abs(swipeY)) hold.stop()
         else if (!hold.running || Math.abs(swipeY - restY) > 8) {
           restY = swipeY
           hold.restart()
         }
       }
       onActiveChanged: {
-        if (active) { swipeY = 0; recents = false; return }
+        if (active) { swipeX = 0; swipeY = 0; recents = false; return }
         hold.stop()
+        var step = recents ? 0 : root.sidewaysStep(swipeX, swipeY)
+        if (step !== 0) {
+          console.log("omamobile-home-indicator: swipe sideways", Math.round(swipeX), "(" + swipeArea.strip + ")")
+          // Only from app to app: a page or the drawer stays as it is.
+          if (root.appOnScreen && !root.opened && !root.pageOpen) root.switchApp(step)
+          return
+        }
         console.log("omamobile-home-indicator: swipe", Math.round(swipeY), recents ? "recents" : "", "(" + swipeArea.strip + ")")
         if (!recents && swipeY < -24 && root.closePages()) {
           // Over a page: it closes, and so does what it was opened over.

@@ -187,6 +187,60 @@ Item {
       zones({})
     }
 
+    function swipeTo(item, dx, dy) {
+      var x = item.width / 2, y = item.height / 2
+      var t = touchEvent(item)
+      t.press(0, item, x, y).commit()
+      for (var i = 1; i <= 12; i++) { t.move(0, item, x + dx * i / 12, y + dy * i / 12).commit(); wait(5) }
+      t.release(0, item, x + dx, y + dy).commit()
+      wait(30)
+    }
+
+    function test_a_swipe_sideways_goes_to_the_next_app() {
+      var strips = ["pillStrip", "keyboardStrip"]
+      zones({ app: true })
+      for (var i = 0; i < strips.length; i++) {
+        var strip = find(harness, strips[i])
+        Quickshell.executed = []
+        swipeTo(strip, 90, -10)
+        compare(calls("omamobile_switch_app(1)"), 1, strips[i] + ": " + JSON.stringify(Quickshell.executed))
+        swipeTo(strip, -90, 5)
+        compare(calls("omamobile_switch_app(-1)"), 1, strips[i])
+        compare(Quickshell.executed.length, 2, "and nothing else: no home, no keyboard, no voice")
+        wait(400)
+      }
+      var pill = find(harness, "pillStrip")
+      Quickshell.executed = []
+      swipeTo(pill, 20, 0)
+      compare(Quickshell.executed.length, 0, "a short one does nothing")
+      swipeTo(pill, 60, -72)
+      compare(calls("hl.dsp.focus"), 1, "one that goes more up than sideways goes home")
+      compare(calls("omamobile_switch_app"), 0)
+      zones({})
+    }
+
+    function test_a_swipe_sideways_leaves_a_page_and_the_drawer_alone() {
+      var strip = find(harness, "pillStrip")
+      var states = [{ app: true, page: true }, { app: true, drawer: true, osk: true }, { osk: true }]
+      for (var i = 0; i < states.length; i++) {
+        zones(states[i])
+        harness.pagesClosed = 0
+        swipeTo(strip, 90, -30)
+        compare(Quickshell.executed.length, 0, JSON.stringify(states[i]))
+        compare(harness.pagesClosed, 0)
+        wait(400)
+      }
+      zones({})
+    }
+
+    function test_a_swipe_sideways_on_the_dock_goes_back_to_the_last_app() {
+      var dock = find(harness, "dock")
+      zones({})
+      swipeTo(dock, 90, -10)
+      compare(calls("omamobile_switch_app(1)"), 1, JSON.stringify(Quickshell.executed))
+      compare(Quickshell.executed.length, 1, "no drawer, no recent apps")
+    }
+
     function test_the_strip_is_just_the_pill() {
       var strips = ["pillStrip", "keyboardStrip"]
       for (var i = 0; i < strips.length; i++) {

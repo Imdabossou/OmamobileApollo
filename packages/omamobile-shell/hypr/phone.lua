@@ -138,7 +138,67 @@ hl.window_rule({
 -- Under pcall: a Hyprland that refuses either call keeps its cut, and the rest
 -- of this file (the lock after boot, the binds, the device's own rules) loads.
 pcall(hl.curve, "omamobileWorkspaceFade", { type = "bezier", points = { { 0.23, 1 }, { 0.32, 1 } } })
-pcall(hl.animation, { leaf = "workspaces", enabled = true, speed = 2, bezier = "omamobileWorkspaceFade", style = "fade" })
+local fade = { leaf = "workspaces", enabled = true, speed = 2, bezier = "omamobileWorkspaceFade", style = "fade" }
+pcall(hl.animation, fade)
+
+-- A swipe sideways on the home pill goes through the open apps, as on
+-- Android (omamobile.launcher runs omamobile_switch_app): to the right, the
+-- app used before this one, and on to older ones; to the left, back again.
+-- The apps are screens here, so two that share one count as one. The row is
+-- the order they were last used in, and it stays as it is while swiping
+-- (each switch makes an app the newest), until another app is opened, one
+-- closes, or a screen is reached some other way. From the home screen, which
+-- isn't in the row, a swipe to the right opens the newest.
+if hl.animation then
+  -- The switch slides instead of fading. Remember what a line after this
+  -- file asks for (the cut, say), to respect it and to put it back.
+  local set = hl.animation
+  hl.animation = function(t)
+    if type(t) == "table" and t.leaf == "workspaces" then fade = t end
+    return set(t)
+  end
+  local slides = 0
+  function omamobile_slide(side)
+    if not hl.timer or fade.enabled == false then return end
+    if not pcall(set, { leaf = "workspaces", enabled = true, speed = 3, bezier = "omamobileWorkspaceFade", style = "slide " .. side }) then return end
+    slides = slides + 1
+    local this = slides
+    hl.timer(function()
+      if this == slides then pcall(set, fade) end
+    end, { timeout = 400, type = "oneshot" })
+  end
+end
+local row, place = {}, 0
+function omamobile_switch_app(step) -- 1: older, -1: newer
+  local here = hl.get_active_workspace()
+  here = here and here.id
+  local used, open = {}, 0 -- each screen with a window: when it was last used
+  for _, w in ipairs(hl.get_windows() or {}) do
+    local id = w.mapped ~= false and w.workspace and not w.workspace.special and w.workspace.id
+    if id then
+      if not used[id] then open = open + 1 end
+      local age = w.focus_history_id or 0
+      if age < 0 then age = math.huge end
+      used[id] = math.min(used[id] or math.huge, age)
+    end
+  end
+  local same = #row == open and row[place] == here
+  for _, id in ipairs(row) do same = same and used[id] ~= nil end
+  if not same then
+    row, place = {}, 0
+    for id in pairs(used) do row[#row + 1] = id end
+    table.sort(row, function(a, b)
+      if used[a] ~= used[b] then return used[a] < used[b] end
+      return a < b
+    end)
+    for i, id in ipairs(row) do if id == here then place = i end end
+  end
+  local to = place + step
+  if not row[to] then return end
+  place = to
+  if omamobile_slide then omamobile_slide(step > 0 and "left" or "right") end
+  hl.dispatch(hl.dsp.focus({ workspace = tostring(row[place]) }))
+end
 
 -- Lock after boot, like a phone: the session logs in automatically, then
 -- Omarchy's lock comes up with its PIN pad. Only once a PIN is set (the

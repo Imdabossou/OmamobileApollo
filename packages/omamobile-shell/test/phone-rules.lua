@@ -18,6 +18,7 @@ local noop = function() end
 -- Binds as Hyprland keeps them: a list that hl.unbind empties per key.
 local binds, devices = {}, {}
 local events, timers, dispatched = {}, {}, {}
+local windows, active = {}, 1
 local function dsp(name) return function(arg) return { dsp = name, arg = arg } end end
 hl = {
   config = function(t) merge(config, t) end,
@@ -41,6 +42,8 @@ hl = {
   on = function(name, fn) events[name] = fn end,
   timer = function(fn, opts) timers[#timers + 1] = { fn = fn, opts = opts } end,
   dispatch = function(d) dispatched[#dispatched + 1] = d end,
+  get_active_workspace = function() return { id = active } end,
+  get_windows = function() return windows end,
   dsp = { window = { fullscreen_state = dsp("fullscreen_state"), cycle_next = dsp("cycle_next"), bring_to_top = dsp("bring_to_top"), move = dsp("move") }, focus = dsp("focus") },
 }
 o = {
@@ -165,6 +168,64 @@ do
   check(#open(app) == 0, "an app that fills the screen is left alone")
   local gone = popup_at(-92, 634); gone.mapped = false
   check(#open(gone) == 0, "one that closed at once is left alone")
+end
+-- The sideways swipe on the home pill
+do
+  local clock = {} -- screens, the last used first
+  local loaded = #animations
+  local function use(id)
+    active = id
+    for i, w in ipairs(clock) do if w == id then table.remove(clock, i) break end end
+    table.insert(clock, 1, id)
+    for _, w in ipairs(windows) do
+      for i, c in ipairs(clock) do if w.workspace.id == c then w.focus_history_id = i - 1 end end
+    end
+  end
+  local function open(id, special) windows[#windows + 1] = { mapped = true, workspace = { id = id, special = special or false }, focus_history_id = 99 } end
+  local function swipe(step)
+    dispatched, timers = {}, {}
+    omamobile_switch_app(step)
+    if #dispatched == 0 then return "stays" end
+    check(#dispatched == 1 and dispatched[1].dsp == "focus", "one switch a swipe")
+    use(tonumber(dispatched[1].arg.workspace))
+    return active
+  end
+  for _, id in ipairs({ 1, 2, 3, 4 }) do open(id) end
+  open(4) -- two apps on one screen
+  open(-99, true)
+  for _, id in ipairs({ 2, 4, 3, 1 }) do use(id) end
+  check(swipe(-1) == "stays", "nothing is newer than the app in use")
+  check(swipe(1) == 3 and swipe(1) == 4 and swipe(1) == 2, "to the right, ever older apps, a shared screen once")
+  check(swipe(1) == "stays", "and it stops at the oldest")
+  check(swipe(-1) == 4 and swipe(-1) == 3 and swipe(-1) == 1 and swipe(-1) == "stays", "to the left, the same way back")
+  swipe(1); use(4)
+  check(swipe(1) == 3 and swipe(-1) == 4, "an app reached another way starts a new row")
+  active = 7
+  check(swipe(-1) == "stays" and swipe(1) == 4, "from the home screen, the app used last")
+  open(9); use(9)
+  check(swipe(1) == 4, "a new app is the newest")
+  windows = {}; active = 7
+  check(swipe(1) == "stays", "with no app open, nothing")
+  if os.getenv("FADE_CASE") == "refused" then
+    windows = {}; open(1); open(2); use(2); use(1)
+    check(swipe(1) == 2, "without the animation the switch still works")
+  else
+  -- the slide, and what a line after phone.lua asked for
+  windows = {}; open(1); open(2); use(2); use(1)
+  local function last() return animations[#animations] end
+  swipe(1)
+  check(last().leaf == "workspaces" and last().style == "slide left", "an older app comes in from the left")
+  for _, t in ipairs(timers) do t.fn() end
+  check(last().style == "fade", "then the fade is back")
+  swipe(-1)
+  check(last().style == "slide right", "and the way back from the right")
+  for _, t in ipairs(timers) do t.fn() end
+  hl.animation({ leaf = "workspaces", enabled = false })
+  local n = #animations
+  check(swipe(1) == 2 and #animations == n, "with the animation switched off it stays a cut")
+  end
+  windows, active, timers, dispatched = {}, 1, {}, {}
+  for i = #animations, loaded + 1, -1 do animations[i] = nil end -- the checks below are on phone.lua's own
 end
 local nautilus = { class = "^org.gnome.Nautilus$" }
 check(effect(nautilus, "maximize") == true and effect(nautilus, "float") == false

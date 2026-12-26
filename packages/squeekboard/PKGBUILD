@@ -12,8 +12,8 @@
 # Ghassan Alduraibi, Philip Goto.
 pkgname=squeekboard
 pkgver=1.43.1
-_commit=bef83b26032b7aaaf0facef402160ccced676d0d
-pkgrel=6.2
+_commit=98f6383948d27adef993bfa088f5df112514da7c
+pkgrel=6.3
 pkgdesc='An on-screen-keyboard input method for Wayland, with swipe typing'
 arch=(aarch64)
 url='https://github.com/Imdabossou/Squeekboard-Swipe'
@@ -27,7 +27,7 @@ conflicts=(stevia)
 provides=(phosh-osk-provider)
 options=(!debug)
 source=("squeekboard-swipe-$_commit.tar.gz::$url/archive/$_commit.tar.gz")
-sha256sums=('536d50b2b189202257974554ba6963143e3496489043ef2467e5f0549df0b31e')
+sha256sums=('96f3e7fc1173d7420abf866a019cf33f46ecc4ff495e734054e56e5152177873')
 
 prepare() {
   cd "Squeekboard-Swipe-$_commit"

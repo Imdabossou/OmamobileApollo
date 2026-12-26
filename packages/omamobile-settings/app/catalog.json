@@ -18,6 +18,14 @@
         "requires": "charge"
       },
       {
+        "id": "keyboard",
+        "title": "Keyboard",
+        "detail": "Swipe typing",
+        "icon": "keyboard",
+        "page": "keyboard",
+        "requires": "keyboard"
+      },
+      {
         "id": "accessibility",
         "title": "Accessibility",
         "detail": "Text size and animations",
@@ -66,6 +74,10 @@
   },
   "battery": {
     "title": "Battery",
+    "rows": []
+  },
+  "keyboard": {
+    "title": "Keyboard",
     "rows": []
   },
   "accessibility": {

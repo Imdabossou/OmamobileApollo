@@ -31,11 +31,11 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     });
     reloadTheme();
     rebuild();
-    QTimer::singleShot(0, this, [this] { probe("charge"); });
+    QTimer::singleShot(0, this, [this] { probe("charge"); probe("keyboard"); });
 }
 void Backend::probe(const QString &tool) {
     // The same fixed-argument call the page makes (actionrunner.cpp): bash, no startup file, one `get`.
-    auto *p = &m_chargeProbe;
+    auto *p = m_probes[tool] = new QProcess(this);
     connect(p, &QProcess::finished, this, [this, p, tool](int code, QProcess::ExitStatus status) {
         const auto raw = p->readAllStandardOutput().left(4096);
         p->readAllStandardError();
@@ -60,10 +60,11 @@ bool Backend::shown(const QJsonObject &row) const {
     return tool.isEmpty() || m_availableTools.contains(tool);
 }
 Backend::~Backend() {
-    m_chargeProbe.disconnect(this);
-    if (m_chargeProbe.state() != QProcess::NotRunning) {
-        m_chargeProbe.kill();
-        m_chargeProbe.waitForFinished(1000);
+    for (auto *p : std::as_const(m_probes)) {
+        p->disconnect(this);
+        if (p->state() == QProcess::NotRunning) continue;
+        p->kill();
+        p->waitForFinished(1000);
     }
     m_roundingQuery.disconnect(this);
     if (m_roundingQuery.state() != QProcess::NotRunning) {

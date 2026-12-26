@@ -36,6 +36,15 @@ private slots:
                 ? "printf '%s\\n' '{\"text\":{\"available\":true,\"size\":14,\"sizes\":[12,14,16,18]},\"animations\":{\"available\":true,\"on\":false}}'\n"
                 : "printf '%s\\n' '{\"text\":{\"available\":false},\"animations\":{\"available\":false}}'\n");
         }
+        // The keyboard: one that can swipe and logs each call's arguments, and one that can't
+        QFile k(stubs("on") + "/keyboard.sh");
+        QVERIFY(k.open(QIODevice::WriteOnly));
+        k.write("printf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/keyboard-calls\"\n"
+                "case \"$*\" in 'set swipe off') s=false e= ;; 'set spelling american') s=true e=',\"error\":\"no\"' ;; *) s=true e= ;; esac\n"
+                "printf '{\"available\":true,\"swipe\":%s,\"spelling\":\"british\",\"learns\":false%s}\\n' $s \"$e\"\n");
+        QFile noSwipe(stubs("off") + "/keyboard.sh");
+        QVERIFY(noSwipe.open(QIODevice::WriteOnly));
+        noSwipe.write("printf '%s\\n' '{\"available\":false}'\n");
         // "rec": a charger that starts with no limit, takes every set, and logs each call's arguments
         QVERIFY(QDir(m_stubs.path()).mkpath("rec"));
         QFile rec(stubs("rec") + "/charge.sh");
@@ -48,10 +57,11 @@ private slots:
         Backend on;
         on.setBackendDir(stubs("on"));
         QCOMPARE(on.rows().size(), 3);
-        QTRY_COMPARE(on.rows().size(), 4);
+        QTRY_COMPARE(on.rows().size(), 5); // Battery and Keyboard
         Backend off;
         off.setBackendDir(stubs("off"));
         off.setToolAvailable("charge", true);
+        off.setToolAvailable("keyboard", true);
         QTRY_COMPARE(off.rows().size(), 3); // the probe's answer clears it
     }
     void navigationRejectsUnknownAndHiddenActions() {
@@ -131,6 +141,54 @@ private slots:
             QCOMPARE(page->property("textSize").toInt(), 14);
             QCOMPARE(page->property("anim").toString(), QString("off"));
         }
+    }
+    void keyboardPageShowsAndSetsSwipeTyping() {
+        ActionRunner runner;
+        runner.setBackendDir(stubs("on"));
+        Backend backend; // outlives the engine, as above; its probe gets the other stub, so only the page's calls are logged
+        backend.setBackendDir(stubs("off"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("actions", &runner);
+        QQmlComponent component(&engine, QUrl("qrc:/KeyboardPage.qml"));
+        QFile::remove(stubs("on") + "/keyboard-calls");
+        std::unique_ptr<QObject> page(component.create());
+        QVERIFY2(page, qPrintable(component.errorString()));
+        QTRY_VERIFY(!page->property("busy").toBool());
+        auto *swipe = page->findChild<QObject *>("swipeSwitch");
+        auto *learns = page->findChild<QObject *>("learnsSwitch");
+        QVERIFY(swipe && learns);
+        QVERIFY(swipe->property("checked").toBool() && !learns->property("checked").toBool());
+        QVERIFY(learns->property("enabled").toBool());
+        QCOMPARE(page->property("spelling").toString(), QString("british"));
+        QCOMPARE(page->property("status").toString(), QString());
+        // off, and the two that hang on it can't be touched
+        QVERIFY(QMetaObject::invokeMethod(page.get(), "set", Q_ARG(QVariant, "swipe"), Q_ARG(QVariant, "off")));
+        QTRY_VERIFY(!page->property("busy").toBool());
+        QVERIFY(!swipe->property("checked").toBool() && !learns->property("enabled").toBool());
+        // a set that didn't take says so and keeps what was read back
+        QVERIFY(QMetaObject::invokeMethod(page.get(), "set", Q_ARG(QVariant, "spelling"), Q_ARG(QVariant, "american")));
+        QTRY_VERIFY(!page->property("busy").toBool());
+        QCOMPARE(page->property("status").toString(), QString("no"));
+        QCOMPARE(page->property("spelling").toString(), QString("british"));
+        QFile calls(stubs("on") + "/keyboard-calls");
+        QVERIFY(calls.open(QIODevice::ReadOnly));
+        QCOMPARE(calls.readAll(), QByteArray("get\nset swipe off\nset spelling american\n"));
+    }
+    void keyboardPageSaysWhenItCannotSwipe() {
+        ActionRunner runner;
+        runner.setBackendDir(stubs("off"));
+        Backend backend;
+        backend.setBackendDir(stubs("off"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("actions", &runner);
+        QQmlComponent component(&engine, QUrl("qrc:/KeyboardPage.qml"));
+        std::unique_ptr<QObject> page(component.create());
+        QVERIFY2(page, qPrintable(component.errorString()));
+        QTRY_VERIFY(!page->property("busy").toBool());
+        QVERIFY(!page->property("available").toBool());
+        QCOMPARE(page->property("status").toString(), QString("This keyboard has no swipe typing."));
     }
     void runnerKnowsChargeAndRejectsOthers() {
         ActionRunner runner;

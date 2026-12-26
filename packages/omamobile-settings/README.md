@@ -51,6 +51,10 @@ Omarchy's own command: `omarchy-display-text-size` (the shell's font base-size, 
 terminals' font size) and `omarchy-hyprland-toggle no-animations` (also blur and shadows; Hyprland reloads). The page
 runs `backends/accessibility.sh`, which reads the size back from `~/.config/omarchy/shell.toml` and the animations from
 the running Hyprland, and puts the flag back when Hyprland didn't take it (with no running Hyprland it keeps the flag for the next start and says so). A control whose command is missing isn't shown.
+
+A fourth page, Keyboard, turns swipe typing on or off, picks the English spelling a swipe gives and whether the
+keyboard learns words (`backends/keyboard.sh`, squeekboard's own GSettings keys). Its row shows only where the
+on-screen keyboard has those keys: squeekboard from github.com/Imdabossou/Squeekboard-Swipe, not the one it comes from.
 Omarchy's existing tools continue to provide the other settings changes. Network, wallpaper, app management and
 recording controls are separate future contributions with their own runtime
 contracts and tests; this catalog does not offer those routes.

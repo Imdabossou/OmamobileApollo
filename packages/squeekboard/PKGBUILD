@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: 0BSD
+#
+# squeekboard with swipe typing, from its own repository
+# (github.com/Imdabossou/Squeekboard-Swipe): a fork that follows squeekboard's
+# releases. Named only: a device that wants it lists it in ROOTFS_PACKAGES.
+# Without it Arch's own squeekboard is installed; nothing else depends on which.
+#
+# Derived from Arch Linux's squeekboard PKGBUILD, 1.43.1-6 (0BSD), whose two
+# patches are in the fork. pkgrel 6.N: above Arch's 6 and below its 7.
+#
+# Maintainer of the original: Balló György; contributors Jelle van der Waa,
+# Ghassan Alduraibi, Philip Goto.
+pkgname=squeekboard
+pkgver=1.43.1
+_commit=bef83b26032b7aaaf0facef402160ccced676d0d
+pkgrel=6.2
+pkgdesc='An on-screen-keyboard input method for Wayland, with swipe typing'
+arch=(aarch64)
+url='https://github.com/Imdabossou/Squeekboard-Swipe'
+# The last three: the words
+license=(GPL-3.0-or-later CC-BY-SA-4.0 LicenseRef-CC-BY-2.0-FR LicenseRef-SCOWL)
+depends=(cairo dconf feedbackd gdk-pixbuf2 glib2 glibc gnome-desktop gtk3 libgcc
+         libxkbcommon pango wayland)
+makedepends=(glib2-devel libbsd meson python-gobject rust wayland-protocols)
+optdepends=('python-gobject: squeekboard-entry command')
+conflicts=(stevia)
+provides=(phosh-osk-provider)
+options=(!debug)
+source=("squeekboard-swipe-$_commit.tar.gz::$url/archive/$_commit.tar.gz")
+sha256sums=('536d50b2b189202257974554ba6963143e3496489043ef2467e5f0549df0b31e')
+
+prepare() {
+  cd "Squeekboard-Swipe-$_commit"
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+  arch-meson "Squeekboard-Swipe-$_commit" build --buildtype=release
+  CARGO_NET_OFFLINE=true meson compile -C build
+}
+
+package() {
+  meson install -C build --destdir "$pkgdir" --no-rebuild
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" \
+    "Squeekboard-Swipe-$_commit"/words/{WORDS,SCOWL}
+}

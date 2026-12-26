@@ -610,7 +610,10 @@ loaded profiles and the active one; if Three UK's isn't active,
   reached 4.62 V. 0037 alone isn't enough: by the fuel gauge the charger holds
   the battery 22 mV over the setting and 11 mV more per ampere (set 4.33, 4.36,
   4.39 and 4.45 V, held 4.358 V at 0.59 A, 4.391 at 0.80, 4.424 at 1.02 and
-  4.488 at 1.46), so patch 0041 sets 60 mV less than the maximum. Check:
+  4.488 at 1.46), so patch 0041 sets 60 mV less than the maximum
+  (2026-12-26: 4.454 V at most from 58 to 71 % at up to 1.46 A, 34 °C). The
+  limit works when it is set below the present charge: off within 6 s, on
+  again once it is raised. A stop at 80 % on the way up is still to be seen. Check:
   register 0x1070 of the PM8150B (USID 2) must read 0x52 (3.6 V + 82 * 10 mV).
   0041 also corrects "Not charging", which the last part of every charge read.
   On the phone (2026-12-24) a plain charger gave 0.9 to 1.15 A at 4.7 V, and
@@ -1138,6 +1141,36 @@ hotspot). Fast restarts of the hotspot crashed the firmware once; it recovered.
 
 Once that works, look at the firewall: nothing in ufw's rules lets a guest ask
 for an address or a name (UDP 67 and 53).
+
+## Keyboard with swipe typing (2026-12-26)
+
+The image installs `packages/squeekboard`: squeekboard 1.43.1 with swipe
+typing, from its own repository (github.com/Imdabossou/Squeekboard-Swipe).
+It is not device support: without the package in `ROOTFS_PACKAGES` the phone
+gets Arch's squeekboard, and nothing else changes. On this phone 25 of 26
+words swiped by a script came out right, at about 240 ms of CPU a word and
+18 MB more memory. `omamobile-osk` starts a crashed squeekboard again.
+
+## Android apps with Waydroid (2026-12-26)
+
+`omamobile-waydroid` (0.1.7) works here with no changes beyond
+`LCD_DENSITY=384` in `/etc/omamobile/waydroid.conf`: Android starts in about
+20 s on the Adreno 650 (freedreno), has network, and can't make device nodes.
+With `MULTI_WINDOWS=true` an app opens in a desktop-sized window (about
+three quarters of the width, with a title bar) until `am task resize`;
+`MULTI_WINDOWS=false` fills the screen and adds a back button. After a change
+run `omamobile-waydroid props`.
+
+WhatsApp beside its web page, both signed out, on the charger:
+
+| | Android app | Web app in Chromium |
+| --- | --- | --- |
+| Memory (drop in `MemAvailable`) | 1.4 GB, nearly all of it Android itself | 0.45 GB |
+| CPU in the background, of one core | 1 to 11 % | about 26 % |
+| Storage | 2.7 GB | 0.4 GB |
+
+Neither was signed in, so the CPU figures say little about real use, and
+battery draw can't be read on the charger.
 
 ## Kernel options and the module folder (2026-12-25)
 

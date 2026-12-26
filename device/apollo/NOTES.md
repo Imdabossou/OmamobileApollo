@@ -613,8 +613,9 @@ loaded profiles and the active one; if Three UK's isn't active,
   4.488 at 1.46), so patch 0041 sets 60 mV less than the maximum
   (2026-12-26: 4.454 V at most from 58 to 71 % at up to 1.46 A, 36 °C). The
   limit works when it is set below the present charge: off within 6 s, on
-  again once it is raised. A stop at 80 % on the way up is still to be seen:
-  that charge was cut by hand at 71 %. With charging off and the cable in, the
+  again once it is raised. On 2026-12-26 it stopped by itself at
+  80 % on the way up from 65 % (current 0, 33 °C). The night before, a watch
+  script had cut a charge at 71 %. With charging off and the cable in, the
   gauge then rose to 81 % in two hours without any current, correcting itself
   at rest, so its percentage can be 10 points low during a charge. Check:
   register 0x1070 of the PM8150B (USID 2) must read 0x52 (3.6 V + 82 * 10 mV).

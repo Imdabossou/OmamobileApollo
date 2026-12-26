@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Quick while a finger is on the screen: the slowest speed of the processor
+and the graphics chip is raised at the first touch, and put back shortly after
+the last one. Their governors only notice the work once the first frames of an
+animation have been late; a finger comes before every one of them."""
+import glob, os, select, signal, sys, time
+
+HOLD = 0.7      # after the last touch: a switch between apps takes 0.3 s
+CPU = 0.55      # of a cluster's top speed
+GPU = 0.8
+
+
+def read(path):
+    with open(path) as f: return f.read().split()
+
+
+def write(path, value):
+    try:
+        with open(path, 'w') as f: f.write(str(value))
+    except OSError: pass
+
+
+def pick(steps, share):
+    """The slowest step that is at least this share of the fastest."""
+    steps = sorted(int(s) for s in steps)
+    return next(s for s in steps if s >= steps[-1] * share)
+
+
+def knobs(root='/sys'):
+    """(file, resting value, value under a finger) for each chip there is."""
+    found = []
+    for p in sorted(glob.glob(root + '/devices/system/cpu/cpufreq/policy*')):
+        found.append((p + '/scaling_min_freq', p + '/scaling_available_frequencies', CPU))
+    for p in sorted(glob.glob(root + '/class/devfreq/*.gpu')):
+        found.append((p + '/min_freq', p + '/available_frequencies', GPU))
+    out = []
+    for path, steps, share in found:
+        try:
+            steps = read(steps)
+            out.append((path, min(int(s) for s in steps), pick(steps, share)))
+        except (OSError, ValueError, StopIteration): pass
+    return out
+
+
+def touchscreen(root='/sys'):
+    for name in sorted(glob.glob(root + '/class/input/event*/device/name')):
+        d = os.path.dirname(name)
+        try:
+            # ABS_MT_POSITION_X, and INPUT_PROP_DIRECT: a screen, not a pad
+            if int(read(d + '/capabilities/abs')[-1], 16) >> 0x35 & 1 and int(read(d + '/properties')[-1], 16) & 2:
+                return '/dev/input/' + name.split('/')[-3]
+        except (OSError, ValueError, IndexError): pass
+    return None
+
+
+def main():
+    chips, screen = knobs(), touchscreen()
+    if not chips or not screen: sys.exit('no touchscreen, or no speeds to set')
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    fd = os.open(screen, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        while True:
+            select.select([fd], [], [])
+            for path, _, fast in chips: write(path, fast)
+            touched = True
+            while touched:                  # not at every one of 240 events a second
+                time.sleep(HOLD)
+                touched = False
+                try:
+                    while os.read(fd, 24 * 256): touched = True
+                except BlockingIOError: pass
+            for path, rest, _ in chips: write(path, rest)
+    finally:
+        for path, rest, _ in chips: write(path, rest)
+
+
+if __name__ == '__main__':
+    main()

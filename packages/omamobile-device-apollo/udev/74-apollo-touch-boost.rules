@@ -1,0 +1,2 @@
+# The graphics chip has speeds to choose from: quicker under a finger
+ACTION=="add", SUBSYSTEM=="devfreq", KERNEL=="*.gpu", TAG+="systemd", ENV{SYSTEMD_WANTS}+="apollo-touch-boost.service"

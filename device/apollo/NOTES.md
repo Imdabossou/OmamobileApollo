@@ -1179,6 +1179,29 @@ WhatsApp beside its web page, both signed out, on the charger:
 Neither was signed in, so the CPU figures say little about real use, and
 battery draw can't be read on the charger.
 
+## Smooth app switching (2026-12-26)
+
+Counted on the phone from the page flips (`drm_vblank_event_delivered`) over
+half a second after each switch, at 144 Hz: 87 % of the frames were shown, the
+losses all in the first tenth of a second, with the GPU at 305 MHz and the CPU
+clusters at their lowest speeds. `simple_ondemand` looks every 50 ms and
+schedutil needs a few busy frames, so the start of each animation is late.
+`apollo-touch-boost` raises the lowest speeds (GPU 490 MHz, CPU 1.1/1.4/1.6 GHz)
+at the first touch and puts them back 0.7 s after the last: 94 % shown, 36
+frames lost over nine switches instead of 82. `/etc/omamobile/no-touch-boost`
+keeps it off.
+
+## Hyprland's realtime limit (2026-12-26)
+
+On one of eight first starts in QEMU Hyprland died without a core dump 1.7 s
+after the lock came up, and `start-hyprland` brought it back in safe mode: no
+bar, no keyboard. Hyprland takes SCHED_RR from rtkit and with it a hard
+RLIMIT_RTTIME of 200 ms, which is a SIGKILL; its own SIGXCPU handler, at
+150 ms, only runs outside the kernel. A test program that stays in one long
+read is killed at 200 ms and survives at 2 s. That this is what killed
+Hyprland is likely, not proven: ten restarts under load did not repeat it. The
+phone logged the 150 ms warning twice in two days. rtkit's limit is 2 s here.
+
 ## Kernel options and the module folder (2026-12-25)
 
 Memory that keeps open apps longer (`LRU_GEN`), IPv6 router preferences and

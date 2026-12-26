@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# Started by udev (74-apollo-touch-boost.rules) once the graphics chip's speeds
+# are there. Off for good: touch /etc/omamobile/no-touch-boost
+[Unit]
+Description=Quick processor and graphics while a finger is on the screen
+ConditionPathExists=!/etc/omamobile/no-touch-boost
+
+[Service]
+ExecStart=/usr/lib/omamobile-apollo/apollo-touch-boost
+Restart=on-failure
+RestartSec=30
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

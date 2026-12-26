@@ -963,3 +963,31 @@ with tempfile.TemporaryDirectory() as d:
         put(N + 'history.json', junk); assert not x.step(111, False, d)
 PY
 echo ok notification light
+
+# quick under a finger: the right screen, speeds that exist, rest put back
+python3 - <<'PY'
+import importlib.machinery, importlib.util, os, sys, tempfile
+sys.dont_write_bytecode = True
+l = importlib.machinery.SourceFileLoader('tb', 'bin/apollo-touch-boost')
+tb = importlib.util.module_from_spec(importlib.util.spec_from_loader('tb', l)); l.exec_module(tb)
+assert tb.pick(['300', '600', '1000'], 0.55) == 600 and tb.pick(['5'], 0.8) == 5
+with tempfile.TemporaryDirectory() as d:
+    def put(path, value):
+        path = os.path.join(d, path); os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w') as f: f.write(value)
+    assert tb.knobs(d) == [] and tb.touchscreen(d) is None
+    cpu = 'devices/system/cpu/cpufreq/policy0/'
+    put(cpu + 'scaling_available_frequencies', '300000 1075200 1804800 \n'); put(cpu + 'scaling_min_freq', '300000')
+    put('devices/system/cpu/cpufreq/policy4/scaling_available_frequencies', '')      # no list: left alone
+    put('class/devfreq/3d00000.gpu/available_frequencies', '305000000 490000000 587000000')
+    assert [k[1:] for k in tb.knobs(d)] == [(300000, 1075200), (305000000, 490000000)]
+    def dev(n, bits, prop):
+        put(f'class/input/event{n}/device/name', 'x'); put(f'class/input/event{n}/device/capabilities/abs', bits)
+        put(f'class/input/event{n}/device/properties', prop)
+    dev(0, '0', '0'); dev(1, '260800000000003', '1')                                # keys; a touchpad
+    assert tb.touchscreen(d) is None
+    dev(4, '260800000000003', '2'); assert tb.touchscreen(d) == '/dev/input/event4'
+PY
+grep -qx 'ExecStart=/usr/lib/omamobile-apollo/apollo-touch-boost' systemd/apollo-touch-boost.service
+grep -q 'KERNEL=="\*.gpu".*apollo-touch-boost.service' udev/74-apollo-touch-boost.rules
+echo ok touch boost

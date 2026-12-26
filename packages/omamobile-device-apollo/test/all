@@ -221,6 +221,8 @@ grep -q 'etc/skel/.config/omacam/lenses.toml' PKGBUILD
 grep -qx 'hwdec=auto-safe,v4l2m2m,v4l2m2m-copy' mpv/mpv.conf
 grep -q 'etc/skel/.config/mpv/mpv.conf' PKGBUILD
 grep -q 'size_limit_mb - - - - 128' apollo-udmabuf.conf
+grep -qx 'w /sys/kernel/mm/transparent_hugepage/shmem_enabled - - - - within_size' apollo-large-buffers.conf
+grep -q 'tmpfiles.d/apollo-large-buffers.conf' PKGBUILD
 # the time: kept across restarts, and asked for with the USB cable out
 grep -qx 'RequiredForOnline=no' 20-usb-gadget.network
 for x in sysinit.target.wants/apollo-rtc.service multi-user.target.wants/apollo-rtc-save.path timers.target.wants/apollo-rtc-save.timer; do

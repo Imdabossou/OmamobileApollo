@@ -1191,6 +1191,18 @@ at the first touch and puts them back 0.7 s after the last: 94 % shown, 36
 frames lost over nine switches instead of 82. `/etc/omamobile/no-touch-boost`
 keeps it off.
 
+## Smooth scrolling (2026-12-26)
+
+Pages in Firefox stuttered at 144 Hz. Profiled: now and then Firefox's Renderer
+thread, or Hyprland, spent 10 to 15 ms in the kernel, making or freeing one
+screen-sized buffer (10 MB) 4 KB at a time. Firefox's EGL drops a third window
+buffer it hasn't needed for a while and makes a new one soon after, over and over. With
+`transparent_hugepage/shmem_enabled` at `within_size` (graphics memory goes by
+this switch, not by the ones per size) the kernel uses the largest pieces that
+fit and are free. Ten equal flicks, off and on in turn: 92.8 and 93.6 % of the
+frames shown, 39 and 34 stalls of three frames or more, without; 98.3 and
+98.0 %, 3 and 4, with. `apollo-large-buffers.conf` (tmpfiles.d) sets it.
+
 ## Hyprland's realtime limit (2026-12-26)
 
 On one of eight first starts in QEMU Hyprland died without a core dump 1.7 s

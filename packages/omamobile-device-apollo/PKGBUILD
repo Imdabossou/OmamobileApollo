@@ -121,6 +121,7 @@ package() {
   # before Omarchy writes its own first line there, which copies every frame
   install -Dm644 "$s/mpv/mpv.conf" "$pkgdir/etc/skel/.config/mpv/mpv.conf"
   install -Dm644 "$s/apollo-udmabuf.conf" "$pkgdir/usr/lib/tmpfiles.d/apollo-udmabuf.conf"
+  install -Dm644 "$s/apollo-large-buffers.conf" "$pkgdir/usr/lib/tmpfiles.d/apollo-large-buffers.conf"
   install -Dm644 "$s/q6voiced/q6voiced.conf" "$pkgdir/usr/share/q6voiced/q6voiced.conf"
   install -Dm644 "$s/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   for w in omamobile-apollo-firmware apollo-identity apollo-speaker-cal systemd-networkd sshd; do

@@ -2,7 +2,7 @@
 // SwipePause.js: a finger on its way up that slows down means recent apps.
 const fs = require("fs"), assert = require("assert")
 const src = fs.readFileSync(__dirname + "/../plugins/omamobile.launcher/SwipePause.js", "utf8").replace(/^\.pragma library$/m, "")
-const P = new Function(src + "; return { trailed, slowing, offAgain, speed }")()
+const P = new Function(src + "; return { trailed, slowing, offAgain }")()
 // speeds in px/ms, one touch every `step` ms; the index of the first touch that counts, or -1
 function first(what, speeds, step) {
   let trail = [], y = 0, t = 1000
@@ -24,9 +24,4 @@ for (const step of [4, 8, 16]) {
   assert.strictEqual(first("offAgain", n(0.5, 40), step), -1)
   assert.ok(first("offAgain", n(1.5, 40), step) >= 0)
 }
-let up = []
-for (let i = 0; i < 20; i++) up = P.trailed(up, i * 8, -i * 16)
-assert.ok(Math.abs(P.speed(up, 154) - 2) < 0.01, "the speed it lets go at")
-assert.strictEqual(P.speed(up, 400), 0, "none after a rest")
-assert.strictEqual(P.speed([], 0), 0)
 assert.ok(P.trailed(Array.from({ length: 50 }, (_, i) => ({ t: i * 8, y: 0 })), 400, 0).length < 16, "the trail stays short")

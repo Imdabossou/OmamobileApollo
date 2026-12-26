@@ -244,6 +244,17 @@ Item {
     else open("{}")
   }
 
+  // Back (omamobile.back's BackLink.js) closes the drawer. Opened by a swipe
+  // it may not have the keyboard focus, and Escape went nowhere.
+  Loader {
+    source: Qt.resolvedUrl("../omamobile.back/BackLinkClient.qml")
+    onLoaded: {
+      item.name = "app drawer"
+      item.handler = function() { root.dismiss(0); return true }
+      item.active = Qt.binding(function() { return root.opened })
+    }
+  }
+
   // `shell call omamobile.launcher <method> <arg>` entry points.
   function search(text) {
     if (!opened) expand()
@@ -411,13 +422,6 @@ Item {
     progress = Math.max(0, Math.min(1, (Number(px) || 0) / travel))
   }
 
-  // The finger means something else after all.
-  function gestureCancel() {
-    if (!homeSwipe) return
-    homeSwipe = false
-    settleTo(false, 0)
-  }
-
   function gestureEnd(speed) {
     if (!homeSwipe) return false
     homeSwipe = false
@@ -462,8 +466,8 @@ Item {
       // after the drawer.
       WlrLayershell.layer: WlrLayer.Bottom
 
-      // The home pill's swipes work from here too (HomeSwipe), but for the
-      // pause: up here it is the home screen's own swipe up, for the drawer.
+      // The home pill's swipes, from here too (HomeSwipe). The drawer comes
+      // up with a tap, or with a swipe that starts above the dock.
       Item {
         anchors.fill: parent
 
@@ -489,7 +493,7 @@ Item {
 
   // A thin bar-coloured strip with a pill at the bottom of every screen, as
   // on Android. Over an app, swipe up on it to go home (the empty workspace,
-  // where the dock is back); on the home screen, for the drawer. Swipe up and
+  // where the dock is back), on the home screen for its home page. Swipe up and
   // hold for recent apps, sideways for the app used before.
   //
   // It reserves its height (an exclusive zone), as Android's gesture-nav
@@ -593,7 +597,7 @@ Item {
 
   function goHome() {
     // As the switcher's Home: an empty workspace, then the home page.
-    Quickshell.execDetached(["hyprctl", "dispatch", "hl.dsp.focus({ workspace = \"empty\" })"])
+    if (appOnScreen) Quickshell.execDetached(["hyprctl", "dispatch", "hl.dsp.focus({ workspace = \"empty\" })"])
     Quickshell.execDetached(["qs", "ipc", "-p", Quickshell.shellDir, "call", "shell", "call", "omamobile.home", "goHome", ""])
   }
 
@@ -1326,7 +1330,6 @@ Item {
       property bool recents: false
       property bool followed: false
       property bool lifted: false
-      property bool drawing: false      // the drawer comes up with it
       property bool paused: false       // recent apps, should it let go now
       property bool ticked: false
       property var trail: []
@@ -1336,12 +1339,11 @@ Item {
       // what letting go would do: a finger that speeds off again still goes
       // home. Without, recent apps open now, as there is nothing else to see.
       function pause() {
-        if (!active || recents || paused || root.opened || swipeArea.strip === "dock") return
+        if (!active || recents || paused || root.opened) return
         if (!ticked) root.tick()
         ticked = true
         if (lifted) { paused = true; return }
         recents = true
-        if (drawing) { drawing = false; root.gestureCancel() }
         root.closePages()
         root.showRecents()
       }
@@ -1351,7 +1353,7 @@ Item {
         // Over the open drawer a swipe only closes it: recent apps from
         // there left the drawer half open over the next app.
         if (recents || root.opened) return
-        if (!followed && !lifted && !drawing && swipeArea.sideways && root.startsSideways(swipeX, swipeY)) {
+        if (!followed && !lifted && swipeArea.sideways && root.startsSideways(swipeX, swipeY)) {
           followed = true
           root.followApp()
         }
@@ -1361,11 +1363,6 @@ Item {
             && swipeY <= -10 && Math.abs(swipeY) > Math.abs(swipeX))
           lifted = RecentsLink.begin(swipeArea.strip === "keyboard" ? root.stripHeight : 0)
         if (lifted) RecentsLink.move(swipeX, swipeY)
-        // On the home screen it is the drawer that comes up.
-        if (!followed && !drawing && !root.appOnScreen && !root.pageOpen && !root.oskOpen
-            && swipeY <= -10 && Math.abs(swipeY) > Math.abs(swipeX))
-          drawing = root.gestureBegin() === true
-        if (drawing) root.gestureMove(-swipeY)
         // Only a finger that slows down or stops opens recent apps, however
         // far it went. For a stop the wait starts again each time it has
         // moved on by more than a resting finger's tremble.
@@ -1382,18 +1379,11 @@ Item {
       onActiveChanged: {
         if (active) {
           swipeX = 0; swipeY = 0; trail = []
-          recents = false; followed = false; lifted = false; drawing = false; paused = false; ticked = false
+          recents = false; followed = false; lifted = false; paused = false; ticked = false
           return
         }
         hold.stop()
         if (followed) switchDone.restart()
-        // The drawer opens or falls back, by how far and how fast it went.
-        if (drawing) {
-          drawing = false
-          console.log("omamobile-home-indicator: swipe", Math.round(swipeY), "drawer", "(" + swipeArea.strip + ")")
-          root.gestureEnd(-1000 * SwipePause.speed(trail, Date.now()))
-          return
-        }
         // Recent apps, home (the card is then on its way out over whatever
         // comes up), or back down.
         if (lifted) {
@@ -1419,10 +1409,11 @@ Item {
           root.keyboardCall("hideKeyboard")
           root.dismiss(0)
         } else if (!recents && swipeY < -24 && !root.appOnScreen) {
-          // On the home screen with the keyboard up: the drawer opens, and
-          // the keyboard goes.
-          root.keyboardCall("hideKeyboard")
-          root.expand()
+          // On the home screen already: its home page, and the keyboard goes.
+          // Never the drawer, as on Android: that is the swipe up from above
+          // the dock, and the two moved it both ways.
+          if (root.oskOpen) root.keyboardCall("hideKeyboard")
+          root.goHome()
         } else if (!recents && swipeY < -24) root.goHome()
       }
     }

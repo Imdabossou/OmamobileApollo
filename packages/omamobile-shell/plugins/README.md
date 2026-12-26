@@ -379,14 +379,14 @@ The home surface, after Omalauncher: one bar along the bottom of the screen.
 
 * **Dock (the home screen).** A search pill, "Search apps or ask Claude…",
   in a bar-coloured strip right above the home pill's. Tapping it opens the
-  drawer, and so does swiping up on it.
+  drawer.
 * **Home pill (every screen).** A light bar with a
   dark outline, centred in a 44 px bar-coloured strip along the bottom edge
   (`omamobile-home-strip`, bottom layer). Swipe up from anywhere along it to
   go home; swipe up and slow down for recent apps; double-tap it for
-  the keyboard. On the home screen the same finger brings the drawer up with
-  it instead of going home; slowing down is recent apps there too, and
-  sideways goes back to the app used last.
+  the keyboard. On the home screen up is its home page, slowing down recent
+  apps, and sideways goes back to the app used last. The dock takes the same
+  swipes; the drawer only comes up with one that starts above it.
 
   The strip reserves its height (an exclusive zone), as Android's gesture-nav
   inset does, so windows end above it and nothing of the app is under the
@@ -952,6 +952,7 @@ back instead; start it further in.
    | Fingerprint setup (`omamobile.fingerprint`) | Its Cancel (stops a running enrollment), or Done after one. Not while polkit asks |
    | Voice settings; the voice bar's check before Ask, and its error (`omamobile.voice`) | Closes; the check's text is discarded, as its Discard |
    | Home screen (`omamobile.home`), only while it shows with nothing open over it | A sheet goes back one sheet or closes (a widget's unsaved settings are asked about first: Save, or Discard changes), then edit mode ends, then the pages go to the home page |
+   | App drawer (`omamobile.launcher`) | Closes |
    | A widget's opened screen (`OwlCell.qml`) | Closes, as a tap on its title |
 
 3. **Alt+Left, to a browser** (`BROWSERS` in `BackModel.js`, by the window's

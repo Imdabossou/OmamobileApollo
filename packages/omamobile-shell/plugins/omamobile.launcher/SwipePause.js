@@ -27,12 +27,6 @@ function between(trail, from, to) {
   return first && end && end.t - first.t >= 12 ? (first.y - end.y) / (end.t - first.t) : null
 }
 
-// As the finger lets go at t: nothing if it had come to rest.
-function speed(trail, t) {
-  if (trail.length < 2 || t - trail[trail.length - 1].t > 60) return 0
-  return between(trail, KEEP_MS, 0) || 0
-}
-
 // It was on its way, and is now at less than half that speed, and slow.
 function slowing(trail) {
   if (trail.length < 4) return false
@@ -46,4 +40,4 @@ function offAgain(trail) {
   return now !== null && now > AGAIN
 }
 
-if (typeof module !== "undefined") module.exports = { trailed: trailed, slowing: slowing, offAgain: offAgain, speed: speed }
+if (typeof module !== "undefined") module.exports = { trailed: trailed, slowing: slowing, offAgain: offAgain }

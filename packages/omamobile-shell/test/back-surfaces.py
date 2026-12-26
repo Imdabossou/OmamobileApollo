@@ -31,6 +31,7 @@ EXPECT = {
     "omamobile.voice/Voice.qml": ["voice settings", "voice result"],
     "omamobile.home/Home.qml": ["home screen"],
     "omamobile.home/OwlCell.qml": ["widget screen"],
+    "omamobile.launcher/Launcher.qml": ["app drawer"],
 }
 
 
@@ -97,6 +98,7 @@ FAKES = '''
     function hideKeyboard() { note("hideKeyboard"); oskOpen = false }
     function closeLanguages() { note("closeLanguages"); languagesOpen = false }
     function back() { note("back"); opened = false; screenOpen = false; return true }
+    function dismiss(speed) { note("dismiss"); opened = false }
     function dismissSettings() { note("dismissSettings"); opened = false }
     function reset() { note("reset"); phase = "idle" }
     function backOneLevel() { note("backOneLevel"); backLevel = ""; return true }
@@ -146,6 +148,7 @@ TestCase {
   Component { id: vres; SurfVoiceResult {} }
   Component { id: home; SurfHomeScreen {} }
   Component { id: wscreen; SurfWidgetScreen {} }
+  Component { id: drawer; SurfAppDrawer {} }
   Component { id: plain; BackLinkClient {} }
 
   function init() { BackLink.clear(); Quickshell.executed = [] }
@@ -170,6 +173,7 @@ TestCase {
   function test_keyboard() { alone(make(kb), "keyboard", function(o) { o.fake.oskOpen = true }, "hideKeyboard") }
   function test_permissionSheet() { alone(make(perm), "permission sheet", function(o) { o.fake.opened = true }, "back") }
   function test_fingerprintSetup() { alone(make(finger), "fingerprint setup", function(o) { o.fake.screenOpen = true }, "back") }
+  function test_appDrawer() { alone(make(drawer), "app drawer", function(o) { o.fake.opened = true }, "dismiss") }
   function test_voiceSettings() { alone(make(vset), "voice settings", function(o) { o.fake.opened = true }, "dismissSettings") }
   function test_voiceResult() { alone(make(vres), "voice result", function(o) { o.fake.phase = "result" }, "reset") }
   function test_homeScreen() {

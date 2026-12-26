@@ -25,7 +25,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | --- | --- | --- | --- |
 | Boot | ✅ Works | Kernel 7.2, a community SM8250 tree with the apollo device tree and 44 patches. The phone has one set of boot partitions, so it replaces Android ([notes](device/apollo/NOTES.md#first-time-on-the-phone)) | |
 | Storage | ✅ Works | UFS, behind the read-only partition guard; the Arch root on `userdata` ([notes](device/apollo/NOTES.md#storage-guard)) | |
-| Display | ✅ Works | 1080x2400 at 144 Hz (120, 90, 60, 50, 48 and 30 with the next image), brightness, the bar laid out around the camera hole ([notes](device/apollo/NOTES.md#screen-scale)) | |
+| Display | ✅ Works | 1080x2400 at 144 Hz (or 120, 90, 60, 50, 48 and 30), brightness, the bar laid out around the camera hole ([notes](device/apollo/NOTES.md#screen-scale)) | |
 | GPU | ✅ Works | Adreno 650, with Arch Linux ARM's Mesa | |
 | Touch | ✅ Works | Novatek chip in the panel; double tap wakes a dark screen (from sleep: not tried) ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | |
 | Buttons | ✅ Works | Power; the volume keys are set up, not checked yet | |
@@ -54,17 +54,51 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Sleep | 🟡 Partly | Sleeps and wakes, also with the modem on and data back after it. The battery's use asleep isn't measured, the chip's deepest states are never reached, and a call waking it isn't tested ([notes](device/apollo/NOTES.md#sleep-on-the-phone-2026-12-24)) | `omarchy-toggle omamobile-sleep on` |
 | Clock | ✅ Works | Kept across restarts | |
 | Restart on a hang | ✅ Works | The hardware watchdog, with the crash log kept ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-watchdog enable` |
-| Camera stabiliser | 🟡 Next image | The wide camera's OIS starts and stops with the camera on the phone; how much it steadies isn't measured yet ([notes](device/apollo/NOTES.md#the-wide-cameras-stabiliser-2026-12-25)) | |
+| Camera stabiliser | 🟡 Partly | The wide camera's OIS starts and stops with the camera on the phone; how much it steadies isn't measured yet ([notes](device/apollo/NOTES.md#the-wide-cameras-stabiliser-2026-12-25)) | |
 | Notification light | ✅ Works | Pulses for what arrived while the screen was off ([notes](device/apollo/NOTES.md#the-notification-light-2026-12-25)) | |
 
-The keyboard is [Squeekboard-Swipe](https://github.com/Imdabossou/Squeekboard-Swipe):
-slide from letter to letter to type a word. Settings, Keyboard turns it off.
+## Device support, and what is extra
+
+This is the owner's own build, so it holds more than the port. The two are
+kept apart here because only the first is meant for Omamobile, without the
+extras.
+
+**Device support:** what the phone's hardware needs.
+
+- `device/apollo/` (kernel patches, device tree, notes), `fingerprint/`'s apollo
+  bridge and `packages/omamobile-device-apollo`.
+- New packages: `modemmanager`, `msm-modem-uim-selection`, `81voltd`,
+  `q6voiced` (modem and calls) and `ffmpeg` (the video codec).
+- Patches to `libcamera` (this phone's sensors) and `omacam` (macro, 108 MP,
+  the lamp, video by the chip).
+- In `omamobile-shell` and `omamobile-settings`: mobile data through
+  NetworkManager, a torch on a flash LED, double tap to wake, the bar around a
+  corner camera hole.
+- The IR blaster's app, [Omaremote](https://github.com/Imdabossou/Omaremote),
+  and its quick settings tile.
+
+**General fixes,** for any phone: among them the bar after a full-screen video,
+pop-ups wider than the screen, Back in browsers and in the app drawer, a held
+key's bell, and the camera beside Waydroid (`omamobile-waydroid`).
+
+**Extras,** a matter of taste:
+
+- App switching after Android's: the app follows the finger on the home pill,
+  sideways (a patch to `hyprland`) and up into recent apps, and the pill is on
+  every screen.
+- [Squeekboard-Swipe](https://github.com/Imdabossou/Squeekboard-Swipe): slide
+  from letter to letter to type a word. Settings, Keyboard turns it off.
+- The watts beside the battery, off by default.
 
 What each piece is, where it came from and what is still unknown:
 [`device/apollo/NOTES.md`](device/apollo/NOTES.md); the device package:
 [`packages/omamobile-device-apollo/`](packages/omamobile-device-apollo).
 
 ## Install
+
+**There is no image to download at the moment:** those up to 0.7.0 were removed
+for the charging fault above, and the next release isn't out yet. Until then,
+build one (NOTES, "Build").
 
 Releases carry `boot-probe.img`, `boot.img` and the root image. The steps, the
 order of the first boot and the checks between them are in NOTES ("First time
@@ -83,13 +117,10 @@ on the phone" and "Gates"). In short:
 
 ## Upstream
 
-This is a fork for now; the aim is to offer it to Omamobile, which allows
-phones without A/B slots, now that it runs on the phone (NOTES, "Before offering
-this to Omamobile"). Omamobile's changes are merged before every image build.
-Everything outside `device/apollo/`, `packages/omamobile-device-apollo/` and
-our packages (`modemmanager`, `msm-modem-uim-selection`, `81voltd`,
-`q6voiced`, `ffmpeg`, `libcamera`'s apollo patches) is Omamobile's own, and
-Omamobile's README follows.
+This is a separate build for now; the aim is to offer the device support to
+Omamobile, which allows phones without A/B slots (NOTES, "Before offering this
+to Omamobile"). Omamobile's changes are merged before every image build.
+Everything not named above is Omamobile's own work, and its README follows.
 
 ---
 

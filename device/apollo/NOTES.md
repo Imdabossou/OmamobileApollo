@@ -1,9 +1,11 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Xiaomi Mi 10T / Mi 10T Pro (apollo) bring-up notes
 
-**Status: built, never run on a phone.** Everything marked [P] is what another
-port reports for the Mi 10T, not something seen here. The Mi 10T Pro is said to
-share the board; nobody has confirmed it.
+**Status: runs on a Mi 10T Pro since 2026-12-24.** The repository's README has
+the table of what works. Most sections here were written before that, and what
+was seen on the phone since is in the dated ones. Everything marked [P] is what
+another port reports for the Mi 10T. The plain Mi 10T is said to share the
+board; it hasn't been tried.
 
 ## Sources
 
@@ -72,8 +74,9 @@ the sums and enables `apollo-modem.service`. That wants `apollo-efs-sync`,
 
 ## Prepared, not yet switched on
 
-Each is off in the image and gets switched on one per boot, on the phone.
-[P] = works on the other port, not seen here.
+Written before the first boot. Each is off in the image and gets switched on one
+per boot, on the phone; the README's table says which have worked since.
+[P] = works on the other port.
 
 | Feature | Pieces | Switch on |
 | --- | --- | --- |
@@ -91,8 +94,7 @@ Each is off in the image and gets switched on one per boot, on the phone.
 | Fast charging (33 W) | kernel patches 0020 (BQ25970 driver safe to drive) and 0021 (PM8150B hands charging to the pump), the pump and a sink-only PD port in the DT, `bq25970_charger` and `qcom_pmic_tcpm` blacklisted, `apollo-fastchargd` (the policy, `apollo-fastcharge.service`); Daily use, below | `apollo-fastcharge enable` |
 | Clock across restarts | the PM8150 RTC can't be set from Linux; `apollo-rtc` keeps the offset on userdata (saved at network sync, hourly, at shutdown) | on by default |
 
-Fingerprint and cameras: written, off, never run on the phone (their own
-sections below).
+Fingerprint and cameras, which both work since, have their own sections below.
 
 ## Proximity: ultrasound in the ADSP
 

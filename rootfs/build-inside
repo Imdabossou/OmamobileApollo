@@ -26,6 +26,14 @@ list() { sed -e 's/#.*//' -e 's/[[:space:]]//g' "$1" | grep -v '^$'; }
 out_owner=$(stat -c %u:%g /out) cache_owner=$(stat -c %u:%g /var/cache/pacman/pkg)
 trap 'chown -R "$out_owner" /out 2>/dev/null; chown -R "$cache_owner" /var/cache/pacman/pkg 2>/dev/null || true' EXIT
 
+# A mirror to try first while building (ALARM_MIRROR, e.g.
+# http://dk.mirror.archlinuxarm.org), for when the general address sends us
+# to one that is down. The phone gets the list as it was.
+cp /etc/pacman.d/mirrorlist /etc/pacman.d/mirrorlist.phone
+if [[ -n ${ALARM_MIRROR:-} ]]; then
+  sed -i "1i Server = ${ALARM_MIRROR%/}/\$arch/\$repo" /etc/pacman.d/mirrorlist
+fi
+
 # The builder itself is brought up to the repositories first. Its image is
 # built once and kept, and the checks below ask pacman what can be installed
 # here: behind the repositories, a library transition (openssl 3 to 4, on
@@ -125,7 +133,7 @@ pacstrap -C /etc/pacman.conf -c -M "$T" --needed "${ours_present[@]}" >/var/log/
 
 say "pacman.conf and the [omamobile] repository"
 sed "s/@OMARCHY_CHANNEL@/$OMARCHY_CHANNEL/" /src/rootfs/pacman.conf > "$T/etc/pacman.conf"
-install -Dm644 /etc/pacman.d/mirrorlist "$T/etc/pacman.d/mirrorlist"
+install -Dm644 /etc/pacman.d/mirrorlist.phone "$T/etc/pacman.d/mirrorlist"
 mkdir -p "$T/var/lib/omamobile/repo/aarch64"
 cp -a /repo/aarch64/. "$T/var/lib/omamobile/repo/aarch64/"
 chown -R 0:0 "$T/var/lib/omamobile/repo"

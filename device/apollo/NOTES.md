@@ -611,9 +611,12 @@ loaded profiles and the active one; if Three UK's isn't active,
   the battery 22 mV over the setting and 11 mV more per ampere (set 4.33, 4.36,
   4.39 and 4.45 V, held 4.358 V at 0.59 A, 4.391 at 0.80, 4.424 at 1.02 and
   4.488 at 1.46), so patch 0041 sets 60 mV less than the maximum
-  (2026-12-26: 4.454 V at most from 58 to 71 % at up to 1.46 A, 34 °C). The
+  (2026-12-26: 4.454 V at most from 58 to 71 % at up to 1.46 A, 36 °C). The
   limit works when it is set below the present charge: off within 6 s, on
-  again once it is raised. A stop at 80 % on the way up is still to be seen. Check:
+  again once it is raised. A stop at 80 % on the way up is still to be seen:
+  that charge was cut by hand at 71 %. With charging off and the cable in, the
+  gauge then rose to 81 % in two hours without any current, correcting itself
+  at rest, so its percentage can be 10 points low during a charge. Check:
   register 0x1070 of the PM8150B (USID 2) must read 0x52 (3.6 V + 82 * 10 mV).
   0041 also corrects "Not charging", which the last part of every charge read.
   On the phone (2026-12-24) a plain charger gave 0.9 to 1.15 A at 4.7 V, and

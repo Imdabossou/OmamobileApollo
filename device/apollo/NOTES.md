@@ -171,9 +171,11 @@ By hand: `omamobile-gnss force`, then `mmcli -m any --location-get`.
 Assistance: the modem names its own XTRA servers (`xtra3Mgrbeji.bin`). It
 refused that file and the time (error 1) when Location was first switched on,
 with the engine unlocked but the GPS not yet run since the modem's start, and
-took both minutes later, after it had. To do: when refused, run the GPS for a
-moment and give them again; then compare a cold fix with `ASSISTANCE=0`
-against one with it.
+took both minutes later, after it had. So `apollo-gnss-xtra` now runs the GPS
+for 10 seconds after a refusal and gives them again. It uses ModemManager's
+`gps-raw` for that: checked on the phone, turning it off leaves `gps-nmea`,
+which GeoClue uses, running. To do: see the second try succeed after a modem
+restart, and compare a cold fix with `ASSISTANCE=0` against one with it.
 
 Not yet done against the other port: tqftpserv's "unlink" option. Upstream
 ignores it and opens the file for writing instead; if the journal shows the

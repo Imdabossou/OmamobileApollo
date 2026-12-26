@@ -135,13 +135,9 @@ le() {
   echo "$out"
 }
 
-inject() {
-  local a out ms
-  # ModemManager may still be setting the modem up (apollo-modem start)
-  for _ in $(seq 1 "${OMAMOBILE_GNSS_WAIT:-60}"); do
-    mmcli -m any >/dev/null 2>&1 && break
-    sleep 1
-  done
+# Give the modem the predicted orbits. False only when it refused them.
+give_xtra() {
+  local a out
   a=$(age)
   if [[ $a == none ]]; then
     say "no XTRA data yet"
@@ -153,9 +149,15 @@ inject() {
     say "XTRA data (${a} h old) injected"
   else
     say "the modem didn't take the XTRA data: $out"
+    return 1
   fi
-  # The time, only from a synced clock (a wrong one is worse than none):
-  # QMI LOC Inject UTC Time (0x0038), TLV 1 UTC in ms, TLV 2 uncertainty ms
+}
+
+# Give the modem the time, only from a synced clock (a wrong one is worse
+# than none): QMI LOC Inject UTC Time (0x0038), TLV 1 UTC in ms, TLV 2
+# uncertainty in ms. False only when the modem refused it.
+give_time() {
+  local out ms
   if [[ $(timedatectl show -p NTPSynchronized --value 2>/dev/null) != yes ]]; then
     say "the clock isn't synced; time not injected"
     return 0
@@ -166,6 +168,37 @@ inject() {
     say "time injected"
   else
     say "the modem didn't take the time: $out"
+    return 1
+  fi
+}
+
+# The modem refuses both until its GPS has run once since the modem started.
+# Run it for a few seconds through ModemManager's gps-raw: GeoClue uses
+# gps-nmea, so turning raw off again never stops the GPS under an app.
+# False when the GPS is on already (that wasn't the reason) or won't start.
+run_gps_once() {
+  local st
+  st=$(mmcli -m any --location-status 2>/dev/null | grep -i "enabled:")
+  [[ $st != *gps-* ]] || return 1
+  mmcli -m any --location-enable-gps-raw >/dev/null 2>&1 || return 1
+  sleep "${OMAMOBILE_GNSS_WARM:-10}"
+  mmcli -m any --location-disable-gps-raw >/dev/null 2>&1 ||
+    say "couldn't turn the GPS off again"
+}
+
+inject() {
+  local xtra=0 time=0
+  # ModemManager may still be setting the modem up (apollo-modem start)
+  for _ in $(seq 1 "${OMAMOBILE_GNSS_WAIT:-60}"); do
+    mmcli -m any >/dev/null 2>&1 && break
+    sleep 1
+  done
+  give_xtra || xtra=1
+  give_time || time=1
+  if (( xtra || time )) && run_gps_once; then
+    say "ran the GPS once; trying again"
+    (( ! xtra )) || give_xtra
+    (( ! time )) || give_time
   fi
   return 0
 }

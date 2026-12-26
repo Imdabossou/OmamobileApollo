@@ -506,7 +506,9 @@ case "$*" in
   *-K*) echo "modem.location.gps.assistance-servers.length : 2"
         echo "modem.location.gps.assistance-servers.value[1] : https://xtra.example/a.bin"
         echo "modem.location.gps.assistance-servers.value[2] : not a url; rm -rf x" ;;
-  *inject-assistance-data*) [ -z "$INJECT_FAIL" ] || { echo "error: nope"; exit 1; } ;;
+  *location-status*) echo "           |      enabled: 3gpp-lac-ci${MM_GPS:+, gps-nmea}" ;;
+  *location-enable-gps-raw*) [ -z "$RAW_FAIL" ] || exit 1; touch "$T/ran" ;;
+  *inject-assistance-data*) [ -z "$INJECT_FAIL" ] || { [ -n "$NEEDS_RUN" ] && [ -e "$T/ran" ]; } || { echo "error: nope"; exit 1; } ;;
 esac
 exit 0
 SH
@@ -542,7 +544,7 @@ echo "   TLV 0x02: 00000000"
 SH
 chmod +x "$t/bin/"*
 x() { T=$t PATH=$t/bin:$PATH OMAMOBILE_GNSS_STATE=$t/state APOLLO_GNSS_CONF=$t/gnss.conf \
-      OMAMOBILE_GNSS_QRTR_SEQ=$t/bin/qrtr-seq OMAMOBILE_GNSS_WAIT=1 bash bin/apollo-gnss-xtra "$@"; }
+      OMAMOBILE_GNSS_QRTR_SEQ=$t/bin/qrtr-seq OMAMOBILE_GNSS_WAIT=1 OMAMOBILE_GNSS_WARM=0 bash bin/apollo-gnss-xtra "$@"; }
 [[ $(x age) == none ]]
 DEV=wlan0 x update 2>/dev/null; [[ ! -e $t/log ]]              # Location off: nothing
 touch "$t/state/enabled"
@@ -569,6 +571,17 @@ touch -d '-8 days' "$t/state/xtra.bin"; : >"$t/log"
 x inject 2>/dev/null; ! grep -q inject-assistance "$t/log" || exit 1                # past its week
 touch "$t/state/xtra.bin"                                        # refused: reported, not fatal
 [[ $(INJECT_FAIL=1 x inject 2>&1) == *"didn't take the XTRA data: error: nope"* ]]
+# refused until the GPS has run: run once, given again (the time only if it
+# was refused too), and turned off again
+rm -f "$t/ran"; : >"$t/log"
+[[ $(INJECT_FAIL=1 NEEDS_RUN=1 x inject 2>&1) == *"trying again"*"injected" ]]
+[[ $(grep -c inject-assistance "$t/log") == 2 && $(grep -c '^qrtr-seq' "$t/log") == 1 ]]
+[[ $(grep -E 'able-gps|inject-ass' "$t/log" | tail -2 | head -1) == *--location-disable-gps-raw ]]
+: >"$t/log"; x inject 2>/dev/null; ! grep -q enable-gps "$t/log" || exit 1    # taken: GPS untouched
+: >"$t/log"; INJECT_FAIL=1 MM_GPS=1 x inject 2>/dev/null                 # an app has it on
+! grep -q able-gps "$t/log" || exit 1
+: >"$t/log"; INJECT_FAIL=1 RAW_FAIL=1 x inject 2>/dev/null               # it won't start
+[[ $(grep -c inject-assistance "$t/log") == 1 ]]
 # the server's file time is kept; one in the future becomes the download's
 : >"$t/gnss.conf"; touch -d '-30 hours' "$t/state/xtra.bin"
 SERVER_TIME='-5 hours' DEV=wlan0 x fetch 2>/dev/null; [[ $(x age) == 5 ]]

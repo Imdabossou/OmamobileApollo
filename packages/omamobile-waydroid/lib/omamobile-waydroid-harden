@@ -4,7 +4,7 @@
 
 Waydroid 1.6.3 binds /sys/kernel/debug (rbind, read-write), every /dev/video*
 and every /dev/fb* into the container, and chmods /dev/video* and /dev/fb* to
-0777 at each container start. On this phone that would give Android's root:
+0777 at each container start, along with every dma-buf heap. On this phone that would give Android's root:
   - debugfs, whose regmap files reach PMU and other registers that crash the
     SoC when read (AGENTS.md: never read PMU registers from userspace);
   - the camera's raw CSIS and sensor nodes (CAMERA-PLAN.md), world-writable;
@@ -13,6 +13,12 @@ The container is privileged (no user namespace) and keeps CAP_MKNOD and
 CAP_SYS_ADMIN, so it could also make a block device node for the UFS and
 undo the storage guard's read-only flag. lxc-omamobile.conf denies every
 block device through the cgroup2 device controller.
+
+The contiguous heaps (reserved, default_cma_region) stay closed to everybody
+too: they are small, and the mode outlives the container. On a phone whose
+camera normally can't open them, libcamera then took its buffers from the
+32 MB "reserved" heap, and the camera failed until a restart ("allocate
+buffers: Invalid argument"). Android gets the system heap only.
 
   omamobile-waydroid-harden patch  [ROOT]  patch Waydroid's Python (pacman hook)
   omamobile-waydroid-harden config [ROOT]  fix the generated LXC config (before
@@ -42,6 +48,13 @@ CUTS = [
     (MANAGER_PY, '        perm_list.extend(glob.glob("/dev/fb*"))\n', "fb chmod 777"),
     (MANAGER_PY, '        perm_list.extend(glob.glob("/dev/video*"))\n', "video chmod 777"),
     (MANAGER_PY, '            "/sys/kernel/debug/sync/sw_sync",\n', "debugfs sw_sync chmod"),
+]
+
+# (file, exact text, its replacement, what it does)
+SWAPS = [
+    (MANAGER_PY, '        perm_list.extend(glob.glob("/dev/dma_heap/*"))\n',
+     '        perm_list.extend(glob.glob("/dev/dma_heap/system*"))  ' + TAG + "no contiguous heaps\n",
+     "contiguous heaps chmod 777"),
 ]
 
 # Lines the generated config_nodes must not carry (an older or unpatched
@@ -78,19 +91,24 @@ def commented(text):
     return "".join(TAG + line.lstrip() + "\n" for line in text.splitlines())
 
 
+def edits():
+    """(file, text, its replacement, what) for every edit to Waydroid's Python."""
+    return [(f, text, commented(text), what) for f, text, what in CUTS] + SWAPS
+
+
 def patch(root):
     ok = True
-    for rel in sorted({c[0] for c in CUTS}):
+    for rel in sorted({e[0] for e in edits()}):
         path = os.path.join(root, rel)
         s = open(path).read()
         new = s
-        for f, text, what in CUTS:
+        for f, text, done, what in edits():
             if f != rel:
                 continue
             if text in new:
-                new = new.replace(text, commented(text), 1)
+                new = new.replace(text, done, 1)
                 print(f"{rel}: removed {what}")
-            elif commented(text) in new:
+            elif done in new:
                 pass
             else:
                 print(f"{rel}: {what}: expected text not found; check this Waydroid version", file=sys.stderr)
@@ -128,7 +146,7 @@ def config(root):
 
 def verify(root):
     ok = True
-    for rel, text, what in CUTS:
+    for rel, text, _, what in edits():
         if text in open(os.path.join(root, rel)).read():
             print(f"FAIL {rel}: {what} still active")
             ok = False

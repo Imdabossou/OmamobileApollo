@@ -221,7 +221,9 @@ python3 -I $h verify "$r" > /dev/null || fail "verify fails after removing the t
 grep -q 'dev/null' "$r/var/lib/waydroid/lxc/waydroid/config_nodes" || fail "dropped a harmless node"
 grep -q 'renderD128' "$r/var/lib/waydroid/lxc/waydroid/config_nodes" || fail "dropped the render node"
 if grep -Eq 'video|fb0|kernel/debug' "$r/var/lib/waydroid/lxc/waydroid/config_nodes"; then fail "hardware binds left"; fi
-grep -q 'dma_heap' "$r/usr/lib/waydroid/tools/actions/container_manager.py" || fail "patched too much"
+m=$r/usr/lib/waydroid/tools/actions/container_manager.py
+grep -q '^        perm_list.extend(glob.glob("/dev/dma_heap/system\*"))' "$m" || fail "patched too much: Android needs the system heap"
+if grep -q 'dma_heap/\*' "$m"; then fail "the contiguous heaps would still be opened to everybody"; fi
 python3 -I -c 'import ast, sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]' \
   "$r/usr/lib/waydroid/tools/helpers/lxc.py" "$r/usr/lib/waydroid/tools/actions/container_manager.py" \
   || fail "patched Python does not parse"

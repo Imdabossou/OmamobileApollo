@@ -19,6 +19,8 @@ hl.config({ general = { gaps_in = 0, gaps_out = 0, border_size = 0 } })
 -- (Solitude's 6) lets the wallpaper through at each corner. Dialogs, which
 -- don't fill the screen, keep the theme's.
 hl.window_rule({ match = { fullscreen = true }, rounding = 0 })
+-- An app that left the maximized state still fills the screen, as a tile.
+hl.window_rule({ match = { float = false }, rounding = 0 })
 -- ...and every window fully opaque: at Omarchy's 0.985/0.96 the home
 -- screen's widgets (a layer below) showed through apps. Dropping the tag
 -- stops Omarchy's default-opacity rule; the explicit 1 1 also covers the
@@ -68,6 +70,24 @@ hl.window_rule({
   center = true,
   max_size = { "(monitor_w)", "(monitor_h)" },
 })
+-- A pop-up that can't get as narrow as the screen (LibreOffice's Tip of the
+-- Day is 634 px on a 450 px wide one) lost both its ends when centred: put
+-- its right end on the screen, where the X and the OK button are.
+if hl.on and hl.timer then
+  hl.on("window.open", function(opened)
+    if not opened or not opened.floating then return end
+    hl.timer(function()
+      local monitor, size, at = opened.monitor, opened.size, opened.at
+      if not (opened.mapped and opened.floating and monitor and size and at) then return end
+      local width = monitor.width
+      if (monitor.transform or 0) % 2 == 1 then width = monitor.height end
+      local x = math.floor(monitor.x + width / monitor.scale - size.x)
+      if x < monitor.x and at.x ~= x then
+        hl.dispatch(hl.dsp.window.move({ x = x, y = at.y, window = "address:" .. opened.address }))
+      end
+    end, { timeout = 50, type = "oneshot" })
+  end)
+end
 -- File dialogs (open, save, choose a folder) come from Nautilus through the
 -- portal (portal/hyprland-portals.conf). One with a parent window would float
 -- at its desktop size; tiled and maximized, it fills the screen between the

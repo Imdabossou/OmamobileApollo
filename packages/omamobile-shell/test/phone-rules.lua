@@ -41,7 +41,7 @@ hl = {
   on = function(name, fn) events[name] = fn end,
   timer = function(fn, opts) timers[#timers + 1] = { fn = fn, opts = opts } end,
   dispatch = function(d) dispatched[#dispatched + 1] = d end,
-  dsp = { window = { fullscreen_state = dsp("fullscreen_state"), cycle_next = dsp("cycle_next"), bring_to_top = dsp("bring_to_top") }, focus = dsp("focus") },
+  dsp = { window = { fullscreen_state = dsp("fullscreen_state"), cycle_next = dsp("cycle_next"), bring_to_top = dsp("bring_to_top"), move = dsp("move") }, focus = dsp("focus") },
 }
 o = {
   bind = function(keys, description, dispatcher, opts)
@@ -112,6 +112,7 @@ end
 local g = config.general or {}
 check(g.gaps_in == 0 and g.gaps_out == 0 and g.border_size == 0, "no gaps and no border")
 check(effect({ fullscreen = true }, "rounding") == 0, "windows that fill the screen have square corners")
+check(effect({ float = false }, "rounding") == 0 and effect({ float = true }, "rounding") == nil, "so do tiles, and pop-ups keep the theme's")
 local all = { class = ".*" }
 check(effect(all, "opacity") == "1 1", "every window is fully opaque")
 check(effect(all, "tag") ~= nil and effect(all, "tag"):find("-default-opacity", 1, true) ~= nil,
@@ -146,6 +147,25 @@ check(type(max) == "table" and max[1] == "(monitor_w)" and max[2] == "(monitor_h
 local popup = { float = true }
 check(effect(popup, "maximize") == false and effect(popup, "center") == true and type(effect(popup, "max_size")) == "table",
   "a window that floats of itself keeps its size, centred")
+do
+  local function open(w, monitor)
+    timers, dispatched = {}, {}
+    w.monitor, w.address = monitor or { x = 0, y = 0, width = 1080, height = 2400, scale = 2.4, transform = 0 }, "0x5"
+    events["window.open"](w)
+    for _, t in ipairs(timers) do check(t.opts.type == "oneshot", "the wait ends by itself"); t.fn() end
+    return dispatched
+  end
+  local function popup_at(x, width) return { floating = true, mapped = true, at = { x = x, y = 289 }, size = { x = width, y = 212 } } end
+  local d = open(popup_at(-92, 634))
+  check(#d == 1 and d[1].dsp == "move" and d[1].arg.x == -184 and d[1].arg.y == 289 and d[1].arg.window == "address:0x5",
+    "a pop-up wider than the screen shows its right end")
+  check(#open(popup_at(75, 300)) == 0, "one that fits stays centred")
+  check(#open(popup_at(183, 634), { x = 0, y = 0, width = 1080, height = 2400, scale = 2.4, transform = 1 }) == 0, "on its side, the phone is wide enough")
+  local app = popup_at(0, 634); app.floating = false
+  check(#open(app) == 0, "an app that fills the screen is left alone")
+  local gone = popup_at(-92, 634); gone.mapped = false
+  check(#open(gone) == 0, "one that closed at once is left alone")
+end
 local nautilus = { class = "^org.gnome.Nautilus$" }
 check(effect(nautilus, "maximize") == true and effect(nautilus, "float") == false
   and index(nautilus, "maximize") > index(modal, "maximize"), "the portal's file chooser is still a full sheet")

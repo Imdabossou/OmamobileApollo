@@ -1495,7 +1495,7 @@ oor = "{http://openoffice.org/2001/registry}"
 root = tree.fromstring(text.encode())
 assert root.tag == oor + "data"
 props = {p.get(oor + "name"): p.findtext("value") for p in root.iter("prop")}
-assert props == {"ShowTipOfTheDay": "false"}, props
+assert props == {"ShowTipOfTheDay": "false", "WhatsNew": "false"}, props
 PY
 [[ -x $tmp/root/usr/bin/omamobile-keyboard-theme && -x $tmp/root/usr/share/omamobile/shell/hooks/theme-set-keyboard ]] \
   || fail "install stages the keyboard theme and its hook"

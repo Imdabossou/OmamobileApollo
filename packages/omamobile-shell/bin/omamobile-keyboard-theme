@@ -155,6 +155,7 @@ def stylesheet(colors, font, theme_name=""):
     w("")
     w("sq_view {")
     w("    background: %s;" % p["base"])
+    w("    color: %s;" % p["accent"])     # the trail of a swiping finger
     w("    box-shadow: inset 0 2px 0 0 %s;" % p["accent"])
     w("    border: none;")
     w("}")
@@ -227,6 +228,14 @@ def stylesheet(colors, font, theme_name=""):
     w("    background: %s;" % p["pressed"])
     w("}")
     w("")
+    w("/* The words a swipe may have meant, in place of the action row's keys */")
+    w("sq_button.word {")
+    w("    background: %s;" % p["key"])
+    w("    border: 2px solid %s;" % p["accent"])
+    w("    color: %s;" % p["text"])
+    w("    font-size: 0.7em;")
+    w("}")
+    w("")
     w("/* The short rows' labels (squeekboard's small-row is 0.575em) */")
     w("sq_button.term-key, sq_button.term-narrow, sq_button.mic, sq_button.paste, sq_button.emoji, sq_button.hide {")
     w("    font-size: 0.6em;")
@@ -285,7 +294,10 @@ def restart_squeekboard():
     # and through Hyprland when it runs: started from here (an SSH session,
     # setup at login) the keyboard didn't come back up, and only Hyprland's
     # exec did (2026-10-31 on the Pixel 7 Pro).
-    cmd = "uwsm-app -- squeekboard" if shutil.which("uwsm-app") else "squeekboard"
+    # omamobile-osk also starts it again after a crash.
+    cmd = "omamobile-osk" if shutil.which("omamobile-osk") else "squeekboard"
+    if shutil.which("uwsm-app"):
+        cmd = "uwsm-app -- " + cmd
     if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("hyprctl"):
         subprocess.run(["hyprctl", "dispatch", 'hl.dsp.exec_cmd("%s")' % cmd], capture_output=True)
         return True

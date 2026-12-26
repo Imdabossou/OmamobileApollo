@@ -14,6 +14,7 @@ H=$t/home F=$t/fakes; mkdir -p "$H" "$F"
 printf '#!/bin/bash\n[[ -e %s/running ]]\n' "$t" >"$F/pgrep"
 printf '#!/bin/bash\necho "pkill $*" >>%s/calls; rm -f %s/running\n' "$t" "$t" >"$F/pkill"
 printf '#!/bin/bash\necho "uwsm-app $*" >>%s/calls\n' "$t" >"$F/uwsm-app"
+printf '#!/bin/bash\n' >"$F/omamobile-osk"
 printf '#!/bin/bash\necho "JetBrainsMono Nerd Font"\n' >"$F/omarchy-font-current"
 chmod +x "$F"/*
 theme=$H/.local/state/omarchy/current/theme; mkdir -p "$theme"
@@ -47,6 +48,9 @@ def block(selector):
 assert "tokyo-night" in css.splitlines()[0]
 view = block("sq_view")
 assert view["background"] == "#16161e" and view["box-shadow"] == "inset 0 2px 0 0 #7aa2f7", view
+assert view["color"] == "#7aa2f7", "the swiping finger's trail in the accent"
+word = block("sq_button.word")
+assert word["border"] == "2px solid #7aa2f7" and word["color"] == "#c0caf5", word
 key = block("sq_button")
 assert key["background"] == "#24283b" and key["color"] == "#c0caf5", key
 assert key["border-radius"] == "0" and key["font-family"] == '"JetBrainsMono Nerd Font", monospace', key
@@ -78,7 +82,7 @@ run --restart
 sed -i 's/^accent = .*/accent = "#ff0000"/' "$theme/colors.toml"
 run --restart
 grep -c 'background: #ff0000' "$css" >/dev/null || fail "a new theme rewrites the stylesheet"
-[[ $(cat "$t/calls") == $'pkill -x squeekboard\nuwsm-app -- squeekboard' ]] || fail "a new theme restarts squeekboard as Omarchy started it"
+[[ $(cat "$t/calls") == $'pkill -x squeekboard\nuwsm-app -- omamobile-osk' ]] || fail "a new theme restarts squeekboard as Omarchy started it"
 rm -f "$t/calls"
 sed -i 's/^accent = .*/accent = "#00ff00"/' "$theme/colors.toml"
 run --restart
@@ -89,7 +93,7 @@ printf '#!/bin/bash\necho "hyprctl $*" >>%s/calls\n' "$t" >"$F/hyprctl"; chmod +
 touch "$t/running"; rm -f "$t/calls"
 sed -i 's/^accent = .*/accent = "#0000ff"/' "$theme/colors.toml"
 env -i HOME="$H" PATH="$F:/usr/bin:/bin" HYPRLAND_INSTANCE_SIGNATURE=x python3 -I "$pkg/bin/omamobile-keyboard-theme" --restart
-[[ $(cat "$t/calls") == $'pkill -x squeekboard\nhyprctl dispatch hl.dsp.exec_cmd("uwsm-app -- squeekboard")' ]] || fail "under Hyprland, squeekboard restarts through its exec"
+[[ $(cat "$t/calls") == $'pkill -x squeekboard\nhyprctl dispatch hl.dsp.exec_cmd("uwsm-app -- omamobile-osk")' ]] || fail "under Hyprland, squeekboard restarts through its exec"
 rm -f "$F/hyprctl" "$t/calls"
 
 # Fallbacks: only Omarchy's three required colours

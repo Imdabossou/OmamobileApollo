@@ -57,6 +57,17 @@ hl.window_rule({
   center = true,
   max_size = { "(monitor_w)", "(monitor_h)" },
 })
+-- So do other pop-ups, which don't call themselves modal: LibreOffice's "Did
+-- you know?" was stretched to the screen's height, as its size is fixed.
+-- When Hyprland reads the rules for a new window, one floats only because it
+-- asked to: it has a parent, or can't be resized. The windows that Omarchy's
+-- rules float are not among them yet, and still fill the screen.
+hl.window_rule({
+  match = { float = true },
+  maximize = false,
+  center = true,
+  max_size = { "(monitor_w)", "(monitor_h)" },
+})
 -- File dialogs (open, save, choose a folder) come from Nautilus through the
 -- portal (portal/hyprland-portals.conf). One with a parent window would float
 -- at its desktop size; tiled and maximized, it fills the screen between the

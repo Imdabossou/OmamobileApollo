@@ -143,6 +143,9 @@ check(effect(modal, "maximize") == false and effect(modal, "float") == true and 
   "modal dialogs float centred, not maximized")
 local max = effect(modal, "max_size")
 check(type(max) == "table" and max[1] == "(monitor_w)" and max[2] == "(monitor_h)", "modal dialogs fit the screen")
+local popup = { float = true }
+check(effect(popup, "maximize") == false and effect(popup, "center") == true and type(effect(popup, "max_size")) == "table",
+  "a window that floats of itself keeps its size, centred")
 local nautilus = { class = "^org.gnome.Nautilus$" }
 check(effect(nautilus, "maximize") == true and effect(nautilus, "float") == false
   and index(nautilus, "maximize") > index(modal, "maximize"), "the portal's file chooser is still a full sheet")

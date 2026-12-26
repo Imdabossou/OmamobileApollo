@@ -102,3 +102,26 @@ s0=$SECONDS; kill -TERM "$p"; rc=0; wait "$p" || rc=$?
 [[ $(cat "$t/out") == "tactus runs" ]] && ((SECONDS - s0 < 3)) || fail "a signal to omamobile-osk stops Tactus, and nothing follows: $(cat "$t/out") (status $rc)"
 fake tactus 'echo "tactus runs"'
 pass "a Tactus that fails at its start is followed by squeekboard; one that quits, runs on or is stopped is not"
+
+# squeekboard comes back after a crash, and only after a crash
+printf 'squeekboard\n' >"$H/.config/omamobile/keyboard"
+EXTRA=(X=1)
+rm -f "$F/sleep"; fake sleep ':'
+ends() { : >"$t/runs"; fake squeekboard "echo run >>\"\$T/runs\"; n=0; while read -r _; do n=\$((n + 1)); done <\"\$T/runs\"; $1"; rc=0; osk 2>"$t/err" || rc=$?; runs=$(grep -c run "$t/runs"); }
+ends '((n > 1)) && exit 0; kill -SEGV $$'
+[[ $runs == 2 && $rc == 0 ]] || fail "a crash starts squeekboard again: $runs runs, status $rc"
+ends '((n > 1)) && exit 0; kill -KILL $$'
+[[ $runs == 2 ]] || fail "one killed for memory starts again: $runs runs"
+ends 'kill -TERM $$'
+[[ $runs == 1 ]] || fail "one that was stopped stays stopped: $runs runs"
+ends 'exit 1'
+[[ $runs == 1 && $rc == 1 ]] || fail "one that ended with an error (no compositor) stays ended: $runs runs"
+ends 'kill -ABRT $$'
+[[ $runs == 5 && $rc == 134 ]] && grep -c 'crashed 5 times within a minute' "$t/err" >/dev/null || fail "five crashes in a minute end it: $runs runs, status $rc"
+rm -f "$F/sleep"; ln -s "$(command -v sleep)" "$F/sleep"
+fake squeekboard 'trap "exit 0" TERM; echo "squeekboard runs"; sleep 5 & wait'
+env -i HOME="$H" T="$t" PATH="$F" bash bin/omamobile-osk >"$t/out" 2>"$t/err" & p=$!
+for _ in $(seq 50); do grep -c 'squeekboard runs' "$t/out" >/dev/null 2>&1 && break; sleep 0.1; done
+s0=$SECONDS; kill -TERM "$p"; wait "$p" || true
+[[ $(grep -c runs "$t/out") == 1 ]] && ((SECONDS - s0 < 3)) || fail "a signal to omamobile-osk stops squeekboard"
+pass "squeekboard is started again after a crash, up to five times in a minute, and not after a stop"

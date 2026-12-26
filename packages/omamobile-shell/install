@@ -79,6 +79,8 @@ install -Dm644 polkit/49-omamobile-admin-self.rules "$destination/usr/share/polk
 install -Dm644 applications/omamobile-agent.desktop "$destination/usr/share/applications/omamobile-agent.desktop"
 install -Dm644 applications/omamobile-open-intent.desktop "$destination/usr/share/applications/omamobile-open-intent.desktop"
 install -Dm644 applications/omamobile-update.desktop "$destination/usr/share/applications/omamobile-update.desktop"
+# LibreOffice reads every .xcd here as a default, below the user's own choices.
+install -Dm644 libreoffice/omamobile.xcd "$destination/usr/lib/libreoffice/share/registry/omamobile.xcd"
 install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-shell/LICENSE"
 # OWL.md is Simon Schubert's OWL guide (MIT). The built-in widgets themselves
 # come from omamobile-owl-widgets, which ships the store's licence.

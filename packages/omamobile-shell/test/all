@@ -1484,6 +1484,19 @@ fi
 for layout in terminal/us.yaml terminal/us_wide.yaml terminal/gr.yaml terminal/gr_wide.yaml terminal/ru.yaml terminal/ru_wide.yaml us.yaml us_wide.yaml; do
   [[ -f $tmp/root/usr/share/omamobile/squeekboard/keyboards/$layout ]] || fail "install stages the $layout layout"
 done
+# LibreOffice crashes at start on a registry file whose namespaces it cannot
+# resolve, so all three declarations have to stay.
+python3 -B - "$tmp/root/usr/lib/libreoffice/share/registry/omamobile.xcd" <<'PY' || fail "the LibreOffice defaults"
+import sys, xml.etree.ElementTree as tree
+text = open(sys.argv[1], encoding="utf-8").read()
+for name in ("xs", "xsi", "oor"):
+    assert f"xmlns:{name}=" in text, name
+oor = "{http://openoffice.org/2001/registry}"
+root = tree.fromstring(text.encode())
+assert root.tag == oor + "data"
+props = {p.get(oor + "name"): p.findtext("value") for p in root.iter("prop")}
+assert props == {"ShowTipOfTheDay": "false"}, props
+PY
 [[ -x $tmp/root/usr/bin/omamobile-keyboard-theme && -x $tmp/root/usr/share/omamobile/shell/hooks/theme-set-keyboard ]] \
   || fail "install stages the keyboard theme and its hook"
 # Omarchy's auto-accepting Bluetooth agent is held off on the phone by a

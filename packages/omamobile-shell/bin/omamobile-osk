@@ -61,9 +61,38 @@ run_tactus() {
   if ((rc != 0 && SECONDS - start < ${OMAMOBILE_OSK_GRACE:-5})) &&
     { ((rc < 128)) || [[ " 132 133 134 135 136 139 " == *" $rc "* ]]; }; then
     echo "omamobile-osk: tactus ended at its start (status $rc): squeekboard instead" >&2
-    exec squeekboard
+    run_squeekboard
   fi
   exit "$rc"
+}
+
+# squeekboard as a child, started again when it crashes or is killed for
+# memory: with no keyboard a phone can't be typed on until the next login.
+# An end that was asked for (SIGTERM, a plain exit) stays an end, and so does
+# the fifth crash within a minute, which starting it again won't cure.
+run_squeekboard() {
+  local rc pid stopped=0 crashes=0 since=$SECONDS
+  trap 'stopped=1; kill -TERM "$pid" 2>/dev/null' TERM INT HUP
+  while :; do
+    squeekboard &
+    pid=$!
+    rc=0
+    wait "$pid" || rc=$?
+    if ((stopped)); then
+      wait "$pid" 2>/dev/null
+      exit "$rc"
+    fi
+    # SIGILL, SIGTRAP (g_error), SIGABRT (a Rust panic), SIGBUS, SIGFPE,
+    # SIGKILL (out of memory), SIGSEGV
+    [[ " 132 133 134 135 136 137 139 " == *" $rc "* ]] || exit "$rc"
+    ((SECONDS - since > 60)) && { crashes=0; since=$SECONDS; }
+    if ((++crashes >= 5)); then
+      echo "omamobile-osk: squeekboard crashed $crashes times within a minute (status $rc): not starting it again" >&2
+      exit "$rc"
+    fi
+    echo "omamobile-osk: squeekboard crashed (status $rc): starting it again" >&2
+    sleep 1
+  done
 }
 
 case ${1:-} in
@@ -71,7 +100,7 @@ case ${1:-} in
     if [[ $(chosen) == tactus ]]; then
       run_tactus
     fi
-    exec squeekboard
+    run_squeekboard
     ;;
   which)
     chosen

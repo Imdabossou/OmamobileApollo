@@ -206,16 +206,20 @@ Item {
         compare(calls("omamobile_switch_app(1)"), 1, strips[i] + ": " + JSON.stringify(Quickshell.executed))
         swipeTo(strip, -90, 5)
         compare(calls("omamobile_switch_app(-1)"), 1, strips[i])
-        compare(Quickshell.executed.length, 2, "and nothing else: no home, no keyboard, no voice")
+        compare(calls("omamobile_follow_app()"), 2, "the app comes along, asked for once a swipe")
+        compare(Quickshell.executed.length, 4, "and nothing else: no home, no keyboard, no voice")
         wait(400)
       }
       var pill = find(harness, "pillStrip")
       Quickshell.executed = []
       swipeTo(pill, 20, 0)
-      compare(Quickshell.executed.length, 0, "a short one does nothing")
+      compare(calls("omamobile_follow_app()"), 1, "a short one takes the app along")
+      compare(Quickshell.executed.length, 1, "and asks for no switch")
+      Quickshell.executed = []
       swipeTo(pill, 60, -72)
       compare(calls("hl.dsp.focus"), 1, "one that goes more up than sideways goes home")
       compare(calls("omamobile_switch_app"), 0)
+      compare(calls("omamobile_follow_app"), 0)
       zones({})
     }
 
@@ -238,7 +242,8 @@ Item {
       zones({})
       swipeTo(dock, 90, -10)
       compare(calls("omamobile_switch_app(1)"), 1, JSON.stringify(Quickshell.executed))
-      compare(Quickshell.executed.length, 1, "no drawer, no recent apps")
+      compare(calls("omamobile_follow_app()"), 1)
+      compare(Quickshell.executed.length, 2, "no drawer, no recent apps")
     }
 
     function test_the_strip_is_just_the_pill() {

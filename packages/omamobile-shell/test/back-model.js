@@ -26,7 +26,7 @@ test("Escape goes through a virtual keyboard, with Hyprland's dispatcher (down t
 
 // The script itself, against stand-ins on a private PATH: what runs for a
 // terminal, for another app, with nothing focused, and without wtype.
-test("a terminal gets no Escape: Back goes home; every other window gets the virtual keyboard's Escape", () => {
+test("a terminal gets no Escape: Back goes home; a browser gets Alt+Left; every other window gets the virtual keyboard's Escape", () => {
   const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process")
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "back-esc-"))
   const log = path.join(dir, "log")
@@ -47,6 +47,10 @@ test("a terminal gets no Escape: Back goes home; every other window gets the vir
     // a class that only contains a terminal's name is not a terminal
     assert.deepStrictEqual(run('{"class":"footnotes"}', true), ["wtype -k Escape"])
     assert.deepStrictEqual(run('{"class":"my kitty"}', true), ["wtype -k Escape"])
+    // a browser: the page before; its web apps, in windows of their own: Escape
+    for (const b of M.BROWSERS) assert.deepStrictEqual(run(JSON.stringify({ class: b }), true), ["wtype -M alt -k Left -m alt"], b)
+    assert.deepStrictEqual(run('{"class":"firefox"}', false), ["hyprctl dispatch " + M.PAGE_BACK_DOWN, "hyprctl dispatch " + M.PAGE_BACK_UP])
+    assert.deepStrictEqual(run('{"class":"chrome-web.whatsapp.com__-Default"}', true), ["wtype -k Escape"])
     // nothing focused (a shell sheet has the keyboard), or no answer: Escape, never home
     assert.deepStrictEqual(run("{}", true), ["wtype -k Escape"])
     assert.deepStrictEqual(run("Invalid", true), ["wtype -k Escape"])

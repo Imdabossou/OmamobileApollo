@@ -456,9 +456,16 @@ Item {
           target: null
           property real swipeX: 0
           property real swipeY: 0
-          onActiveTranslationChanged: { swipeX = activeTranslation.x; swipeY = activeTranslation.y }
+          property bool followed: false
+          onActiveTranslationChanged: {
+            swipeX = activeTranslation.x
+            swipeY = activeTranslation.y
+            if (followed || !root.startsSideways(swipeX, swipeY)) return
+            followed = true
+            root.followApp()
+          }
           onActiveChanged: {
-            if (active) { swipeX = 0; swipeY = 0 }
+            if (active) { swipeX = 0; swipeY = 0; followed = false }
             // Sideways: back to the app used last, as over an app.
             else if (root.sidewaysStep(swipeX, swipeY) !== 0) root.switchApp(root.sidewaysStep(swipeX, swipeY))
             // Through the CLI, like Omarchy's background does: a plugin may
@@ -600,6 +607,15 @@ Item {
   // hypr/phone.lua) and does nothing at either end.
   function switchApp(step) {
     Quickshell.execDetached(["hyprctl", "eval", "omamobile_switch_app(" + (step > 0 ? 1 : -1) + ")"])
+  }
+  // A finger that starts sideways has the app come along with it, where the
+  // compositor can (hypr/phone.lua, omamobile_follow_app); switchApp, as it
+  // lifts, is for one that can't.
+  function followApp() {
+    Quickshell.execDetached(["hyprctl", "eval", "omamobile_follow_app()"])
+  }
+  function startsSideways(x, y) {
+    return Math.abs(x) >= 12 && Math.abs(x) > Math.abs(y) * 1.5
   }
   // Which way a finger that moved this far goes: 1 to the right (an older
   // app), -1 to the left, 0 when it went more up than sideways, or not far.
@@ -1307,6 +1323,7 @@ Item {
       property real swipeX: 0
       property real swipeY: 0
       property bool recents: false
+      property bool followed: false
       property real restY: 0
       onActiveTranslationChanged: {
         swipeX = activeTranslation.x
@@ -1314,17 +1331,22 @@ Item {
         // Over the open drawer a swipe only closes it: recent apps from
         // there left the drawer half open over the next app.
         if (recents || root.opened) return
+        if (!followed && root.appOnScreen && !root.pageOpen && root.startsSideways(swipeX, swipeY)) {
+          followed = true
+          root.followApp()
+        }
         // Only a finger that stops opens recent apps, however far it went:
         // the wait starts again each time it has moved on by more than a
         // resting finger's tremble.
-        if (swipeY > -24 || Math.abs(swipeX) > Math.abs(swipeY)) hold.stop()
+        // One that took the app along sideways stays with that.
+        if (followed || swipeY > -24 || Math.abs(swipeX) > Math.abs(swipeY)) hold.stop()
         else if (!hold.running || Math.abs(swipeY - restY) > 8) {
           restY = swipeY
           hold.restart()
         }
       }
       onActiveChanged: {
-        if (active) { swipeX = 0; swipeY = 0; recents = false; return }
+        if (active) { swipeX = 0; swipeY = 0; recents = false; followed = false; return }
         hold.stop()
         var step = recents ? 0 : root.sidewaysStep(swipeX, swipeY)
         if (step !== 0) {

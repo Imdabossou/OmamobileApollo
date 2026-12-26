@@ -33,12 +33,24 @@ var TERMINALS = ["foot", "footclient", "Alacritty", "kitty", "com.mitchellh.ghos
 function isTerminal(windowClass) {
   return TERMINALS.indexOf(String(windowClass || "")) >= 0
 }
+//
+// A browser gets Alt+Left, its key for the page before: Escape only stops one
+// that is loading, so Back did nothing in Firefox (Mi 10T Pro, 2026-12-26).
+// Web apps in a window of their own (chrome-web.whatsapp.com__-Default) keep
+// Escape, which closes what they have open.
+var BROWSERS = ["firefox", "org.mozilla.firefox", "firefox-esr", "firefox-developer-edition", "librewolf", "zen", "floorp", "waterfox",
+                "chromium", "Chromium", "google-chrome", "Google-chrome", "brave-browser", "Brave-browser", "vivaldi-stable", "Vivaldi-stable",
+                "microsoft-edge", "helium", "org.gnome.Epiphany", "org.kde.falkon"]
+var PAGE_BACK_DOWN = 'hl.dsp.send_key_state({ mods = "ALT", key = "code:113", state = "down" })'
+var PAGE_BACK_UP = 'hl.dsp.send_key_state({ mods = "ALT", key = "code:113", state = "up" })'
 var ESCAPE_ARGV = ["sh", "-c",
                    'cls=$(hyprctl activewindow -j 2>/dev/null | jq -r ".class // empty" 2>/dev/null); ' +
-                   'if [ -n "$cls" ]; then for t in $3; do if [ "$t" = "$cls" ]; then exec omamobile-home; fi; done; fi; ' +
+                   'if [ -n "$cls" ]; then for t in $3; do if [ "$t" = "$cls" ]; then exec omamobile-home; fi; done; ' +
+                   'for b in $4; do if [ "$b" = "$cls" ]; then ' +
+                   'if command -v wtype >/dev/null 2>&1; then exec wtype -M alt -k Left -m alt; fi; set -- "$5" "$6"; break; fi; done; fi; ' +
                    'if command -v wtype >/dev/null 2>&1; then exec wtype -k Escape; fi; ' +
                    'hyprctl dispatch "$1" >/dev/null; sleep 0.05; hyprctl dispatch "$2" >/dev/null',
-                   "sh", ESCAPE_DOWN, ESCAPE_UP, TERMINALS.join(" ")]
+                   "sh", ESCAPE_DOWN, ESCAPE_UP, TERMINALS.join(" "), BROWSERS.join(" "), PAGE_BACK_DOWN, PAGE_BACK_UP]
 
 // Home, for an app at its top level: Back is phone-wide, so an app goes back
 // one level on Escape while it has one, and at its top level runs this
@@ -73,7 +85,7 @@ function inwardFor(rightEdge, translationX) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { TERMINALS: TERMINALS, isTerminal: isTerminal,
+  module.exports = { TERMINALS: TERMINALS, BROWSERS: BROWSERS, PAGE_BACK_DOWN: PAGE_BACK_DOWN, PAGE_BACK_UP: PAGE_BACK_UP, isTerminal: isTerminal,
     ESCAPE_DOWN: ESCAPE_DOWN, ESCAPE_UP: ESCAPE_UP, ESCAPE_ARGV: ESCAPE_ARGV, HOME_ARGV: HOME_ARGV, THRESHOLD: THRESHOLD,
     progress: progress, fires: fires, inwardFor: inwardFor
   }

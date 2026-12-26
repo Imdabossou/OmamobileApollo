@@ -938,7 +938,9 @@ back instead; start it further in.
    | Home screen (`omamobile.home`), only while it shows with nothing open over it | A sheet goes back one sheet or closes (a widget's unsaved settings are asked about first: Save, or Discard changes), then edit mode ends, then the pages go to the home page |
    | A widget's opened screen (`OwlCell.qml`) | Closes, as a tap on its title |
 
-3. **Escape, to whatever has the keyboard focus**: an app, or a shell sheet
+3. **Alt+Left, to a browser** (`BROWSERS` in `BackModel.js`, by the window's
+   class): the page before. Its own menus close with a tap beside them.
+4. **Escape, to whatever has the keyboard focus**: an app, or a shell sheet
    that takes the keyboard (quick settings and its panels, the drawer,
    recent apps, the update sheet, Mobile network). Those go one level on it:
    a Wi-Fi, Bluetooth or Record panel back to quick settings, "Show with…"

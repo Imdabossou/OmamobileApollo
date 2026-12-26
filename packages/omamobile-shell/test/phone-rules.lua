@@ -204,6 +204,24 @@ do
   check(swipe(-1) == "stays" and swipe(1) == 4, "from the home screen, the app used last")
   open(9); use(9)
   check(swipe(1) == 4, "a new app is the newest")
+  -- the app under the finger (hl.follow_touch, our Hyprland's)
+  check(omamobile_follow_app() == false and swipe(1) ~= "stays", "a Hyprland that can't follow: the switch as the finger lifts")
+  windows = {}
+  for _, id in ipairs({ 1, 2, 3 }) do open(id) end
+  for _, id in ipairs({ 3, 2, 1 }) do use(id) end
+  local beside
+  hl.follow_touch = function(left, right) beside = { left, right } return true end
+  check(omamobile_follow_app() and beside[1] == "2" and beside[2] == nil, "the older app on the left, nothing newer")
+  check(swipe(1) == "stays", "the finger decides, not the launcher")
+  use(2) -- it left on 2
+  check(omamobile_follow_app() and beside[1] == "3" and beside[2] == "1", "the row stays as the finger goes on")
+  swipe(1) -- it went back to 2
+  check(omamobile_follow_app() and beside[1] == "3" and beside[2] == "1", "and when the app sprang back")
+  swipe(1); use(3)
+  check(omamobile_follow_app() and beside[1] == nil and beside[2] == "2", "the oldest has nothing on its left")
+  hl.follow_touch = function() return false end
+  check(omamobile_follow_app() == false and swipe(-1) == 2, "a finger that was gone already: a plain switch")
+  hl.follow_touch = nil
   windows = {}; active = 7
   check(swipe(1) == "stays", "with no app open, nothing")
   if os.getenv("FADE_CASE") == "refused" then

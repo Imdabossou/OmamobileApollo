@@ -169,7 +169,8 @@ if hl.animation then
   end
 end
 local row, place = {}, 0
-function omamobile_switch_app(step) -- 1: older, -1: newer
+local followed, following = false, false
+local function find_place()
   local here = hl.get_active_workspace()
   here = here and here.id
   local used, open = {}, 0 -- each screen with a window: when it was last used
@@ -184,6 +185,12 @@ function omamobile_switch_app(step) -- 1: older, -1: newer
   end
   local same = #row == open and row[place] == here
   for _, id in ipairs(row) do same = same and used[id] ~= nil end
+  if not same and followed and #row == open and (row[place + 1] == here or row[place - 1] == here) then
+    -- A finger took it to the next app: the row stays, as after a switch.
+    same = true
+    for _, id in ipairs(row) do same = same and used[id] ~= nil end
+    if same then place = row[place + 1] == here and place + 1 or place - 1 end
+  end
   if not same then
     row, place = {}, 0
     for id in pairs(used) do row[#row + 1] = id end
@@ -193,6 +200,26 @@ function omamobile_switch_app(step) -- 1: older, -1: newer
     end)
     for i, id in ipairs(row) do if id == here then place = i end end
   end
+end
+
+-- The app goes along with the finger on the home pill, the next one beside it
+-- (hl.follow_touch is our Hyprland's, packages/hyprland). True once Hyprland
+-- has the finger: where it leaves decides, and the switch below, which the
+-- launcher asks for as the finger lifts, has nothing left to do.
+function omamobile_follow_app()
+  following = false
+  if not hl.follow_touch or fade.enabled == false then return false end
+  find_place()
+  local older, newer = row[place + 1], row[place - 1]
+  followed = hl.follow_touch(older and tostring(older) or nil, newer and tostring(newer) or nil) == true
+  following = followed
+  return followed
+end
+
+function omamobile_switch_app(step) -- 1: older, -1: newer
+  if following then following = false return end
+  find_place()
+  followed = false
   local to = place + step
   if not row[to] then return end
   place = to

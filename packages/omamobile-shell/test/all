@@ -196,9 +196,10 @@ assert "WlrLayershell.layer: WlrLayer.Bottom" in strip, "strip on the Bottom lay
 assert "exclusionMode: ExclusionMode.Auto" in strip, "strip reserves its height"
 assert "implicitHeight: root.stripHeight" in strip
 assert "color: Commons.Color.bar.background" in strip, "bar-coloured"
-assert "visible: root.stripReserved" in strip, "its height stays reserved, so an app opens at its final size"
-assert "mask: Region { item: root.stripShown ? stripArea : null }" in strip, "undrawn, it takes no touch from the dock"
-assert "margins.bottom: root.stripReserved && !root.oskOpen ? -root.stripHeight : 0" in window("omamobile-launcher"), "the drawer reaches over the strip"
+assert "visible: root.stripShown" in strip
+assert "mask:" not in strip, "touch wherever it shows"
+assert "margins.bottom: root.stripHeight" in dock, "the dock stands on the strip"
+assert "margins.bottom" not in window("omamobile-launcher"), "the drawer leaves the strip its place"
 def vis(w):
     v = re.search(r"^\s*visible: (.*)$", w, re.M).group(1)
     # A named condition on the launcher's root reads as its definition.
@@ -207,15 +208,13 @@ def vis(w):
         d = re.search(r"readonly property bool %s: (.*)$" % m.group(1), src, re.M).group(1)
         v = re.sub(r"(^|[^.\w])(\w+)", lambda x: x.group(1) + ("root." + x.group(2) if x.group(2) not in ("true", "false") else x.group(2)), d)
     return v
-v = vis('visible: root.stripShown')
 r = vis(strip)
 for need in ("!root.fullscreenOnScreen", "!(root.oskOpen && root.sessionLocked)"):
     assert need in r, (need, r)
 assert "appOnScreen" not in r and "opened" not in r, "no app or drawer changes what is reserved: " + r
-for need in ("(root.appOnScreen || root.oskOpen || root.pageOpen)", "(!root.opened || root.oskOpen || root.pageOpen)", "!root.fullscreenOnScreen", "!(root.oskOpen && root.sessionLocked)"):
-    assert need in v, (need, v)
-assert "!root.oskOpen" not in v, "the keyboard doesn't unmap the strip: " + v
-assert "!root.appOnScreen" in vis(dock), "the dock and the pill never show together"
+assert "!root.oskOpen" not in r, "the keyboard doesn't unmap the strip: " + r
+assert "!root.appOnScreen" in vis(dock), "no dock over an app"
+assert dock.count("HomeSwipe {") == 1 and "DragHandler" not in dock, "the dock's swipes are the pill's"
 assert strip.count("HomeSwipe {") == 1 and "HomePill" in strip, "one swipe logic"
 assert "HideKeyboardKey" not in strip and "VoiceKey" not in strip and "KeyboardKey" not in strip, "the strip is just the pill, as on Android"
 assert re.search(r"readonly property bool keyboardStripShown: stripShown && oskOpen$", src, re.M)
@@ -233,7 +232,8 @@ grep -c 'if (doubleTap.tapCount === 2 && !onOwn && !wasOwn) root.keyboardCall("t
 awk '/id: doubleTap/,/onTapped/' "$l" | grep -c 'longPressThreshold: 0.45' >/dev/null &&
   awk '/id: doubleTap/,/onTapped/' "$l" | grep -c 'root.voiceHold()' >/dev/null || fail "a hold on the pill opens the voice bar"
 grep -c 'onHeld: root.voiceHold()' "$l" >/dev/null || fail "a hold on the home screen's search pill opens the voice bar"
-awk '/function voiceHold/,/^  }/' "$l" | grep -c 'fbcli -E button-pressed' >/dev/null || fail "the hold ticks"
+awk '/function voiceHold/,/^  }/' "$l" | grep -c '^    tick()$' >/dev/null &&
+  awk '/function tick/,/^  }/' "$l" | grep -c 'fbcli -E button-pressed' >/dev/null || fail "the hold ticks"
 grep -c '"call", "shell", "call", "omamobile.keyboard", method, ""' "$l" >/dev/null || fail "keyboard calls go through omamobile.keyboard's IPC"
 if grep -n 'gesturePolicy' "$l" | grep -v '^[0-9]*: *//' ; then fail "the pill's tap handlers grab passively, so swipes get through"; fi
 grep -c 'omarchy-done ensure omamobile-pill-hint && exec omarchy-notification-send' "$l" >/dev/null || fail "the pill's hint shows once"
@@ -488,6 +488,7 @@ if command -v node >/dev/null; then
   node test/home-model.js || fail "home screen model"
   node test/back-model.js || fail "back gesture model"
   node test/back-link.js >/dev/null || { node test/back-link.js | grep -v '^ok'; fail "Back's list (BackLink.js)"; }
+  node test/swipe-pause.js >/dev/null || fail "a finger that slows down on its way up (SwipePause.js)"
   node test/page-link.js >/dev/null || fail "the full-screen pages' list (PageLink.js)"
   node test/switcher-model.js || fail "recent apps' app names"
   # Our OWL runtime's core: probes against the reference runtime's recorded

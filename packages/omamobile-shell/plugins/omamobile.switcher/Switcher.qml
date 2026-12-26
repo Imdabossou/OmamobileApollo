@@ -80,6 +80,7 @@ Item {
     confirmClear = false
     if (!lifting) { settle.stop(); shrink = 1; pullX = 0; appear.restart() }
     if (lifting && !settle.running) { lifting = false; shrink = 1; pullX = 0 }
+    if (keysUnder !== null) keysWait.restart()
   }
   function close() {
     opened = false
@@ -124,6 +125,16 @@ Item {
     w: Math.max(1, cards.cardWidth), h: Math.max(1, cards.height - cards.cardTop) })
   readonly property var nowRect: SwitcherModel.between(appRect, restRect, shrink)
 
+  // The keyboard was up: the card is the app with the keyboard's picture under
+  // it while the finger has it. Once recent apps are open the keyboard slides
+  // out of the card, over the app at its full height (keysSlide 0 to 1).
+  property var keysUnder: null       // the app it belongs to
+  property real keysTop: 0           // where the app ended, on the screen
+  property real fullHeight: 1        // of the app without the keyboard
+  property real keysSlide: 0
+  // Where the keyboard starts, as a part of the card.
+  readonly property real keysShare: (keysTop - appRect.y) / Math.max(1, fullHeight)
+
   // Where an app is on the screen, from Hyprland; null when it doesn't say.
   function rectOf(toplevel) {
     var hypr = hyprlandFor(toplevel)
@@ -134,7 +145,7 @@ Item {
   }
 
   // Not for apps that share a screen, nor with animations off.
-  function liftBegin() {
+  function liftBegin(strip) {
     if (opened || lifting || leaving || Style.duration(180) <= 0) return false
     var app = focused
     if (!app || windows[0] !== app || screenMates(app).length > 0) return false
@@ -142,6 +153,14 @@ Item {
     if (!at) return false
     settle.stop()
     closingAll = false
+    var bottom = overlay.screen ? overlay.screen.height - strip : 0
+    dropKeys()
+    if (strip > 0 && bottom > at.y + at.h + 1) {
+      keysTop = at.y + at.h
+      fullHeight = bottom - at.y
+      keysUnder = app
+      at = { x: at.x, y: at.y, w: at.w, h: fullHeight }
+    }
     appRect = at
     shrink = 0
     pullX = 0
@@ -150,6 +169,24 @@ Item {
     cards.centreOn(0)
     return true
   }
+
+  function dropKeys() {
+    keysWait.stop()
+    keysOut.stop()
+    keysUnder = null
+    keysSlide = 0
+  }
+  function slideKeys() {
+    keysWait.stop()
+    if (opened && keysUnder !== null && keysSlide === 0 && !keysOut.running) keysOut.start()
+  }
+  NumberAnimation {
+    id: keysOut
+    target: root; property: "keysSlide"; to: 1
+    duration: Style.duration(200); easing.type: Easing.InOutCubic
+  }
+  // An app that doesn't grow (its keyboard stayed) is not waited for longer.
+  Timer { id: keysWait; interval: 500; onTriggered: root.slideKeys() }
 
   function liftMove(dx, dy) {
     if (!lifting || opened || settle.running) return
@@ -162,6 +199,9 @@ Item {
     if (how === "recents") {
       settleTo(1, 0)
       liftGuard.restart()
+      // Straight away: through the CLI it takes a tenth of a second.
+      if (shell && typeof shell.summon === "function") shell.summon(pluginId, "{}")
+      else Quickshell.execDetached(["omarchy-shell", "shell", "summon", pluginId, "{}"])
       return
     }
     lifting = false
@@ -188,7 +228,8 @@ Item {
     NumberAnimation { id: settleX; target: root; property: "pullX"; duration: Style.duration(180); easing.type: Easing.OutCubic }
     onFinished: {
       root.leaving = false
-      if (root.opened) root.lifting = false
+      // Open, or closed again already; else the host is still to answer.
+      if (root.opened || !liftGuard.running) root.lifting = false
     }
   }
 
@@ -386,6 +427,7 @@ Item {
     onVisibleChanged: {
       if (visible) { if (!root.lifting) cards.centreOn(0); return }
       root.lifted = false
+      root.dropKeys()
       root.shrink = 1
       root.pullX = 0
       root.noteUse()
@@ -528,7 +570,15 @@ Item {
         width: cards.cardWidth
         height: cards.height
         readonly property real cardTop: title.height + Style.space(8)
-        readonly property bool pictured: copy.hasContent
+        readonly property bool withKeys: root.keysUnder !== null && root.keysUnder === modelData
+        readonly property bool pictured: copy.hasContent && (!withKeys || keysCopy.hasContent)
+        // How much of the card the app's own picture takes.
+        readonly property real share: !withKeys ? 1
+          : copy.sourceSize.width > 0 ? Math.min(1, copy.sourceSize.height / copy.sourceSize.width * root.appRect.w / root.fullHeight)
+          : root.keysShare
+        // The app has its full height back: the keyboard can go.
+        readonly property bool grown: withKeys && root.opened && copy.sourceSize.width > 0 && share > 0.99
+        onGrownChanged: if (grown) root.slideKeys()
 
         // The app's name, one line, centred over the card.
         Text {
@@ -565,14 +615,45 @@ Item {
 
           ScreencopyView {
             id: copy
-            anchors.fill: parent
-            anchors.margins: card.border.width
+            objectName: "appPicture"
+            x: card.border.width
+            y: card.border.width
+            width: parent.width - 2 * card.border.width
+            height: (parent.height - 2 * card.border.width) * slot.share
+            // The lifted app's picture first, alone: all of them at once made
+            // it wait.
             // No live copy of a window that is about to be closed: with the copy
             // still running, the compositor ended it with the window and the
             // shell's next request was a protocol error, which took the whole
             // shell down (it restarted, home screen and all).
-            captureSource: overlay.visible && !root.closingAll && !card.closing ? slot.modelData : null
+            captureSource: overlay.visible && !root.closingAll && !card.closing
+              && (!root.lifting || root.opened || root.pictured || slot.ListView.isCurrentItem) ? slot.modelData : null
             live: true
+          }
+
+          // The keyboard, cut out of one picture of the screen, taken while
+          // nothing is drawn here yet.
+          Item {
+            objectName: "keysPicture"
+            visible: slot.withKeys && root.keysSlide < 1
+            clip: true
+            readonly property real inner: parent.height - 2 * card.border.width
+            x: copy.x
+            y: copy.y + inner * root.keysShare + height * root.keysSlide
+            width: copy.width
+            height: inner * (1 - root.keysShare)
+            readonly property real scaleX: copy.width / Math.max(1, root.appRect.w)
+            readonly property real scaleY: (parent.height - 2 * card.border.width) / Math.max(1, root.fullHeight)
+
+            ScreencopyView {
+              id: keysCopy
+              x: -root.appRect.x * parent.scaleX
+              y: -root.keysTop * parent.scaleY
+              width: overlay.width * parent.scaleX
+              height: overlay.height * parent.scaleY
+              captureSource: slot.withKeys && overlay.visible ? overlay.screen : null
+              live: false
+            }
           }
 
           // Tap to switch; hold for "Show with…" and "Move to its own screen".

@@ -22,6 +22,7 @@ local windows, active = {}, 1
 local function dsp(name) return function(arg) return { dsp = name, arg = arg } end end
 hl = {
   config = function(t) merge(config, t) end,
+  get_config = function(name) return name == "misc.bell_sound" and config.misc and config.misc.bell_sound or "default" end,
   window_rule = function(t) rules[#rules + 1] = t end,
   layer_rule = noop,
   -- FADE_CASE=refused: a Hyprland that raises an error on both calls
@@ -329,6 +330,26 @@ else
   -- Hyprland rejects an animation whose curve it doesn't know: the fade's is one phone.lua defines itself
   local curve = ws and curves[ws.bezier]
   check(curve ~= nil and curve.type == "bezier" and #curve.points == 2, "the fade's curve is defined in phone.lua")
+end
+
+-- A held key's bells: the first ones, then silence until they have stopped.
+do
+  local kept = timers
+  timers = {}
+  config.misc = config.misc or {}
+  config.misc.bell_sound = "/tmp/drop.ogg"
+  local function ring() events["window.bell"]() return config.misc.bell_sound end
+  check(ring() == "/tmp/drop.ogg", "a bell rings")
+  timers[1].fn()
+  check(ring() == "/tmp/drop.ogg", "the next one, a moment later, too")
+  local heard = 0
+  for _ = 1, 40 do if ring() ~= "none" then heard = heard + 1 end end
+  check(heard == 0, "a held key's bells after it don't")
+  for i = 1, #timers - 1 do timers[i].fn() end
+  check(config.misc.bell_sound == "none", "not while they go on")
+  timers[#timers].fn()
+  check(config.misc.bell_sound == "/tmp/drop.ogg", "quiet again: the sound that was set is back")
+  timers = kept
 end
 
 check(omamobile_hook_ran == (hook_case == "valid" or nil),

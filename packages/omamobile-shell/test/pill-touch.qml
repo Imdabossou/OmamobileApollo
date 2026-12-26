@@ -34,7 +34,12 @@ Item {
       // towards the next one's.
       wait(600)
       Quickshell.executed = []
+      harness.draws = []
+      zones({ app: true })
     }
+
+    // What the drawer was told, its moves as one.
+    function draws() { return harness.draws.filter(function(w, i, all) { return w !== "move" || all[i - 1] !== "move" }).join(" ") }
 
     function calls(fragment) {
       return Quickshell.executed.filter(function(argv) { return argv.join(" ").indexOf(fragment) >= 0 }).length
@@ -157,7 +162,7 @@ Item {
       t.release(0, strip, x, y - 72).commit()
       wait(30)
       compare(voiceCalls("start"), 0, "moved past the threshold first: no voice, " + JSON.stringify(Quickshell.executed))
-      compare(ticks(), 0)
+      compare(ticks(), 1, "only recent apps' own")
     }
 
     function test_a_tap_and_a_double_tap_never_open_voice() {
@@ -272,12 +277,50 @@ Item {
       compare(calls("expand"), 0, "a hold doesn't open the drawer")
     }
 
-    function test_a_swipe_on_the_dock_opens_recent_apps() {
-      var dock = find(harness, "dock")
-      swipeUp(dock, dock.width / 2, dock.height / 2)
-      compare(calls("omamobile.switcher"), 1, JSON.stringify(Quickshell.executed))
-      compare(calls("expand"), 0, "a swipe is no tap")
-      compare(voiceCalls("start"), 0)
+    // On the home screen the drawer comes up with the finger, from the pill
+    // and from the search pill alike.
+    function test_up_from_the_home_screen_brings_the_drawer() {
+      zones({})
+      var strips = ["pillStrip", "dock"]
+      for (var i = 0; i < strips.length; i++) {
+        harness.draws = []; Quickshell.executed = []
+        var strip = find(harness, strips[i])
+        swipeUp(strip, strip.width / 2, strip.height / 2)
+        compare(draws(), "begin move end", strips[i])
+        verify(harness.drawSpeed < -100, "upwards, at the finger's speed: " + harness.drawSpeed)
+        compare(Quickshell.executed.length, 0, "and nothing else: " + JSON.stringify(Quickshell.executed))
+        wait(600)
+      }
+    }
+
+    function test_a_pause_on_the_home_screens_pill_opens_recent_apps() {
+      zones({})
+      var strips = ["pillStrip", "dock"]
+      for (var i = 0; i < strips.length; i++) {
+        harness.draws = []; Quickshell.executed = []
+        var strip = find(harness, strips[i]), x = strip.width / 2, y = strip.height / 2
+        var t = touchEvent(strip)
+        t.press(0, strip, x, y).commit()
+        for (var dy = 6; dy <= 72; dy += 6) { t.move(0, strip, x, y - dy).commit(); wait(5) }
+        wait(400)
+        t.release(0, strip, x, y - 72).commit()
+        wait(30)
+        var pill = strips[i] === "pillStrip"
+        compare(draws(), pill ? "begin move cancel" : "begin move end", strips[i])
+        compare(calls("omamobile.switcher"), pill ? 1 : 0, "the search pill's is the drawer's alone")
+        compare(ticks(), pill ? 1 : 0)
+        if (!pill) compare(harness.drawSpeed, 0, "at rest")
+        wait(600)
+      }
+    }
+
+    function test_sideways_on_the_home_screens_pill_goes_back_to_the_last_app() {
+      zones({})
+      var strip = find(harness, "pillStrip")
+      swipeTo(strip, 90, -10)
+      compare(calls("omamobile_follow_app()"), 1)
+      compare(calls("omamobile_switch_app(1)"), 1, JSON.stringify(Quickshell.executed))
+      compare(draws(), "", "no drawer")
     }
 
     function test_over_an_app_the_strip_reserves_its_height() {
@@ -317,9 +360,9 @@ Item {
       compare(zones({ drawer: true }).total, z.total, "with the drawer open")
       compare(zones({ app: true, drawer: true }).total, z.total, "the drawer over an app")
       zones({})
-      verify(!harness.stripShown, "and on home nothing is drawn")
+      verify(harness.stripShown, "the pill is on the home screen too")
       zones({ app: true, drawer: true })
-      verify(!harness.stripShown)
+      verify(harness.stripShown, "and under the drawer")
     }
 
     function test_the_keyboard_on_home_brings_the_strip() {
@@ -460,14 +503,16 @@ Item {
       zones({ app: true })
       harness.liftable = true
       var strip = find(harness, "pillStrip")
-      compare(lift(strip, 0, -90, 0), "begin move home", "up and let go")
+      compare(lift(strip, 0, -140, 0), "begin move home", "up and let go")
       compare(calls("hl.dsp.focus"), 1, "goes home")
       wait(400)
       compare(lift(strip, 0, 0, 0), "begin move back", "up and back down")
       compare(calls("hl.dsp.focus"), 0, "stays")
       wait(400)
-      compare(lift(strip, 0, -90, 400), "begin move recents", "up and held")
-      compare(calls("omamobile.switcher"), 1)
+      compare(calls("fbcli"), 0, "no tick without recent apps")
+      compare(lift(strip, 0, -140, 400), "begin move recents", "up and held")
+      compare(calls("omamobile.switcher"), 0, "the switcher opens itself")
+      compare(calls("fbcli"), 1, "one tick")
       compare(calls("hl.dsp.focus"), 0)
       wait(400)
       compare(lift(strip, 150, -60, 0), "begin move home", "up, then sideways")
@@ -476,18 +521,45 @@ Item {
       wait(400)
       // Nothing to lift: as before.
       harness.liftable = false
-      verify(lift(strip, 0, -90, 0).indexOf("move") < 0)
+      verify(lift(strip, 0, -140, 0).indexOf("move") < 0)
       compare(calls("hl.dsp.focus"), 1)
       harness.liftable = true
       wait(400)
-      compare(lift(find(harness, "keyboardStrip"), 0, -90, 0), "", "not from under the keyboard")
+      compare(lift(find(harness, "keyboardStrip"), 0, -140, 0), "begin-keys move home", "from under the keyboard, which comes along")
       harness.liftable = false
       zones({ app: true, page: true })
       wait(400)
       harness.liftable = true
-      compare(lift(strip, 0, -90, 0), "", "nor with a page over the app")
+      compare(lift(strip, 0, -140, 0), "", "nor with a page over the app")
       harness.liftable = false
       zones({ app: true })
+    }
+
+    // Slowing down is enough, and is only final once the finger lets go.
+    function test_a_finger_that_slows_down_means_recent_apps() {
+      zones({ app: true })
+      harness.liftable = true
+      var strip = find(harness, "pillStrip"), x = strip.width / 2, y = strip.height / 2
+      function up(speeds) { // px every 10 ms
+        harness.lifts = []
+        Quickshell.executed = []
+        var t = touchEvent(strip), at = y
+        t.press(0, strip, x, at).commit()
+        for (var i = 0; i < speeds.length; i++) { wait(9); at -= speeds[i]; t.move(0, strip, x, at).commit() }
+        t.release(0, strip, x, at).commit()
+        wait(30)
+        return harness.lifts[harness.lifts.length - 1]
+      }
+      compare(up([12, 14, 14, 14, 14, 14, 14, 8, 2, 1, 1, 1, 1]), "recents", "slowed down, never stopped")
+      compare(calls("fbcli"), 1)
+      wait(600)
+      compare(up([12, 14, 14, 14, 14, 14, 14, 8, 2, 1, 1, 1, 1, 16, 20, 24, 24, 24, 24]), "home", "and off again")
+      compare(calls("fbcli"), 1, "one tick all the same")
+      compare(calls("hl.dsp.focus"), 1)
+      wait(600)
+      compare(up([12, 14, 14, 14, 14, 14, 14, 14, 14]), "home", "a flick")
+      compare(calls("fbcli"), 0)
+      harness.liftable = false
     }
 
     function test_swipe_in_the_keyboard_strip_goes_home() {

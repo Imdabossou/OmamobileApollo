@@ -137,16 +137,16 @@ Item {
   }
 
   // Where the bar sits on the home screen: above the dock, which reserves
-  // nothing (omamobile.launcher, through its DrawerLink.js). Over an app the
-  // home strip reserves its height, and the keyboard its own, so the bar
-  // lands above them without help.
+  // nothing (omamobile.launcher, through its DrawerLink.js). The home strip
+  // reserves its height, and the keyboard its own, so the bar lands above
+  // those without help.
   Loader {
     id: drawerLink
     source: Qt.resolvedUrl("../omamobile.launcher/DrawerLinkClient.qml")
   }
   readonly property var launcher: drawerLink.item ? drawerLink.item.drawer : null
   readonly property int dockGap: launcher && launcher.dockShown === true && launcher.oskOpen !== true
-    && launcher.opened !== true ? Number(launcher.dockHeight) || 0 : 0
+    && launcher.opened !== true ? Number(launcher.dockBarHeight) || 0 : 0
 
   // ---------------------------------------------------------------- settings
 

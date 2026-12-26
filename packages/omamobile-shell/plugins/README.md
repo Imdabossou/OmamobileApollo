@@ -377,25 +377,25 @@ IPC:
 
 The home surface, after Omalauncher: one bar along the bottom of the screen.
 
-* **Dock (always on screen).** A search pill, "Search apps or ask Claude…",
-  in a bar-coloured strip that reserves its height so windows tile above it.
-  Tapping it opens the drawer.
-* **Home pill (over an app, where the dock is hidden).** A light bar with a
+* **Dock (the home screen).** A search pill, "Search apps or ask Claude…",
+  in a bar-coloured strip right above the home pill's. Tapping it opens the
+  drawer, and so does swiping up on it.
+* **Home pill (every screen).** A light bar with a
   dark outline, centred in a 44 px bar-coloured strip along the bottom edge
   (`omamobile-home-strip`, bottom layer). Swipe up from anywhere along it to
-  go home; swipe up and hold for recent apps; double-tap it for
-  the keyboard.
+  go home; swipe up and slow down for recent apps; double-tap it for
+  the keyboard. On the home screen the same finger brings the drawer up with
+  it instead of going home; slowing down is recent apps there too, and
+  sideways goes back to the app used last.
 
   The strip reserves its height (an exclusive zone), as Android's gesture-nav
   inset does, so windows end above it and nothing of the app is under the
   pill. Before 0.2.42 it reserved nothing and covered whatever an app keeps at
   the very bottom, the Phone app's Favorites, Recents, Contacts and Keypad
   tabs among them. 44 px, a whole touch target (TOUCH-PLAN 2.5), is all an
-  app gives up. The zone goes with the strip: nothing is reserved for it on
-  the home screen (where the dock reserves nothing since 0.2.56: the home
+  app gives up. The dock on top of it reserves nothing (the home
   screen keeps its height free, so the drawer opening over it resizes no
-  window), with the drawer
-  open, under the lock screen's keyboard, or for a real fullscreen window
+  window). The strip isn't there under the lock screen's keyboard, or for a real fullscreen window
   (video, the screensaver), which keeps the whole screen. Under the lock it
   isn't drawn (no `above_lock` rule), and the lock covers the whole screen
   anyway. The back gesture's edge strips end above it, and the shell's
@@ -443,8 +443,7 @@ The home surface, after Omalauncher: one bar along the bottom of the screen.
     done marker `omamobile-keyboard-pill-hint` in
     `~/.local/state/omarchy/done/`).
 
-  The strip isn't there under the lock's keyboard, for a fullscreen window
-  or on the home screen (where the dock is), so neither is the hide key:
+  The strip isn't there under the lock's keyboard or for a fullscreen window:
   there the keyboard folds when the text field loses the focus, and quick
   settings' Keyboard tile shows or folds it.
 * **Drawer.** The app grid (4 columns of 44 px icons with names) under the
@@ -564,12 +563,19 @@ prompt, NFC links and the Create-a-widget agent.
 * **The app comes up with the finger.** Over an app, a swipe up on the pill
   takes the app along: recent apps show at once, the whole row of cards drawn
   so large that the app's card covers the app, and the finger shrinks it to
-  its place, the neighbours coming in beside it. Hold still: recent apps. Let
-  go: home, the card fading out. Back down: the app, as it was. The finger is
+  its place, the neighbours coming in beside it. As soon as the finger slows
+  down (`SwipePause.js`) the phone ticks, and letting go opens recent apps;
+  speed off again, or never slow down: home, the card fading out. Back down:
+  the app, as it was. An open keyboard comes along under the app, as a picture
+  of the screen, and slides out of the card once recent apps are open and the
+  app has its full height back. Another app reached by a sideways swipe ticks too. The finger is
   the launcher's, so it reaches the switcher through `RecentsLink.js`. The
   app's picture is the compositor's copy of the window; until the first one is
   there nothing is drawn, and the app itself is what shows. Not for two apps
-  on one screen, with a page or the keyboard open, or with animations off.
+  on one screen, with a page open, or with animations off.
+* **A held key's bell** rings once or twice, not 40 times a second
+  (`hypr/phone.lua`): Backspace in a terminal with nothing left to delete was
+  a roar of whole sounds over each other. Single bells ring as before.
 * **Keyboards** keep Omarchy's workspace bindings (Super+1…9, Super+Shift+1…9
   and the rest) unchanged.
 

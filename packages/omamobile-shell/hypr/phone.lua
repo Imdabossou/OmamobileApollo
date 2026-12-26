@@ -408,6 +408,31 @@ elseif o.cmd_present("voxtype") then
   })
 end
 
+-- The bell of an app whose key is held: one ring for each of its 40 repeats a
+-- second, each a whole sound over the last, is a roar (Backspace in a
+-- terminal with nothing left to delete). The first ones ring; then none until
+-- it has been quiet for a moment. Hyprland tells us before it plays, and looks
+-- up the sound after.
+if hl.on and hl.timer and hl.config and hl.get_config then
+  local rings, ringing, sound = 0, false, nil
+  hl.on("window.bell", function()
+    rings = rings + 1
+    local this = rings
+    if ringing and sound == nil then
+      local ok, now = pcall(hl.get_config, "misc.bell_sound")
+      sound = ok and type(now) == "string" and now or "default"
+      pcall(hl.config, { misc = { bell_sound = "none" } })
+    end
+    ringing = true
+    hl.timer(function()
+      if this ~= rings then return end
+      ringing = false
+      if sound ~= nil then pcall(hl.config, { misc = { bell_sound = sound } }) end
+      sound = nil
+    end, { timeout = 120, type = "oneshot" })
+  end)
+end
+
 -- 1Password's desktop hotkey (default/hypr/bindings/applications.lua) runs
 -- omarchy-launch-1password, which pins --force-device-scale-factor=1. When
 -- 1Password is installed and the owner hasn't bound the key themselves, launch

@@ -653,7 +653,7 @@ Item {
   // drawer is out of reach.
   readonly property int dockInset: drawer && drawer.dockHeight !== undefined
     ? (drawer.oskOpen && wantsKeyboard ? 0 : drawer.dockHeight)
-    : Math.max(48, Style.space(48)) + Style.spacing.xxl * 2
+    : Math.max(48, Style.space(48)) + Style.spacing.xxl + Style.spacing.sm + Math.max(44, Style.space(44))
 
   // The status bar's height, as omamobile.bar works it out (barSize).
   readonly property var phoneMonitor: Quickshell.screens.length > 0 ? Hyprland.monitorFor(Quickshell.screens[0]) : null

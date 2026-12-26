@@ -83,7 +83,7 @@ Item {
   readonly property color foreground: Commons.Color.menu.text
   readonly property int touch: 44
   readonly property int inputHeight: 48
-  readonly property int dockHeight: inputHeight + Style.spacing.xxl * 2
+  readonly property int dockBarHeight: inputHeight + Style.spacing.xxl * 2
   property var screenInfo: ({ width: 412, height: 892 })
   function drawerColumns(width) { return 4 }
   readonly property bool hasAgent: false

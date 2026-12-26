@@ -323,6 +323,75 @@ Item {
       tryVerify(function() { return !overlay.visible }, 2000)
     }
 
+    function find(item, name) {
+      if (item.objectName === name) return item
+      for (var i = 0; i < item.children.length; i++) {
+        var hit = find(item.children[i], name)
+        if (hit) return hit
+      }
+      return null
+    }
+
+    // The keyboard under the app comes along, as a picture of the screen.
+    function test_the_keyboard_comes_along() {
+      var w = twoApps()
+      Hyprland.toplevels.values[1].lastIpcObject = { at: [0, 45], size: [412, 300] }
+      var strip = overlay.screen.height - 700
+      verify(strip > 0 && RecentsLink.begin(strip))
+      tryVerify(function() { return overlay.visible && sw.pictured })
+      var c = cardRect()
+      near(c.y, 45, "the card covers the app"); near(c.bottom, 700, "and the keyboard")
+      var keys = find(cardsList().currentItem, "keysPicture")
+      verify(keys.visible)
+      near(keys.mapToItem(overlay.contentItem, 0, 0).y, 345, "the keyboard starts where the app ends")
+      near(keys.mapToItem(overlay.contentItem, 0, keys.height).y, 700, "down to the strip")
+      near(keys.children[0].mapToItem(overlay.contentItem, 0, 0).y, 0, "its picture in its own place")
+      verify(!find(cardsList().itemAtIndex(1), "keysPicture").visible, "only under that app")
+      RecentsLink.end("back")
+      tryVerify(function() { return !overlay.visible }, 1000)
+      compare(sw.keysUnder, null)
+    }
+
+    // Once recent apps are open it slides out of the card, when the app has
+    // its full height back, or after a while without that.
+    function test_the_keyboard_slides_out_data() { return [{ tag: "the app grows", grows: true }, { tag: "it does not", grows: false }] }
+    function test_the_keyboard_slides_out(data) {
+      twoApps()
+      sw.shell = { summon: function() { sw.open("") }, hide: function() { sw.close() } }
+      Hyprland.toplevels.values[1].lastIpcObject = { at: [0, 45], size: [412, 300] }
+      verify(RecentsLink.begin(overlay.screen.height - 700))
+      tryVerify(function() { return overlay.visible && sw.pictured })
+      var item = cardsList().currentItem, keys = find(item, "keysPicture")
+      RecentsLink.move(0, -200)
+      wait(700)
+      compare(sw.keysSlide, 0, "in the finger's hand the keyboard stays")
+      RecentsLink.end("recents")
+      compare(sw.opened, true)
+      wait(100)
+      compare(sw.keysSlide, 0, "it waits for the app")
+      if (data.grows) {
+        find(item, "appPicture").sourceSize = Qt.size(412, 655)
+        tryVerify(function() { return sw.keysSlide > 0 }, 150)
+      }
+      tryVerify(function() { return sw.keysSlide === 1 }, 1500)
+      verify(!keys.visible)
+      sw.close()
+      tryVerify(function() { return !overlay.visible }, 1000)
+      compare(sw.keysSlide, 0); compare(sw.keysUnder, null)
+    }
+
+    function test_the_host_is_asked_straight_away() {
+      twoApps()
+      var asked = []
+      sw.shell = { summon: function(id) { asked.push(id); sw.open("") }, hide: function() { sw.close() } }
+      verify(RecentsLink.begin())
+      RecentsLink.end("recents")
+      compare(asked.length, 1)
+      verify(sw.opened)
+      sw.dismiss()
+      sw.shell = null
+    }
+
     function test_a_lift_let_go_ends_and_leaves_nothing() {
       var ends = ["home", "back"]
       for (var i = 0; i < ends.length; i++) {

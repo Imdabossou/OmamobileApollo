@@ -42,12 +42,13 @@ cp -r "$plugin" "$h/home"
 # no drawer publishes itself here.
 mkdir -p "$h/omamobile.launcher"
 cp "$here/../plugins/omamobile.launcher/"{DrawerLink.js,DrawerLinkClient.qml} "$h/omamobile.launcher/"
+install -Dm644 "$here/../plugins/omamobile.bar/StatusModel.js" "$h/omamobile.bar/StatusModel.js"
 # The surface is a layer-shell window on the phone; here a plain Item that
 # fills the plugin's root. The OWL host is swapped for one that answers
 # from fixtures (the plugin's own property since 0.2.30; a before tree's
 # is made writable the same way).
 sed -i -E \
-  -e '/^    (screen: Quickshell\.screens|anchors \{ top: true|exclusionMode:|WlrLayershell\.|color: |mask: Region)/d' \
+  -e '/^    (screen: Quickshell\.screens|anchors \{ top: true|exclusionMode:|margins\.top:|WlrLayershell\.|color: |mask: Region)/d' \
   -e 's/^  PanelWindow \{$/  Item { anchors.fill: parent/' \
   -e 's/^  readonly property var owlHost: owlHostObject$/  property var owlHost: owlHostObject/' \
   "$h/home/Home.qml"

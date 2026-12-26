@@ -45,7 +45,7 @@ window = block(src.index("  PanelWindow {\n    id: drawer"))
 # The layer-shell window becomes an Item over the harness.
 window = window.replace("  PanelWindow {", "  Item {\n    anchors.fill: parent", 1)
 window = "\n".join(l for l in window.split("\n")
-                   if not re.match(r"^    (anchors \{ top|exclusionMode:|WlrLayershell\.|color: \"transparent\"|mask: Region)", l))
+                   if not re.match(r"^    (anchors \{ top|exclusionMode:|margins\.bottom:|WlrLayershell\.|color: \"transparent\"|mask: Region)", l))
 cell = block(src.index("  component AppCell: Item {"))
 
 out = """import QtQuick

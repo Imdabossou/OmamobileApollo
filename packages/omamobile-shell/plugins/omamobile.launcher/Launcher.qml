@@ -720,6 +720,11 @@ Item {
 
   readonly property bool stripShown: (appOnScreen || oskOpen || pageOpen) && (!opened || oskOpen || pageOpen) && !fullscreenOnScreen && !(oskOpen && sessionLocked)
   readonly property bool keyboardStripShown: stripShown && oskOpen
+  // Its height is reserved on the home screen and under the drawer as well,
+  // with nothing drawn: reserved only once an app was there, every app opened
+  // at one size and was squeezed to another in the middle of its animation,
+  // and the app under the drawer grew and shrank as the drawer came and went.
+  readonly property bool stripReserved: !fullscreenOnScreen && !(oskOpen && sessionLocked)
 
   Process {
     id: lockCheck
@@ -738,20 +743,25 @@ Item {
       screen: modelData
 
       // Never hidden for the keyboard: see the comment above.
-      visible: root.stripShown
+      visible: root.stripReserved
       anchors { bottom: true; left: true; right: true }
       implicitHeight: root.stripHeight
       // Auto: it reserves its height, so windows (and the keyboard, while it
       // is up) end above it.
       exclusionMode: ExclusionMode.Auto
-      color: Commons.Color.bar.background
+      color: "transparent"
+      // Only a reserved height (stripReserved), it leaves touches to the dock.
+      mask: Region { item: root.stripShown ? stripArea : null }
       WlrLayershell.namespace: "omamobile-home-strip"
       // Bottom, under the keyboard's Top: see the comment above.
       WlrLayershell.layer: WlrLayer.Bottom
       WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
-      Item {
+      Rectangle {
+        id: stripArea
         anchors.fill: parent
+        visible: root.stripShown
+        color: Commons.Color.bar.background
 
         // It goes along with a finger that moves sideways.
         HomePill {
@@ -799,8 +809,10 @@ Item {
     mask: Region { item: root.opened ? sheet : null }
     anchors { top: true; bottom: true; left: true; right: true }
     // Normal: fit between the bar and the on-screen keyboard, like Android's
-    // adjustResize.
+    // adjustResize. Down over the home pill's strip (stripReserved) unless
+    // the keyboard stands on it.
     exclusionMode: ExclusionMode.Normal
+    margins.bottom: root.stripReserved && !root.oskOpen ? -root.stripHeight : 0
     color: "transparent"
     WlrLayershell.namespace: "omamobile-launcher"
     WlrLayershell.layer: WlrLayer.Top

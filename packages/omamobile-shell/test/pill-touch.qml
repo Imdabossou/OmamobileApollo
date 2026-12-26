@@ -303,12 +303,18 @@ Item {
       }
     }
 
-    function test_home_reserves_nothing() {
-      // The dock shows on home but reserves nothing (the home screen keeps
-      // its height free), so the drawer opening over it resizes no window.
+    function test_an_app_opens_at_its_final_size() {
+      // The strip's height is reserved before the app is there, and the
+      // drawer, opening over home or an app, changes nothing either.
       var z = zones({})
-      compare(z.total, 0, JSON.stringify(z))
-      compare(zones({ drawer: true }).total, 0, "nor with the drawer open")
+      compare(z.strip, zones({ app: true }).strip, JSON.stringify(z))
+      compare(z.dock, 0, "the dock reserves nothing")
+      compare(zones({ drawer: true }).total, z.total, "with the drawer open")
+      compare(zones({ app: true, drawer: true }).total, z.total, "the drawer over an app")
+      zones({})
+      verify(!harness.stripShown, "and on home nothing is drawn")
+      zones({ app: true, drawer: true })
+      verify(!harness.stripShown)
     }
 
     function test_the_keyboard_on_home_brings_the_strip() {
@@ -324,10 +330,9 @@ Item {
       compare(zones({ app: true, fullscreen: true, osk: true }).total, 0)
     }
 
-    function test_nothing_reserves_under_the_drawer_or_the_locks_keyboard() {
-      compare(zones({ app: true, drawer: true }).total, 0, "the drawer")
-      compare(zones({ drawer: true }).total, 0)
-      compare(zones({ app: true, osk: true, locked: true }).total, 0, "the lock's keyboard")
+    function test_nothing_reserves_under_the_locks_keyboard() {
+      compare(zones({ app: true, osk: true, locked: true }).total, 0)
+      compare(zones({ osk: true, locked: true }).total, 0)
     }
 
     function test_two_taps_at_the_strips_end_are_a_double_tap() {

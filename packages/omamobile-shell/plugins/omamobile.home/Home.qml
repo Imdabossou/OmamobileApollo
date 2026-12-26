@@ -15,6 +15,7 @@ import "owl/catalog.js" as OwlCatalog
 import "owl/phone.js" as OwlPhone
 import "owl" as Owl
 import "Readable.js" as Readable
+import "../omamobile.bar/StatusModel.js" as StatusModel
 
 // Home screens, after Android launchers (Omalauncher, Pixel Launcher): pages
 // of app shortcuts and widgets on the wallpaper, swiped sideways, with page
@@ -25,7 +26,7 @@ import "Readable.js" as Readable
 //
 // One layer surface on the bottom layer: above the wallpaper (Omarchy's
 // background plugin, on the background layer), below windows, between the
-// status bar and the dock (normal exclusion). Apps cover it when open, and
+// status bar and the dock. Apps cover it when open, and
 // it shows on every empty workspace. Pages are this surface's own, not
 // Hyprland workspaces; the README says why.
 //
@@ -647,11 +648,17 @@ Item {
   // The dock (omamobile.launcher) reserves no space, so that no window
   // changes size as the drawer opens over it; the home screen keeps its
   // height free here instead: the drawer's dockHeight, nothing while the
-  // on-screen keyboard (which covers the dock) is up, and the same formula
-  // as the launcher's when the drawer is out of reach.
+  // on-screen keyboard (which covers the dock) is up for one of this
+  // screen's own fields, and the same formula as the launcher's when the
+  // drawer is out of reach.
   readonly property int dockInset: drawer && drawer.dockHeight !== undefined
-    ? (drawer.oskOpen ? 0 : drawer.dockHeight)
+    ? (drawer.oskOpen && wantsKeyboard ? 0 : drawer.dockHeight)
     : Math.max(48, Style.space(48)) + Style.spacing.xxl * 2
+
+  // The status bar's height, as omamobile.bar works it out (barSize).
+  readonly property var phoneMonitor: Quickshell.screens.length > 0 ? Hyprland.monitorFor(Quickshell.screens[0]) : null
+  readonly property int barSize: StatusModel.wholePixels(Math.max(44, Style.bar.sizeHorizontal),
+    phoneMonitor ? phoneMonitor.scale : 0)
 
   // The pages are being swiped, or slide to a page: the neighbours show too.
   readonly property bool pagesMoving: !!pager && pager.swiping
@@ -1193,8 +1200,13 @@ Item {
 
     screen: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
     anchors { top: true; bottom: true; left: true; right: true }
-    // Normal: between the bar and the dock, which reserve their space.
-    exclusionMode: ExclusionMode.Normal
+    // From the bar down to the screen's edge, whatever else reserves space.
+    // Following the space left, it changed size under every app that opened
+    // or closed (the home pill's strip, and the keyboard with it), and the
+    // clock and every widget were laid out again in the middle of the fade.
+    // Only a field of its own needs the space above the keyboard.
+    exclusionMode: root.wantsKeyboard ? ExclusionMode.Normal : ExclusionMode.Ignore
+    margins.top: root.wantsKeyboard ? 0 : root.barSize
     // Under QT_QUICK_BACKEND=software, a full-output PanelWindow created with
     // alpha < 1 allocates an ARGB32 Wayland SHM buffer and triggers a ~4.5 Hz
     // repaint loop; keep the surface opaque from creation and draw the still

@@ -196,6 +196,9 @@ assert "WlrLayershell.layer: WlrLayer.Bottom" in strip, "strip on the Bottom lay
 assert "exclusionMode: ExclusionMode.Auto" in strip, "strip reserves its height"
 assert "implicitHeight: root.stripHeight" in strip
 assert "color: Commons.Color.bar.background" in strip, "bar-coloured"
+assert "visible: root.stripReserved" in strip, "its height stays reserved, so an app opens at its final size"
+assert "mask: Region { item: root.stripShown ? stripArea : null }" in strip, "undrawn, it takes no touch from the dock"
+assert "margins.bottom: root.stripReserved && !root.oskOpen ? -root.stripHeight : 0" in window("omamobile-launcher"), "the drawer reaches over the strip"
 def vis(w):
     v = re.search(r"^\s*visible: (.*)$", w, re.M).group(1)
     # A named condition on the launcher's root reads as its definition.
@@ -204,11 +207,15 @@ def vis(w):
         d = re.search(r"readonly property bool %s: (.*)$" % m.group(1), src, re.M).group(1)
         v = re.sub(r"(^|[^.\w])(\w+)", lambda x: x.group(1) + ("root." + x.group(2) if x.group(2) not in ("true", "false") else x.group(2)), d)
     return v
-v = vis(strip)
+v = vis('visible: root.stripShown')
+r = vis(strip)
+for need in ("!root.fullscreenOnScreen", "!(root.oskOpen && root.sessionLocked)"):
+    assert need in r, (need, r)
+assert "appOnScreen" not in r and "opened" not in r, "no app or drawer changes what is reserved: " + r
 for need in ("(root.appOnScreen || root.oskOpen || root.pageOpen)", "(!root.opened || root.oskOpen || root.pageOpen)", "!root.fullscreenOnScreen", "!(root.oskOpen && root.sessionLocked)"):
     assert need in v, (need, v)
 assert "!root.oskOpen" not in v, "the keyboard doesn't unmap the strip: " + v
-assert "!root.appOnScreen" in vis(dock), "the dock and the strip never reserve together"
+assert "!root.appOnScreen" in vis(dock), "the dock and the pill never show together"
 assert strip.count("HomeSwipe {") == 1 and "HomePill" in strip, "one swipe logic"
 assert "HideKeyboardKey" not in strip and "VoiceKey" not in strip and "KeyboardKey" not in strip, "the strip is just the pill, as on Android"
 assert re.search(r"readonly property bool keyboardStripShown: stripShown && oskOpen$", src, re.M)
@@ -271,6 +278,9 @@ assert "dockAway" not in src, "no dock handover"
 assert "running: root.warm || root.fingerOnDrawer || settle.running" in src
 PY3
 grep -c 'readonly property int dockInset:' plugins/omamobile.home/Home.qml >/dev/null || fail "the home screen keeps the dock's height free"
+# One size, whatever opens over it (the clock shrank as an app opened).
+grep -c 'exclusionMode: root.wantsKeyboard ? ExclusionMode.Normal : ExclusionMode.Ignore' plugins/omamobile.home/Home.qml >/dev/null || fail "the home screen keeps its size under an app"
+grep -c 'margins.top: root.wantsKeyboard ? 0 : root.barSize' plugins/omamobile.home/Home.qml >/dev/null || fail "the home screen starts below the status bar"
 grep -c 'swipe.drawer.gesturePrepare()' plugins/omamobile.home/DrawerSwipe.qml >/dev/null || fail "a press on the home screen wakes the drawer"
 grep -c 'if (!same) apps = entries' "$l" >/dev/null || fail "an unchanged app list keeps the grid's model"
 python3 - "$l" <<'PY2' || fail "the drawer's window unmaps while closed and idle only under software rendering"

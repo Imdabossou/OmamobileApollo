@@ -9,11 +9,16 @@ import qs.Commons as Commons
 import qs.Ui
 import "Readable.js" as Readable
 import "SwitcherModel.js" as SwitcherModel
+import "RecentsLink.js" as RecentsLink
 
 // Recent apps, after Android: every open window as a card with a live
 // preview. Swipe sideways through them, tap one to switch to it, flick it up
 // to close it. Home shows the home screen (an empty workspace) and leaves the
 // apps open. Summoned by swiping up on the dock (omamobile.launcher).
+//
+// Swiping up on the pill over an app brings the app along: the row of cards
+// is drawn so large that the app's own card covers the app, and shrinks to
+// its place under the finger, its neighbours coming in beside it ("The lift").
 //
 // Every app has a screen (workspace) of its own (omamobile-launch). Hold a
 // card for the two ways to change that: "Show with…" puts the app on another
@@ -42,17 +47,39 @@ Item {
 
   property bool opened: false
 
-  // Newest first, like Android's recents.
-  readonly property var windows: {
-    var list = ToplevelManager.toplevels.values.slice()
-    list.reverse()
-    return list
+  // The app used last first, the ones before it to its left, like Android's
+  // recents, and like a sideways swipe on the pill (hypr/phone.lua).
+  readonly property var windows: SwitcherModel.byUse(ToplevelManager.toplevels.values, used, focusOf)
+
+  // As they were focused, latest first. Not while the cards are on screen:
+  // they would change places under the finger.
+  property var used: []
+  readonly property var focused: ToplevelManager.activeToplevel || null
+  function noteUse() {
+    if (!focused || overlay.visible || used[0] === focused) return
+    var open = ToplevelManager.toplevels.values
+    used = [focused].concat(used.filter(function(w) { return w !== root.focused && open.indexOf(w) >= 0 }))
   }
+  onFocusedChanged: noteUse()
+
+  function focusOf(toplevel) {
+    var hypr = hyprlandFor(toplevel)
+    var ipc = hypr ? hypr.lastIpcObject : null
+    return ipc && ipc.focusHistoryID !== undefined ? Number(ipc.focusHistoryID) : -1
+  }
+
+  Component.onCompleted: { noteUse(); RecentsLink.publish(root) }
+  Component.onDestruction: RecentsLink.withdraw(root)
 
   // Host lifecycle (`shell summon` / `shell hide`).
   function open(payloadJson) {
+    liftGuard.stop()
+    leaving = false
+    closingAll = false
     opened = true
     confirmClear = false
+    if (!lifting) { settle.stop(); shrink = 1; pullX = 0; appear.restart() }
+    if (lifting && !settle.running) { lifting = false; shrink = 1; pullX = 0 }
   }
   function close() {
     opened = false
@@ -67,13 +94,120 @@ Item {
 
   function switchTo(toplevel) {
     if (toplevel) toplevel.activate()
+    // The card grows back into the app.
+    var from = toplevel === windows[cards.currentIndex] && screenMates(toplevel).length === 0
+      && Style.duration(180) > 0 ? rectOf(toplevel) : null
+    if (from) {
+      appRect = from
+      leaving = true
+      settleTo(0, 0)
+    }
     dismiss()
+  }
+
+  // ---------------------------------------------------------------- the lift
+
+  // A finger on the home pill has the app (omamobile.launcher, through
+  // RecentsLink.js). shrink: 0 the current card covers the app, 1 it is in
+  // its place, more: a little smaller still. leaving: the last of an
+  // animation, once recent apps or the finger are gone.
+  property bool lifting: false
+  property bool leaving: false
+  property bool lifted: false       // since the cards were last away
+  property real shrink: 1
+  property real pullX: 0
+  property var appRect: ({ x: 0, y: 0, w: 1, h: 1 })
+  // Nothing is drawn before the app's picture is there: the app itself shows.
+  readonly property bool pictured: !!cards.currentItem && cards.currentItem.pictured === true
+  readonly property var restRect: ({
+    x: cards.x + (cards.width - cards.cardWidth) / 2, y: cards.y + cards.cardTop,
+    w: Math.max(1, cards.cardWidth), h: Math.max(1, cards.height - cards.cardTop) })
+  readonly property var nowRect: SwitcherModel.between(appRect, restRect, shrink)
+
+  // Where an app is on the screen, from Hyprland; null when it doesn't say.
+  function rectOf(toplevel) {
+    var hypr = hyprlandFor(toplevel)
+    var ipc = hypr ? hypr.lastIpcObject : null
+    if (!ipc || !ipc.at || !ipc.size || !(ipc.size[0] > 0) || !(ipc.size[1] > 0)) return null
+    return { x: ipc.at[0] - (overlay.screen ? overlay.screen.x || 0 : 0), y: ipc.at[1] - (overlay.screen ? overlay.screen.y || 0 : 0),
+             w: ipc.size[0], h: ipc.size[1] }
+  }
+
+  // Not for apps that share a screen, nor with animations off.
+  function liftBegin() {
+    if (opened || lifting || leaving || Style.duration(180) <= 0) return false
+    var app = focused
+    if (!app || windows[0] !== app || screenMates(app).length > 0) return false
+    var at = rectOf(app)
+    if (!at) return false
+    settle.stop()
+    closingAll = false
+    appRect = at
+    shrink = 0
+    pullX = 0
+    lifted = true
+    lifting = true
+    cards.centreOn(0)
+    return true
+  }
+
+  function liftMove(dx, dy) {
+    if (!lifting || opened || settle.running) return
+    shrink = SwitcherModel.shrinkFor(-dy, appRect, restRect)
+    pullX = dx * 0.4
+  }
+
+  function liftEnd(how) {
+    if (!lifting || opened) return
+    if (how === "recents") {
+      settleTo(1, 0)
+      liftGuard.restart()
+      return
+    }
+    lifting = false
+    if (!pictured) return
+    leaving = true
+    settleTo(how === "home" ? 1.9 : 0, 0)
+  }
+
+  function settleTo(size, x) {
+    settle.stop()
+    settleShrink.to = size
+    settleX.to = x
+    settle.start()
+  }
+
+  // Opened without a lift (from the dock), they fade in. Hyprland's own fade
+  // for the layer is off (hypr/phone.lua): it made the lifted app see-through.
+  property real shown: 1
+  NumberAnimation { id: appear; target: root; property: "shown"; from: 0; to: 1; duration: Style.duration(140) }
+
+  ParallelAnimation {
+    id: settle
+    NumberAnimation { id: settleShrink; target: root; property: "shrink"; duration: Style.duration(180); easing.type: Easing.OutCubic }
+    NumberAnimation { id: settleX; target: root; property: "pullX"; duration: Style.duration(180); easing.type: Easing.OutCubic }
+    onFinished: {
+      root.leaving = false
+      if (root.opened) root.lifting = false
+    }
+  }
+
+  // The host was asked for recent apps and nothing came.
+  Timer {
+    id: liftGuard
+    interval: 1500
+    onTriggered: if (!root.opened) root.lifting = false
   }
 
   function goHome() {
     Quickshell.execDetached(["hyprctl", "dispatch", "hl.dsp.focus({ workspace = \"empty\" })"])
     // ...and the home screens (omamobile.home) back on their home page.
     Quickshell.execDetached(["qs", "ipc", "-p", Quickshell.shellDir, "call", "shell", "call", "omamobile.home", "goHome", ""])
+    if (windows.length > 0 && Style.duration(180) > 0) {
+      appRect = { x: 0, y: 0, w: overlay.width, h: overlay.height }
+      leaving = true
+      settleTo(1.9, 0)
+    }
     dismiss()
   }
 
@@ -104,8 +238,9 @@ Item {
     onTriggered: {
       for (var i = 0; i < root.clearAllPending.length; i++) root.clearAllPending[i].toplevel.close()
       clearAllCheck.restart()
+      // closingAll stays until the cards are next shown: no copy comes back
+      // of a window on its way out.
       root.dismiss()
-      root.closingAll = false
     }
   }
 
@@ -240,7 +375,7 @@ Item {
   PanelWindow {
     id: overlay
 
-    visible: root.opened
+    visible: root.opened || root.lifting || root.leaving
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
     color: "transparent"
@@ -248,17 +383,38 @@ Item {
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
-    onVisibleChanged: if (visible) cards.centreOn(0)
+    onVisibleChanged: {
+      if (visible) { if (!root.lifting) cards.centreOn(0); return }
+      root.lifted = false
+      root.shrink = 1
+      root.pullX = 0
+      root.noteUse()
+    }
 
+    // Behind the cards: the whole screen, and during the lift only the app's
+    // place, so the bar and the pill's strip stay until recent apps open. It
+    // hides the app, whose card is in the finger's hand.
     Rectangle {
-      anchors.fill: parent
+      id: backdrop
+      objectName: "backdrop"
+      property real cover: root.opened ? 1 : 0
+      Behavior on cover { enabled: root.lifted || root.leaving; NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
+      readonly property var at: SwitcherModel.between(root.appRect, { x: 0, y: 0, w: overlay.width, h: overlay.height },
+                                                      root.lifted || root.leaving ? cover : 1)
+      x: at.x
+      y: at.y
+      width: at.w
+      height: at.h
       color: Commons.Color.menu.background
-      opacity: 0.94
+      opacity: root.lifting && !root.pictured ? 0
+        : root.leaving && !root.opened ? Math.max(0, root.shrink > 1 ? 1 - (root.shrink - 1) / 0.9 : 1)
+        : root.lifted ? 1 : 0.94 * root.shown
     }
 
     // Tapping empty space goes back to whatever was on screen.
     MouseArea {
       anchors.fill: parent
+      enabled: root.opened
       onClicked: root.dismiss()
     }
 
@@ -293,7 +449,27 @@ Item {
       height: Math.round(parent.height * 0.68)
 
       orientation: ListView.Horizontal
+      layoutDirection: Qt.RightToLeft
+      interactive: root.opened
       spacing: Style.space(18)
+
+      // The lift: the whole row, scaled and moved so that the current card is
+      // where nowRect says.
+      readonly property real cardTop: currentItem ? currentItem.cardTop : 0
+      opacity: root.lifting && !root.pictured ? 0
+        : root.leaving && root.shrink > 1 ? Math.max(0, 1 - (root.shrink - 1) / 0.9) : root.shown
+      transform: [
+        Scale {
+          origin.x: root.restRect.x - cards.x
+          origin.y: root.restRect.y - cards.y
+          xScale: root.nowRect.w / root.restRect.w
+          yScale: root.nowRect.h / root.restRect.h
+        },
+        Translate {
+          x: root.nowRect.x - root.restRect.x + root.pullX
+          y: root.nowRect.y - root.restRect.y
+        }
+      ]
       snapMode: ListView.SnapToItem
       highlightRangeMode: ListView.StrictlyEnforceRange
       preferredHighlightBegin: (width - cardWidth) / 2
@@ -351,6 +527,8 @@ Item {
 
         width: cards.cardWidth
         height: cards.height
+        readonly property real cardTop: title.height + Style.space(8)
+        readonly property bool pictured: copy.hasContent
 
         // The app's name, one line, centred over the card.
         Text {
@@ -360,7 +538,7 @@ Item {
           anchors.right: card.right
           anchors.bottom: card.top
           anchors.bottomMargin: Style.space(8)
-          opacity: card.opacity
+          opacity: card.opacity * Math.max(0, Math.min(1, root.shrink * 2 - 1))
           textFormat: Text.PlainText
           text: root.appName(slot.modelData)
           horizontalAlignment: Text.AlignHCenter
@@ -381,18 +559,19 @@ Item {
           radius: Style.cornerRadius
           clip: true
           color: Commons.Color.background
-          border.width: 2
+          border.width: root.lifting || root.leaving ? 0 : 2
           border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.25)
           opacity: 1 - Math.min(0.8, Math.abs(drag.lift) / height)
 
           ScreencopyView {
+            id: copy
             anchors.fill: parent
             anchors.margins: card.border.width
             // No live copy of a window that is about to be closed: with the copy
             // still running, the compositor ended it with the window and the
             // shell's next request was a protocol error, which took the whole
             // shell down (it restarted, home screen and all).
-            captureSource: root.opened && !root.closingAll && !card.closing ? slot.modelData : null
+            captureSource: overlay.visible && !root.closingAll && !card.closing ? slot.modelData : null
             live: true
           }
 
@@ -473,6 +652,7 @@ Item {
       anchors.bottom: parent.bottom
       height: actionRow.height + Style.space(28) * 2
       z: 1
+      visible: root.opened
 
       MouseArea { anchors.fill: parent }
     }
@@ -480,6 +660,9 @@ Item {
     Row {
       id: actionRow
       z: 2
+      opacity: root.opened ? root.shown : 0
+      visible: root.opened
+      Behavior on opacity { enabled: root.lifted; NumberAnimation { duration: Style.duration(180) } }
       anchors.horizontalCenter: parent.horizontalCenter
       anchors.bottom: parent.bottom
       anchors.bottomMargin: Style.space(28)

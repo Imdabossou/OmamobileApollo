@@ -7,6 +7,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Wayland
 import "switcher"
+import "switcher/RecentsLink.js" as RecentsLink
 
 Item {
   id: top
@@ -70,6 +71,8 @@ Item {
     function init() {
       sw.close()
       DesktopEntries.applications.values = []
+      tryVerify(function() { return !overlay.visible }, 2000)
+      ToplevelManager.activeToplevel = null
       ToplevelManager.toplevels.values = []
       Hyprland.toplevels.values = []
       Quickshell.executed = []
@@ -266,6 +269,100 @@ Item {
       verify(!sw.opened)
     }
 
+    // ------------------------------------------------ the lift
+
+    // Two apps, each on a screen of its own, the second one in front.
+    function twoApps() {
+      var a = fakeWindow.createObject(top, { appId: "a" }), b = fakeWindow.createObject(top, { appId: "b" })
+      var at = function(w, id) { return { wayland: w, address: "0x" + id, workspace: { id: id }, lastIpcObject: { at: [0, 45], size: [412, 800] } } }
+      Hyprland.toplevels.values = [at(a, 1), at(b, 2)]
+      ToplevelManager.toplevels.values = [a, b]
+      ToplevelManager.activeToplevel = a
+      ToplevelManager.activeToplevel = b
+      return { a: a, b: b }
+    }
+    function cardRect() {
+      var slot = cardsList().currentItem
+      var p = slot.mapToItem(overlay.contentItem, 0, slot.cardTop)
+      var q = slot.mapToItem(overlay.contentItem, slot.width, slot.height)
+      return { x: p.x, y: p.y, right: q.x, bottom: q.y }
+    }
+    function near(actual, expected, label) { verify(Math.abs(actual - expected) < 1.5, label + ": " + actual + ", not " + expected) }
+
+    function test_the_app_comes_up_with_the_finger() {
+      var w = twoApps()
+      verify(RecentsLink.begin(), "there is an app to carry")
+      tryVerify(function() { return overlay.visible && sw.pictured })
+      verify(sw.windows[0] === w.b && sw.windows[1] === w.a, "the app used last first")
+      var c = cardRect()
+      near(c.x, 0, "the card covers the app"); near(c.y, 45, "from its top"); near(c.right, 412, "as wide"); near(c.bottom, 845, "to its bottom")
+      verify(!sw.opened && !findKind(overlay.contentItem, "none"), "recent apps aren't open yet")
+
+      RecentsLink.move(0, -30)
+      c = cardRect()
+      near(c.bottom, 815, "its bottom stays with the finger")
+      verify(c.right - c.x < 412 && c.right - c.x > sw.restRect.w, "it shrinks on the way")
+      var older = cardsList().itemAtIndex(1)
+      verify(older && older.mapToItem(overlay.contentItem, older.width, 0).x < c.x, "the app before it comes in from the left")
+      RecentsLink.move(60, -300)
+      c = cardRect()
+      verify(c.right - c.x < sw.restRect.w && c.right - c.x > sw.restRect.w * 0.6, "further up only a little smaller")
+      verify((c.x + c.right) / 2 > 412 / 2 + 10, "and it goes sideways with the finger")
+
+      // Held: into its place, and there when the host opens recent apps.
+      RecentsLink.end("recents")
+      wait(30)
+      sw.open("")
+      tryVerify(function() { return !sw.lifting }, 2000)
+      c = cardRect()
+      near(c.x, (412 - cardsList().cardWidth) / 2, "its card's place")
+      near(c.bottom, sw.restRect.y + sw.restRect.h, "its card's place")
+      tap(overlay.width / 2, overlay.height / 2)
+      compare(w.b.activations, 1, "a tap goes back to it")
+      verify(!sw.opened && sw.leaving, "growing back")
+      tryVerify(function() { return !overlay.visible }, 2000)
+    }
+
+    function test_a_lift_let_go_ends_and_leaves_nothing() {
+      var ends = ["home", "back"]
+      for (var i = 0; i < ends.length; i++) {
+        var w = twoApps()
+        verify(RecentsLink.begin(), ends[i])
+        tryVerify(function() { return overlay.visible && sw.pictured })
+        RecentsLink.move(0, -100)
+        RecentsLink.end(ends[i])
+        verify(!sw.lifting, ends[i])
+        tryVerify(function() { return !overlay.visible }, 1000, ends[i] + ": gone")
+        verify(!sw.opened)
+        compare(sw.shrink, 1)
+        compare(w.a.activations + w.b.activations, 0, ends[i] + ": the pill goes home, not the card")
+      }
+    }
+
+    function test_recents_that_never_open_let_the_app_go() {
+      twoApps()
+      verify(RecentsLink.begin())
+      RecentsLink.end("recents")
+      tryVerify(function() { return !overlay.visible }, 3000)
+    }
+
+    function test_what_can_not_be_lifted() {
+      verify(!RecentsLink.begin(), "nothing open")
+      var w = twoApps()
+      Hyprland.toplevels.values[0].workspace = { id: 2 }
+      verify(!RecentsLink.begin(), "two apps on one screen")
+      w = twoApps()
+      ToplevelManager.activeToplevel = null
+      verify(!RecentsLink.begin(), "no app in front")
+      w = twoApps()
+      Hyprland.toplevels.values = []
+      verify(!RecentsLink.begin(), "Hyprland doesn't say where it is")
+      verify(!overlay.visible)
+      twoApps()
+      sw.open("")
+      verify(!RecentsLink.begin(), "recent apps are open already")
+    }
+
     // The window's first child with an id-like role: the cards list is the
     // ListView, the action row the Row with the two buttons.
     function findKind(item, kind) {
@@ -357,9 +454,9 @@ Item {
       tryVerify(function() { return test.offCentre(cards) < 1 }, 2000, "a short swipe snaps back to a centred card")
 
       // A long swipe: the next card, centred.
-      t.press(0, overlay.contentItem, x + 120, y).commit()
-      for (var j = 1; j <= 12; j++) { wait(16); t.move(0, overlay.contentItem, x + 120 - j * 25, y).commit() }
-      t.release(0, overlay.contentItem, x - 180, y).commit()
+      t.press(0, overlay.contentItem, x - 120, y).commit()
+      for (var j = 1; j <= 12; j++) { wait(16); t.move(0, overlay.contentItem, x - 120 + j * 25, y).commit() }
+      t.release(0, overlay.contentItem, x + 180, y).commit()
       tryVerify(function() { return !cards.moving && !cards.flicking }, 3000)
       verify(cards.currentIndex > 0, "a long swipe moves on")
       tryVerify(function() { return test.offCentre(cards) < 1 }, 2000, "and ends centred")
@@ -384,9 +481,9 @@ Item {
 
       var y = overlay.height / 2, x = overlay.width / 2
       var t = touchEvent(overlay.contentItem)
-      t.press(0, overlay.contentItem, x + 120, y).commit()
-      for (var j = 1; j <= 12; j++) { wait(16); t.move(0, overlay.contentItem, x + 120 - j * 25, y).commit() }
-      t.release(0, overlay.contentItem, x - 180, y).commit()
+      t.press(0, overlay.contentItem, x - 120, y).commit()
+      for (var j = 1; j <= 12; j++) { wait(16); t.move(0, overlay.contentItem, x - 120 + j * 25, y).commit() }
+      t.release(0, overlay.contentItem, x + 180, y).commit()
       tryVerify(function() { return !cards.moving && !cards.flicking }, 3000)
       var at = cards.currentIndex
       verify(at > 0, "swiped on from the newest card")

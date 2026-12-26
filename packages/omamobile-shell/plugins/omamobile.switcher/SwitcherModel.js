@@ -127,6 +127,34 @@ function appName(appId, title, entries) {
   return c || "App"
 }
 
+// The cards' order: the app used last first, as Android's. `used` is the
+// windows as they were focused, latest first; ones never seen focused (open
+// since before the shell) follow by Hyprland's own count, then newest first.
+function byUse(windows, used, focusOf) {
+  var rank = function(w, i) {
+    var at = used.indexOf(w)
+    if (at >= 0) return at
+    var n = focusOf ? focusOf(w) : -1
+    return n >= 0 ? 1000 + n : 100000 - i
+  }
+  return windows.map(function(w, i) { return { w: w, r: rank(w, i) } })
+    .sort(function(a, b) { return a.r - b.r }).map(function(x) { return x.w })
+}
+
+// An app that comes up with the finger. app and card are its places at the
+// two ends ({ x, y, w, h }); its bottom edge stays with the finger until it
+// has the card's size, and beyond that it gives a third as much.
+function shrinkFor(up, app, card) {
+  var way = Math.max(80, app.y + app.h - (card.y + card.h))
+  var q = Math.max(0, up) / way
+  return q <= 1 ? q : Math.min(1.5, 1 + (q - 1) * 0.35)
+}
+
+function between(app, card, t) {
+  function at(a, b) { return a + (b - a) * t }
+  return { x: at(app.x, card.x), y: at(app.y, card.y), w: Math.max(1, at(app.w, card.w)), h: Math.max(1, at(app.h, card.h)) }
+}
+
 // A card under a finger. The finger's places in the last tenth of a second
 // ({ t: ms, y: px }), so that one that stopped before it let go has no speed.
 var TRAIL_MS = 100
@@ -151,5 +179,5 @@ function closes(lift, speed, height) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { trailed: trailed, speed: speed, closes: closes, entryFor: entryFor, appName: appName, webAppKey: webAppKey, webAppUrl: webAppUrl }
+  module.exports = { byUse: byUse, shrinkFor: shrinkFor, between: between, trailed: trailed, speed: speed, closes: closes, entryFor: entryFor, appName: appName, webAppKey: webAppKey, webAppUrl: webAppUrl }
 }

@@ -86,6 +86,25 @@ test("a card closes on a flick or a long pull, not on a tremble or a way back", 
   assert.ok(!M.closes(-200, 600, 600), "on its way back down")
 })
 
+test("the app used last first, then by Hyprland's count, then the newest", () => {
+  const w = ["a", "b", "c", "d", "e"]
+  assert.deepStrictEqual(M.byUse(w, ["c", "a"], x => ({ d: 4, b: 7 })[x] ?? -1), ["c", "a", "d", "b", "e"])
+  assert.deepStrictEqual(M.byUse(w, [], null), ["e", "d", "c", "b", "a"])
+  assert.deepStrictEqual(M.byUse([], ["a"], null), [])
+})
+
+test("the lift: the app's bottom with the finger, then a third as much, with an end", () => {
+  const app = { x: 0, y: 45, w: 450, h: 910 }, card = { x: 63, y: 164, w: 324, h: 652 }
+  assert.strictEqual(M.shrinkFor(0, app, card), 0)
+  assert.strictEqual(M.shrinkFor(-50, app, card), 0)
+  assert.strictEqual(M.shrinkFor(139, app, card), 1)
+  const half = M.between(app, card, M.shrinkFor(69.5, app, card))
+  assert.ok(Math.abs(half.y + half.h - (955 - 69.5)) < 0.01)
+  assert.ok(M.shrinkFor(200, app, card) > 1 && M.shrinkFor(5000, app, card) === 1.5)
+  assert.deepStrictEqual(M.between(app, card, 1), card)
+  assert.ok(M.between(app, card, 9).w >= 1, "never inside out")
+})
+
 let failed = 0
 for (const [name, fn] of tests) {
   try { fn(); console.log("ok - switcher model: " + name) } catch (e) { failed++; console.log("not ok - switcher model: " + name + "\n  " + (e.stack || e)) }

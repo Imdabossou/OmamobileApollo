@@ -13,6 +13,7 @@ import "LauncherModel.js" as LauncherModel
 import "Readable.js" as Readable
 import "DrawerLink.js" as DrawerLink
 import "PageLink.js" as PageLink
+import "../omamobile.switcher/RecentsLink.js" as RecentsLink
 
 // The phone's home surface, after Omalauncher: one bar at the bottom of the
 // screen that is app search, app grid and coding-agent prompt at once.
@@ -1324,6 +1325,7 @@ Item {
       property real swipeY: 0
       property bool recents: false
       property bool followed: false
+      property bool lifted: false
       property real restY: 0
       onActiveTranslationChanged: {
         swipeX = activeTranslation.x
@@ -1331,7 +1333,7 @@ Item {
         // Over the open drawer a swipe only closes it: recent apps from
         // there left the drawer half open over the next app.
         if (recents || root.opened) return
-        if (!followed && root.appOnScreen && !root.pageOpen && root.startsSideways(swipeX, swipeY)) {
+        if (!followed && !lifted && root.appOnScreen && !root.pageOpen && root.startsSideways(swipeX, swipeY)) {
           followed = true
           root.followApp()
         }
@@ -1339,15 +1341,23 @@ Item {
         // the wait starts again each time it has moved on by more than a
         // resting finger's tremble.
         // One that took the app along sideways stays with that.
-        if (followed || swipeY > -24 || Math.abs(swipeX) > Math.abs(swipeY)) hold.stop()
+        // The app comes up with the finger (recent apps' "The lift"), and
+        // then goes where the finger does, sideways too.
+        if (!followed && !lifted && root.appOnScreen && !root.pageOpen && swipeArea.strip === "pill"
+            && swipeY <= -10 && Math.abs(swipeY) > Math.abs(swipeX)) lifted = RecentsLink.begin()
+        if (lifted) RecentsLink.move(swipeX, swipeY)
+        if (followed || swipeY > -24 || (!lifted && Math.abs(swipeX) > Math.abs(swipeY))) hold.stop()
         else if (!hold.running || Math.abs(swipeY - restY) > 8) {
           restY = swipeY
           hold.restart()
         }
       }
       onActiveChanged: {
-        if (active) { swipeX = 0; swipeY = 0; recents = false; followed = false; return }
+        if (active) { swipeX = 0; swipeY = 0; recents = false; followed = false; lifted = false; return }
         hold.stop()
+        // Held, it is recent apps' already; else home, or back down
+        // (the card is then on its way out over whatever comes up).
+        if (lifted && !recents) RecentsLink.end(swipeY < -24 ? "home" : "back")
         var step = recents ? 0 : root.sidewaysStep(swipeX, swipeY)
         if (step !== 0) {
           console.log("omamobile-home-indicator: swipe sideways", Math.round(swipeX), "(" + swipeArea.strip + ")")
@@ -1381,6 +1391,7 @@ Item {
       onTriggered: {
         if (!swipe.active || swipe.recents || root.opened) return
         swipe.recents = true
+        if (swipe.lifted) RecentsLink.end("recents")
         root.closePages()
         root.showRecents()
       }

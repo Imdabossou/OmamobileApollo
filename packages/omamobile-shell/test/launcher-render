@@ -36,6 +36,8 @@ cp -r "$plugin" "$h/launcher"
 # The voice link the pill and the mic key call (omamobile.voice), beside
 # the launcher as on the phone; with nothing published it stays null.
 mkdir -p "$h/omamobile.voice"
+mkdir -p "$h/omamobile.switcher"
+cp "$here/../plugins/omamobile.switcher/RecentsLink.js" "$h/omamobile.switcher/"
 cp "$here/../plugins/omamobile.voice/"{VoiceLink.js,VoiceLinkClient.qml} "$h/omamobile.voice/"
 # The drawer is a layer-shell window on the phone, here a plain Item that
 # fills the plugin's root; the dock and the gesture strips (one per screen,

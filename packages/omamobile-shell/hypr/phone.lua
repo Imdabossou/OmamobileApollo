@@ -299,6 +299,8 @@ pcall(hl.config, { quirks = { skip_non_kms_dmabuf_formats = false } })
 -- the lock it needs no touches (the bridge reads the touchscreen itself),
 -- and the lock's PIN pad keeps clear of the sensor (patches/omarchy/0003).
 hl.layer_rule({ match = { namespace = "^omamobile-fingerprint$" }, above_lock = 1, no_anim = true })
+-- Recent apps bring the app up from under the finger and fade by themselves.
+hl.layer_rule({ match = { namespace = "^omamobile-switcher$" }, no_anim = true })
 
 -- The on-screen keyboard (squeekboard, namespace "osk") above the lock screen
 -- too, taking touches (2): a password user's lock opens on the text field

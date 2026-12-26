@@ -558,8 +558,18 @@ prompt, NFC links and the Create-a-widget agent.
   URL, then the matches `omamobile-launch` uses), else the window's title,
   else its class. One line, elided, centred over the card. A card is always
   centred, its neighbours peeking in at the sides: recent apps open on the
-  newest, a swipe ends on the nearest card, and the view centres again when
+  app used last, the ones before it to its left, as a sideways swipe on the
+  pill goes; a swipe ends on the nearest card, and the view centres again when
   the window gets its size or the window list changes.
+* **The app comes up with the finger.** Over an app, a swipe up on the pill
+  takes the app along: recent apps show at once, the whole row of cards drawn
+  so large that the app's card covers the app, and the finger shrinks it to
+  its place, the neighbours coming in beside it. Hold still: recent apps. Let
+  go: home, the card fading out. Back down: the app, as it was. The finger is
+  the launcher's, so it reaches the switcher through `RecentsLink.js`. The
+  app's picture is the compositor's copy of the window; until the first one is
+  there nothing is drawn, and the app itself is what shows. Not for two apps
+  on one screen, with a page or the keyboard open, or with animations off.
 * **Keyboards** keep Omarchy's workspace bindings (Super+1…9, Super+Shift+1…9
   and the rest) unchanged.
 

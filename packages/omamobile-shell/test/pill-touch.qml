@@ -440,6 +440,56 @@ Item {
       zones({ app: true, osk: true })
     }
 
+    // The app comes up with the finger (recent apps' RecentsLink.js, written
+    // down by the harness): dy ends the finger's way up, wait rests there.
+    function lift(strip, dx, dy, rest) {
+      harness.lifts = []
+      Quickshell.executed = []
+      var x = strip.width / 2, y = strip.height / 2
+      var t = touchEvent(strip)
+      t.press(0, strip, x, y).commit()
+      for (var i = 1; i <= 12; i++) { t.move(0, strip, x, y - 6 * i).commit(); wait(5) }
+      for (var j = 1; j <= 8; j++) { t.move(0, strip, x + dx * j / 8, y - 72 + (72 + dy) * j / 8).commit(); wait(5) }
+      wait(rest)
+      t.release(0, strip, x + dx, y + dy).commit()
+      wait(30)
+      return harness.lifts.filter(function(w, i, all) { return w !== "move" || all[i - 1] !== "move" }).join(" ")
+    }
+
+    function test_the_app_comes_up_with_the_finger() {
+      zones({ app: true })
+      harness.liftable = true
+      var strip = find(harness, "pillStrip")
+      compare(lift(strip, 0, -90, 0), "begin move home", "up and let go")
+      compare(calls("hl.dsp.focus"), 1, "goes home")
+      wait(400)
+      compare(lift(strip, 0, 0, 0), "begin move back", "up and back down")
+      compare(calls("hl.dsp.focus"), 0, "stays")
+      wait(400)
+      compare(lift(strip, 0, -90, 400), "begin move recents", "up and held")
+      compare(calls("omamobile.switcher"), 1)
+      compare(calls("hl.dsp.focus"), 0)
+      wait(400)
+      compare(lift(strip, 150, -60, 0), "begin move home", "up, then sideways")
+      compare(calls("omamobile_switch_app(1)"), 1, "the app before it")
+      compare(calls("omamobile_follow_app"), 0, "one finger, one thing")
+      wait(400)
+      // Nothing to lift: as before.
+      harness.liftable = false
+      verify(lift(strip, 0, -90, 0).indexOf("move") < 0)
+      compare(calls("hl.dsp.focus"), 1)
+      harness.liftable = true
+      wait(400)
+      compare(lift(find(harness, "keyboardStrip"), 0, -90, 0), "", "not from under the keyboard")
+      harness.liftable = false
+      zones({ app: true, page: true })
+      wait(400)
+      harness.liftable = true
+      compare(lift(strip, 0, -90, 0), "", "nor with a page over the app")
+      harness.liftable = false
+      zones({ app: true })
+    }
+
     function test_swipe_in_the_keyboard_strip_goes_home() {
       var strip = find(harness, "keyboardStrip")
       swipeUp(strip, 60, strip.height / 2)

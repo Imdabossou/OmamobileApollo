@@ -279,6 +279,11 @@ grep -qx 'ExecStart=' systemd/ModemManager/10-apollo.conf
 grep -qx 'ExecStart=/usr/bin/ModemManager --test-quick-suspend-resume' systemd/ModemManager/10-apollo.conf
 grep -q 'ModemManager.service.d/10-apollo.conf' PKGBUILD
 echo ok modem-sleep
+# Hyprland's realtime limit: high enough that its warning comes before the kill
+grep -qx 'ExecStart=' systemd/rtkit-daemon/10-apollo.conf
+grep -qx 'ExecStart=/usr/lib/rtkit-daemon --rttime-usec-max=2000000' systemd/rtkit-daemon/10-apollo.conf
+grep -q 'rtkit-daemon.service.d/10-apollo.conf' PKGBUILD
+echo ok realtime-limit
 # The cameras: shipped off, every driver in the switch's list blacklisted
 # (and nothing else), the PMIC first and the receiver last
 mods=$(sed -n 's/^MODS="\(.*\)"$/\1/p' bin/apollo-camera)

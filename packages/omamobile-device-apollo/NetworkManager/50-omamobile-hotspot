@@ -1,0 +1,32 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# The firewall for a Wi-Fi hotspot's guests, while it is on. NetworkManager
+# gives them addresses, names and a way out, but its own rules can't undo that
+# ufw refuses all of it. Straight into iptables, not as ufw's rules, which
+# would be kept over a restart. A guest gets no way into a VPN of the phone's.
+iface=$1 action=$2
+case $action in up|down) ;; *) exit 0 ;; esac
+[ -n "$iface" ] || exit 0
+
+# Takes the iptables command (-A, -D...) and what stands before the rule
+rules() {
+  while read -r rule; do
+    # $rule is several words
+    # shellcheck disable=SC2086
+    "$@" $rule || return
+  done <<EOF
+FORWARD -i $iface -j ACCEPT
+FORWARD -i $iface -o wg+ -j DROP
+FORWARD -i $iface -o tun+ -j DROP
+INPUT -i $iface -p udp --dport 67 -j ACCEPT
+INPUT -i $iface -p udp --dport 53 -j ACCEPT
+INPUT -i $iface -p tcp --dport 53 -j ACCEPT
+EOF
+}
+
+gone() { while iptables -w -D "$@" 2>/dev/null; do :; done; }
+rules gone
+[ "$action" = up ] || exit 0
+[ "$(nmcli -g 802-11-wireless.mode connection show uuid "$CONNECTION_UUID" 2>/dev/null)" = ap ] || exit 0
+# Each goes in first, so the last of the list comes before the others
+rules iptables -w -I || { rules gone; exit 1; }

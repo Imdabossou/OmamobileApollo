@@ -33,6 +33,28 @@ rm -rf "$t"
 grep -q 'system-sleep" "$s/sleep/10-apollo-sensors"' PKGBUILD
 grep -qF 'ENV{ACCEL_MOUNT_MATRIX}="-1, 0, 0; 0, -1, 0; 0, 0, 1"' udev/79-apollo-sensors.rules
 echo ok sleep hook
+# the hotspot's firewall: open while it is on, shut after it and for other Wi-Fi
+t=$(mktemp -d); : >"$t/now"
+cat >"$t/iptables" <<'SH'
+#!/bin/bash
+# keeps the rules in a file, the first at the top; -D of none fails, as the real one does
+shift; op=$1; shift
+case $op in
+  -I) { echo "$*"; cat "$T/now"; } >"$T/new"; mv "$T/new" "$T/now" ;;
+  -D) n=$(grep -nxF -m1 -- "$*" "$T/now" | cut -d: -f1); [[ $n ]] && sed -i "${n}d" "$T/now" ;;
+esac
+SH
+printf '#!/bin/sh\necho "$MODE"\n' >"$t/nmcli"; chmod +x "$t/iptables" "$t/nmcli"
+d() { T=$t PATH=$t:$PATH CONNECTION_UUID=u sh NetworkManager/50-omamobile-hotspot "$@"; }
+MODE=infrastructure d wlan0 up; [[ ! -s $t/now ]]
+MODE=ap d wlan0 dhcp4-change; [[ ! -s $t/now ]]
+MODE=ap d wlan0 up; MODE=ap d wlan0 up
+[[ $(wc -l <"$t/now") == 6 && $(tail -1 "$t/now") == "FORWARD -i wlan0 -j ACCEPT" ]]
+grep -qx 'FORWARD -i wlan0 -o wg+ -j DROP' "$t/now"; grep -qx 'INPUT -i wlan0 -p udp --dport 67 -j ACCEPT' "$t/now"
+d wlan0 down; [[ ! -s $t/now ]]
+rm -rf "$t"
+grep -q 'dispatcher.d" "$s/NetworkManager/50-omamobile-hotspot"' PKGBUILD
+echo ok hotspot firewall
 python3 -I - bin/omamobile-apollo-firmware <<'PY'
 import gzip, hashlib, importlib.machinery, importlib.util, io, struct, sys
 sys.dont_write_bytecode = True
@@ -74,6 +96,22 @@ img[:8] = b"ANDROID!"
 struct.pack_into("<I", img, 8, len(k)); struct.pack_into("<II", img, 36, 4096, 2)
 assert fw.find_touch(fw.boot_kernel(bytes(img))) == blob
 assert fw.find_touch(b"nothing") is None
+
+# The Wi-Fi chip's two files: both or neither
+import os, tempfile
+with tempfile.TemporaryDirectory() as d:
+    fw.FW = d + "/fw"
+    def files(**f):
+        for n, b in f.items():
+            with open(d + "/" + n + ".bin", "wb") as o: o.write(b)
+    out = fw.FW + "/ath11k/QCA6390/hw2.0/"
+    for bad in ({}, {"amss20": b"x WLAN.HST.1"}, {"amss20": b"WLAN.HSP.1", "m3": b"3"}):
+        files(**bad)
+        try: fw.wifi_firmware(d); sys.exit("bad Wi-Fi firmware was accepted")
+        except (OSError, RuntimeError): pass
+        assert not os.path.exists(out)
+    files(amss20=b"x WLAN.HST.1", m3=b"3"); fw.wifi_firmware(d)
+    assert open(out + "amss.bin", "rb").read() == b"x WLAN.HST.1" and open(out + "m3.bin", "rb").read() == b"3"
 PY
 echo ok firmware-parsers
 # nothing but userdata may be writable; Android partitions are opened read-only

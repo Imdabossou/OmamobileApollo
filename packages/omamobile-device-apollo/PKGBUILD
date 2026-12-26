@@ -50,6 +50,7 @@ package() {
   install -Dm644 "$s/20-usb-gadget.network" "$pkgdir/usr/lib/systemd/network/20-usb-gadget.network"
   install -Dm644 "$s/10-omamobile-usb.conf" "$pkgdir/usr/lib/NetworkManager/conf.d/10-omamobile-usb.conf"
   install -Dm644 -t "$pkgdir/etc/NetworkManager/conf.d" "$s/NetworkManager/zz-omamobile-wifi-powersave.conf"
+  install -Dm755 -t "$pkgdir/usr/lib/NetworkManager/dispatcher.d" "$s/NetworkManager/50-omamobile-hotspot"
   install -Dm644 -t "$pkgdir/usr/lib/systemd/logind.conf.d" "$s/logind/10-omamobile-power-key.conf"
   install -Dm644 -t "$pkgdir/usr/lib/systemd/sleep.conf.d" "$s/sleep/10-omamobile-apollo.conf"
   install -Dm755 -t "$pkgdir/usr/lib/systemd/system-sleep" "$s/sleep/10-apollo-sensors"

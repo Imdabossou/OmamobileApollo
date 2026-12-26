@@ -17,7 +17,7 @@ run on a real Mi 10T Pro since 24 December 2026.
 
 ## Where it stands
 
-**21 of 33 parts work** on the phone; the others say what is missing. Each row
+**22 of 33 parts work** on the phone; the others say what is missing. Each row
 links to the notes behind it. Parts with a command in the last column ship
 switched off: run it as root, one per boot, so a fault points at one thing.
 
@@ -31,7 +31,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Buttons | ✅ Works | Power; the volume keys are set up, not checked yet | |
 | USB networking | ✅ Works | SSH over the cable to a computer | |
 | Wi-Fi | ✅ Works | About 100 MB/s each way; power saving on, with the chip on the board's own sleep clock ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
-| Wi-Fi hotspot | ❌ Not yet | It starts and guests join, but most get no address ([notes](device/apollo/NOTES.md#wi-fi-hotspot-starts-but-doesnt-work-yet-2026-12-25)) | |
+| Wi-Fi hotspot | ✅ Works | With the Wi-Fi firmware from the phone's own partition; not yet with mobile data behind it ([notes](device/apollo/NOTES.md#wi-fi-hotspot-2026-12-26)) | |
 | Bluetooth | ✅ Works | Low Energy, aptX HD sound and headset calls' LC3-SWB, mSBC and CVSD, measured against a computer; not yet with real headphones ([notes](device/apollo/NOTES.md#bluetooth-on-the-phone-2026-12-25)) | |
 | Battery | ✅ Works | Level, a charge limit in Settings; set to power off cleanly at 3 % (not reached yet) ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
 | Charging | 🟡 Partly | About 1 A at 5 V. Up to 0.7.0 it went past the battery's limit; fixed since, and seen to stay under it on the phone up to 71 %. The stop at the charge limit is still to be seen ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |

@@ -4,7 +4,8 @@
 
 Everything is opened read-only. Sources, as in Clap404/pmos-xiaomi-apollo,
 whose xiaomi-apollo-firmware this derives from:
-  modem (vfat)       audio DSP, video codec, sensor DSP (staged); the SDX55M modem's images and its MPSS
+  modem (vfat)       audio DSP, video codec, sensor DSP (staged); the Wi-Fi chip's
+                     firmware; the SDX55M modem's images and its MPSS
                      configuration (modem_pr), staged for when the modem is
                      switched on (apollo-modem)
   bluetooth (vfat)   QCA6390 Bluetooth
@@ -26,7 +27,7 @@ once, so every driver starts with its firmware. A marker stops a loop.
 """
 import argparse, glob, hashlib, os, struct, subprocess, sys, tempfile, time, zlib
 
-VERSION = "6"
+VERSION = "7"
 FW = "/usr/lib/firmware/updates"
 BOARD = "qcom/sm8250/xiaomi/apollo"
 STATE = "/var/lib/omamobile"
@@ -114,6 +115,24 @@ def from_modem():
         # apollo-sensors enable installs it
         for p in glob.glob(m + "/image/slpi.*") + glob.glob(m + "/image/slpi*.jsn"):
             install(p, os.path.join(STAGED, "slpi", os.path.basename(p)))
+        # linux-firmware's QCA6390 firmware (2021) doesn't hear most of what a
+        # hotspot's guests send; Xiaomi's (2022) does. Wi-Fi works without it.
+        try:
+            wifi_firmware(m + "/image/qca6390")
+        except (OSError, RuntimeError) as e:
+            log("no Wi-Fi firmware, the hotspot won't work:", e)
+
+
+def wifi_firmware(src):
+    """Both files or neither: they belong together."""
+    files = []
+    for name, dst in (("amss20.bin", "amss.bin"), ("m3.bin", "m3.bin")):
+        with open(os.path.join(src, name), "rb") as f:
+            files.append((dst, f.read()))
+    if b"WLAN.HST." not in files[0][1]:
+        raise RuntimeError("amss20.bin is not the QCA6390's")
+    for dst, data in files:
+        write(os.path.join(FW, "ath11k/QCA6390/hw2.0", dst), data)
 
 
 def copy_tree(src, dst):

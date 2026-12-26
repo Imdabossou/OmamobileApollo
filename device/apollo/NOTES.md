@@ -1122,28 +1122,29 @@ both.
 - Each step of a ramp through logind would be a D-Bus call, so a udev rule lets
   the `video` group write the level.
 
-## Wi-Fi hotspot: starts, but doesn't work yet (2026-12-25)
+## Wi-Fi hotspot (2026-12-26)
 
-The tile starts it, others see it and pass its password check, but usually
-get no address. For the first half minute to two minutes, and in spells later,
-the chip doesn't hear a guest that sends little: 12 packets of 12 at one a
-second go unacknowledged after 14 tries each, while the guest hears every
-packet from the phone. At ten a second about nine in ten arrive. With the
-roles swapped (the same two radios, the phone as guest) nothing is lost, and
-as a client the phone moves 100 MB/s each way.
+Two faults, both fixed in device package 0.6.15:
 
-Changed one at a time, without effect: the sleep clock (0033), 2.4 or 5 GHz,
-Bluetooth off, PCIe link power saving, management frame protection, the guest's
-power saving, and in the firmware idle power save, deep sleep, power gating,
-power collapse, low power RF, ANI and packet power save. Xiaomi's own antenna
-file (`bdwlan.elf` on the modem partition, in place of linux-firmware's
-generic one) doesn't help either, and showed a slightly weaker signal. Not tried:
-Xiaomi's Wi-Fi firmware (`amss20.bin` beside it), another guest than an MT7922,
-and removing the Wi-Fi Direct interface (NetworkManager then won't start a
-hotspot). Fast restarts of the hotspot crashed the firmware once; it recovered.
+- **The chip's firmware.** With linux-firmware's (WLAN.HST.1.0.1-05266, 2021)
+  the chip doesn't hear most of what a guest sends: at one packet a second 12
+  of 12 were lost, at five a second about half. With Xiaomi's (r1-01134, 2022,
+  `image/qca6390/amss20.bin` and `m3.bin` on the modem partition) none of 72
+  was. `omamobile-apollo-firmware` copies the pair to
+  `/usr/lib/firmware/updates`; without it Wi-Fi still works, the hotspot
+  doesn't. As a client nothing changes: 75 MB/s out and 100 in on both,
+  measured in turn; it sleeps, wakes and reconnects.
+- **The firewall.** ufw refused the guests' requests for an address and for
+  names, and every packet of theirs on its way out.
+  `NetworkManager/50-omamobile-hotspot` opens that while a hotspot is on, and
+  keeps guests out of the phone's VPN (`wg*` and `tun*`).
 
-Once that works, look at the firewall: nothing in ufw's rules lets a guest ask
-for an address or a name (UDP 67 and 53).
+Guest: an MT7922, 2.4 GHz, 20 MHz wide: an address on each of 6 joins, 20 MB/s
+each way, five times on and off without a crash. Not tried: a guest on the
+internet over mobile data (no SIM was in), other makes of guest, 5 GHz.
+
+What made no difference with the old firmware: the sleep clock (0033), the
+band, Bluetooth off, power saving on either side, and Xiaomi's antenna file.
 
 ## Keyboard with swipe typing (2026-12-26)
 

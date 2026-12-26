@@ -17,7 +17,7 @@ run on a real Mi 10T Pro since 24 December 2026.
 
 ## Where it stands
 
-**23 of 33 parts work** on the phone; the others say what is missing. Each row
+**24 of 33 parts work** on the phone; the others say what is missing. Each row
 links to the notes behind it. Parts with a command in the last column ship
 switched off: run it as root, one per boot, so a fault points at one thing.
 
@@ -47,7 +47,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Video codec | ✅ Works | H.264, HEVC, VP8 and VP9 decoding, H.264 and HEVC encoding; 4K60 HEVC plays, and so does HDR (fitted to the screen's normal range). Firefox plays H.264 on the chip and asks sites for it ([notes](device/apollo/NOTES.md#the-video-codec-2026-12-25)) | |
 | Mobile data | ✅ Works | LTE on Three UK, set up from the SIM ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
 | Calls and texts | 🟡 Partly | A call to voicemail over VoLTE works on the earpiece. Still to test: a call with a person, calls in, the loudspeaker and texts ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
-| GPS | 🧪 Not tested | In the modem, with predicted orbits; no outdoor fix yet ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | the Location tile |
+| GPS | ✅ Works | In the modem, also without a SIM: outdoors a first position within about a minute, and apps get it ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | the Location tile |
 | NFC | 🧪 Not tested | The driver loads; no tag read yet ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-nfc enable` |
 | USB host, Type-C | 🧪 Not tested | The port's driver runs; no adapter tried yet ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-usbc enable` |
 | IR blaster | 🧪 Not tested | It sends codes without errors from the Remote app ([Omaremote](https://github.com/Imdabossou/Omaremote)); not yet tried on a TV ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | |

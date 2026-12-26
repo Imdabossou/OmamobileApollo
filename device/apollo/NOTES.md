@@ -164,16 +164,16 @@ uncover it. In a call: the screen goes off at the ear and back away from
 it; on speakerphone it stays on with a hand over the top; back on the
 earpiece it goes off at the ear again.
 
-GPS, to check on the phone: ModemManager only offers location while the
-modem is enabled, so with no SIM there may be no GPS. Test the first fix
-outdoors; `omamobile-gnss force` then `mmcli -m any --location-get` shows
-the NMEA without an app. Assistance: `omamobile-gnss status` gives the XTRA
-copy's age; `journalctl -u apollo-gnss-xtra` says whether the modem took the
-file and the time. Unchecked: that `mmcli --location-status` lists the
-modem's XTRA servers (else xtrapath1-3 `xtra3grcej.bin`, which the modem
-may refuse if it wants another variant), and the time message's id and
-layout (from Qualcomm's LOC API v02, not in libqmi). Compare a cold fix
-with `ASSISTANCE=0` against one with it.
+GPS, first tried outdoors on 2026-12-26: 8 satellites at 27 to 47 dB-Hz and a
+position within about a minute (6 satellites, HDOP 1.4), with no SIM in and no
+assistance. GeoClue gives it to an app, and the GPS stops when the app does.
+By hand: `omamobile-gnss force`, then `mmcli -m any --location-get`.
+Assistance: the modem names its own XTRA servers (`xtra3Mgrbeji.bin`). It
+refused that file and the time (error 1) when Location was first switched on,
+with the engine unlocked but the GPS not yet run since the modem's start, and
+took both minutes later, after it had. To do: when refused, run the GPS for a
+moment and give them again; then compare a cold fix with `ASSISTANCE=0`
+against one with it.
 
 Not yet done against the other port: tqftpserv's "unlink" option. Upstream
 ignores it and opens the file for writing instead; if the journal shows the

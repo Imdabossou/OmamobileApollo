@@ -2,7 +2,7 @@
 # hyprland (Omamobile build)
 
 This is Omarchy's Hyprland 0.57.0-2 recipe (`hyprland` and `hyprpm`), built
-for aarch64 with three changes. Hyprland gave up on a refused DPMS commit after
+for aarch64 with four changes. Hyprland gave up on a refused DPMS commit after
 a single retry, and aquamarine refuses commits while a page flip is in
 flight. So when a client kept rendering, DPMS off was lost: Hyprland
 reported the screen off, but the CRTC never turned off. See
@@ -15,6 +15,7 @@ reported the screen off, but the CRTC never turned off. See
 | `0001-dpms-keep-retrying-a-refused-dpms-commit.patch` | The Omamobile change to `src/output/Monitor.cpp` |
 | `0002-render-hold-the-last-frame-across-a-rotation.patch` | The Omamobile change to `src/render/Renderer.cpp` and `src/render/OpenGL.cpp` (the rotation hold, below) |
 | `0003-session-lock-configure-the-lock-surface-on-a-turn.patch` | The Omamobile change to `src/protocols/SessionLock.cpp` and `SessionLock.hpp` (a turned monitor configures its lock surface, below) |
+| `0004-input-let-a-finger-carry-the-workspace.patch` | The Omamobile change to `src/managers/input/` and one Lua function (a finger carries the workspace, below) |
 
 ## What differs from Omarchy's `hyprland` 0.57.0-2
 
@@ -48,6 +49,14 @@ reported the screen off, but the CRTC never turned off. See
   no longer the one it was last told. A turn made while the display is off
   is applied by Hyprland at the next wake, and the lock surface is
   configured then. Hyprland's main branch had the same gap on 2026-11-13.
+- A finger carries the workspace (0004). `hl.follow_touch(left, right)` hands
+  the finger that is on the screen to Hyprland's workspace swipe: the active
+  workspace moves with it, the two given ones beside it, and it lands on one
+  of them or springs back when the finger leaves. omamobile-shell calls it
+  for a sideways swipe along the bottom bar, whose finger belongs to the
+  shell, so Hyprland's own touch swipe never sees it. Nothing changes for a
+  phone whose shell doesn't call it. The numbers and the tests are in the
+  patch's header.
 - `pkgrel=3.4`: the higher of Omarchy's (0.57.0-2) and Arch Linux ARM's
   (`extra/hyprland` 0.57.0-3, a rebuild for aquamarine 0.16.0 and
   hyprgraphics 0.6.0) release, plus `.1`, so it sorts above both; `.2` for

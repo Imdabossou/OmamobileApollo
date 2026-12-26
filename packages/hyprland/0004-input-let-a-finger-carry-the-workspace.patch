@@ -1,0 +1,347 @@
+Subject: [PATCH] input: let a finger that is already down carry the workspace
+
+Against Hyprland v0.57.0 with the patches before this one.
+
+A phone's shell draws the bar at the bottom of the screen, so the finger that
+starts there is the shell's: Hyprland's own touch swipe (workspace_swipe_touch)
+only takes fingers that come down at the screen's edge, and only goes to the
+workspaces numbered next to this one. So the shell could only switch once the
+swipe was over, with nothing moving under the finger meanwhile.
+
+hl.follow_touch(left, right) hands the first finger on the screen to the
+workspace swipe. The active workspace moves with it one to one, the given
+workspaces beside it (either may be nil: then it only gives a little that way).
+Let go, it goes on to the neighbor if the finger left fast that way
+(0.6 screens a second over the last 100 ms) or had gone 0.4 of the screen,
+and springs back otherwise. The touch events still reach the client the finger
+went down on; a cancelled touch, a locked session or another workspace change
+ends it as they end any swipe. Always sideways, also with a vertical slide
+animation set. Returns whether the finger is followed.
+
+Tested with hyprtester on x86_64: its 17 workspace swipe tests, and five for
+this (following, both ends, flicks and flicks back, one neighbor, cancel).
+---
+diff --git a/src/config/lua/bindings/LuaBindingsQuery.cpp b/src/config/lua/bindings/LuaBindingsQuery.cpp
+index 9598d4e..71f2822 100644
+--- a/src/config/lua/bindings/LuaBindingsQuery.cpp
++++ b/src/config/lua/bindings/LuaBindingsQuery.cpp
+@@ -183,6 +183,19 @@ static int hlGetWorkspace(lua_State* L) {
+     return 1;
+ }
+ 
++// hl.follow_touch(left, right): the finger on the screen drags the workspace along, with these two
++// (either may be nil) beside it, and leaves it at the one it ends on. Whether it does.
++static int hlFollowTouch(lua_State* L) {
++    const auto ARG = [L](int index) -> PHLWORKSPACE {
++        return lua_isnoneornil(L, index) ? nullptr : Internal::workspaceFromLuaSelectorOrObject(L, index, "hl.follow_touch");
++    };
++
++    const auto LEFT  = ARG(1);
++    const auto RIGHT = ARG(2);
++    lua_pushboolean(L, g_pInputManager && g_pInputManager->followTouch(LEFT, RIGHT));
++    return 1;
++}
++
+ static int hlGetActiveWorkspace(lua_State* L) {
+     const auto PMONITOR = monitorFromOptionalArg(L, 1, "hl.get_active_workspace");
+     if (!PMONITOR || !PMONITOR->m_activeWorkspace) {
+@@ -456,6 +469,7 @@ void Internal::registerQueryBindings(lua_State* L) {
+     Internal::setFn(L, "get_workspaces", hlGetWorkspaces);
+     Internal::setFn(L, "get_workspace", hlGetWorkspace);
+     Internal::setFn(L, "get_active_workspace", hlGetActiveWorkspace);
++    Internal::setFn(L, "follow_touch", hlFollowTouch);
+     Internal::setFn(L, "get_active_special_workspace", hlGetActiveSpecialWorkspace);
+     Internal::setFn(L, "get_monitors", hlGetMonitors);
+     Internal::setFn(L, "get_monitor", hlGetMonitor);
+diff --git a/src/managers/input/InputManager.hpp b/src/managers/input/InputManager.hpp
+index 225e286..3a2eb5f 100644
+--- a/src/managers/input/InputManager.hpp
++++ b/src/managers/input/InputManager.hpp
+@@ -70,6 +70,18 @@ struct STouchData {
+         CHyprSignalListener deviceDestroy;
+     };
+ 
++    // The first finger down, and what it carries once followTouch() was called. Its events still
++    // reach the client it went down on: only the workspaces move with it.
++    struct SPressed {
++        WP<ITouch>                               device;
++        int32_t                                  id = 0;
++        Vector2D                                 down, now;
++        std::vector<std::pair<uint32_t, double>> trail; // ms, x: the last tenth of a second
++        std::optional<uint64_t>                  follows;
++        CHyprSignalListener                      deviceDestroy;
++    };
++
++    std::optional<SPressed>        pressed;
+     std::optional<SWorkspaceSwipe> workspaceSwipe;
+     std::vector<SConsumedTouch>    consumedTouches;
+ 
+@@ -163,6 +175,10 @@ class CInputManager {
+     void               onTouchMove(ITouch::SMotionEvent, SP<ITouch> device);
+     void               onTouchCancel(ITouch::SCancelEvent, SP<ITouch> device);
+ 
++    // The finger on the screen carries the active workspace along, until it leaves: towards left
++    // or right, or back. False without a finger, or with nowhere to go.
++    bool followTouch(PHLWORKSPACE left, PHLWORKSPACE right);
++
+     void               onSwipeBegin(IPointer::SSwipeBeginEvent);
+     void               onSwipeEnd(IPointer::SSwipeEndEvent);
+     void               onSwipeUpdate(IPointer::SSwipeUpdateEvent);
+@@ -240,6 +256,7 @@ class CInputManager {
+     bool m_emptyFocusCursorSet = false;
+ 
+   private:
++    void releaseTouch(bool cancelled, uint32_t timeMs = 0);
+     CPointerConstraintController m_pointerConstraints;
+ 
+     // Listeners
+diff --git a/src/managers/input/Touch.cpp b/src/managers/input/Touch.cpp
+index 92c1fe9..ed1130b 100644
+--- a/src/managers/input/Touch.cpp
++++ b/src/managers/input/Touch.cpp
+@@ -33,6 +33,12 @@ void CInputManager::onTouchDown(ITouch::SDownEvent e) {
+     if (!e.device)
+         return;
+ 
++    if (!m_touchData.pressed) {
++        auto& pressed         = m_touchData.pressed.emplace(STouchData::SPressed{.device = e.device, .id = e.touchID, .down = e.pos, .now = e.pos});
++        pressed.trail         = {{e.timeMs, e.pos.x}};
++        pressed.deviceDestroy = e.device->m_events.destroy.listen([this] { releaseTouch(true); });
++    }
++
+     std::erase_if(m_touchData.consumedTouches, [](const auto& touch) { return touch.device.expired(); });
+ 
+     // Keep every suppressed finger consumed through its up or hardware cancel, even if the swipe is cancelled internally.
+@@ -152,11 +158,56 @@ void CInputManager::onTouchDown(ITouch::SDownEvent e) {
+     g_pSeatManager->sendTouchDown(m_touchData.touchFocusSurface.lock(), e.timeMs, e.touchID, local);
+ }
+ 
++// How fast a finger must leave to turn the page whatever way it went, and how far it must have
++// gone otherwise: in monitor widths a second, and monitor widths.
++constexpr double   FOLLOW_SPEED    = 0.6;
++constexpr double   FOLLOW_DISTANCE = 0.4;
++constexpr uint32_t FOLLOW_TRAIL_MS = 100;
++
++bool CInputManager::followTouch(PHLWORKSPACE left, PHLWORKSPACE right) {
++    if (!m_touchData.pressed || m_touchData.pressed->follows || g_pSessionLockManager->isSessionLocked())
++        return false;
++
++    if (!g_pUnifiedWorkspaceSwipe->beginFollow(Desktop::focusState()->monitor(), left, right))
++        return false;
++
++    m_touchData.pressed->follows = g_pUnifiedWorkspaceSwipe->sessionID();
++    g_pUnifiedWorkspaceSwipe->updateFollow(m_touchData.pressed->now.x - m_touchData.pressed->down.x);
++    return true;
++}
++
++void CInputManager::releaseTouch(bool cancelled, uint32_t timeMs) {
++    if (!m_touchData.pressed)
++        return;
++
++    const auto PRESSED = std::move(*m_touchData.pressed);
++    m_touchData.pressed.reset();
++
++    if (!PRESSED.follows || !g_pUnifiedWorkspaceSwipe || *PRESSED.follows != g_pUnifiedWorkspaceSwipe->sessionID())
++        return;
++
++    if (cancelled) {
++        g_pUnifiedWorkspaceSwipe->cancel();
++        return;
++    }
++
++    const double TRAVEL = PRESSED.now.x - PRESSED.down.x;
++    double       speed  = 0; // of a finger that rested before it left: none
++    const auto   FIRST  = std::ranges::find_if(PRESSED.trail, [timeMs](const auto& point) { return timeMs - point.first <= FOLLOW_TRAIL_MS; });
++    if (FIRST != PRESSED.trail.end() && PRESSED.trail.back().first > FIRST->first)
++        speed = (PRESSED.trail.back().second - FIRST->second) * 1000.0 / (PRESSED.trail.back().first - FIRST->first);
++
++    const bool ONWARD = (speed > 0) == (TRAVEL > 0);
++    g_pUnifiedWorkspaceSwipe->endFollow(std::abs(speed) > FOLLOW_SPEED ? ONWARD : std::abs(TRAVEL) > FOLLOW_DISTANCE);
++}
++
+ void CInputManager::onTouchUp(ITouch::SUpEvent e, SP<ITouch> device) {
+     m_lastInputTouch = true;
+ 
+     Event::SCallbackInfo info;
+     Event::bus()->m_events.input.touch.up.emit(e, info);
++    if (m_touchData.pressed && m_touchData.pressed->device == device && m_touchData.pressed->id == e.touchID)
++        releaseTouch(info.cancelled, e.timeMs);
+     const auto CONSUMED = std::erase_if(m_touchData.consumedTouches, [&e, &device](const auto& touch) { return touch.device == device && touch.id == e.touchID; });
+     if (CONSUMED) {
+         if (m_touchData.workspaceSwipe && m_touchData.workspaceSwipe->device == device && m_touchData.workspaceSwipe->id == e.touchID) {
+@@ -183,6 +234,9 @@ void CInputManager::onTouchCancel(ITouch::SCancelEvent e, SP<ITouch> device) {
+     if (!device)
+         return;
+ 
++    if (m_touchData.pressed && m_touchData.pressed->device == device && m_touchData.pressed->id == e.touchID)
++        releaseTouch(true);
++
+     // Aquamarine forwards libinput's seat slot for cancel, so this terminates one contact, just like up.
+     std::erase_if(m_touchData.consumedTouches, [&e, &device](const auto& touch) { return touch.device == device && touch.id == e.touchID; });
+     if (!m_touchData.workspaceSwipe || m_touchData.workspaceSwipe->device != device || m_touchData.workspaceSwipe->id != e.touchID)
+@@ -212,6 +266,15 @@ void CInputManager::onTouchMove(ITouch::SMotionEvent e, SP<ITouch> device) {
+     if (info.cancelled)
+         return;
+ 
++    if (m_touchData.pressed && m_touchData.pressed->device == device && m_touchData.pressed->id == e.touchID) {
++        auto& pressed = *m_touchData.pressed;
++        pressed.now   = e.pos;
++        std::erase_if(pressed.trail, [&e](const auto& point) { return e.timeMs - point.first > FOLLOW_TRAIL_MS; });
++        pressed.trail.emplace_back(e.timeMs, e.pos.x);
++        if (pressed.follows && *pressed.follows == g_pUnifiedWorkspaceSwipe->sessionID())
++            g_pUnifiedWorkspaceSwipe->updateFollow(pressed.now.x - pressed.down.x);
++    }
++
+     if (std::ranges::any_of(m_touchData.consumedTouches, [&e, &device](const auto& touch) { return touch.device == device && touch.id == e.touchID; })) {
+         if (!m_touchData.workspaceSwipe || m_touchData.workspaceSwipe->device != device || m_touchData.workspaceSwipe->id != e.touchID ||
+             m_touchData.workspaceSwipe->sessionID != g_pUnifiedWorkspaceSwipe->sessionID())
+diff --git a/src/managers/input/UnifiedWorkspaceSwipeGesture.cpp b/src/managers/input/UnifiedWorkspaceSwipeGesture.cpp
+index b1960c8..9a3e9d1 100644
+--- a/src/managers/input/UnifiedWorkspaceSwipeGesture.cpp
++++ b/src/managers/input/UnifiedWorkspaceSwipeGesture.cpp
+@@ -153,6 +153,7 @@ void CUnifiedWorkspaceSwipeGesture::reset() {
+     m_avgSpeed         = 0;
+     m_speedPoints      = 0;
+     m_sessionID        = 0;
++    m_follow.reset();
+ }
+ 
+ void CUnifiedWorkspaceSwipeGesture::cancel() {
+@@ -211,6 +212,68 @@ bool CUnifiedWorkspaceSwipeGesture::begin(PHLMONITOR monitor) {
+     return true;
+ }
+ 
++static bool followable(const PHLWORKSPACE& workspace, const PHLMONITOR& monitor) {
++    return workspace && workspace->m_monitor == monitor && workspace->type() != ::Workspace::eWorkspaceType::SPECIAL;
++}
++
++bool CUnifiedWorkspaceSwipeGesture::beginFollow(PHLMONITOR monitor, PHLWORKSPACE left, PHLWORKSPACE right) {
++    if (!monitor || (!left && !right) || left == monitor->m_activeWorkspace || right == monitor->m_activeWorkspace)
++        return false;
++    if ((left && !followable(left, monitor)) || (right && !followable(right, monitor)))
++        return false;
++    if (!begin(monitor))
++        return false;
++
++    m_follow = SFollow{.left = left, .right = right};
++    return true;
++}
++
++void CUnifiedWorkspaceSwipeGesture::updateFollow(double travel) {
++    if (!isGestureInProgress() || !m_follow)
++        return;
++    if (!validOrigin()) {
++        cancel();
++        return;
++    }
++
++    static auto PSWIPEDIST    = CConfigValue<Config::INTEGER>("gestures:workspace_swipe_distance");
++    static auto PWORKSPACEGAP = CConfigValue<Config::INTEGER>("general:gaps_workspaces");
++    const auto  SWIPEDISTANCE = std::clamp(*PSWIPEDIST, sc<int64_t>(1LL), sc<int64_t>(UINT32_MAX));
++    const auto  MONITOR       = m_monitor.lock();
++    const auto  XDISTANCE     = MONITOR->m_size.x + *PWORKSPACEGAP;
++
++    travel               = std::clamp(travel, -1.0, 1.0);
++    const auto WORKSPACE = (travel > 0 ? m_follow->left : m_follow->right).lock();
++    const bool USABLE    = followable(WORKSPACE, MONITOR);
++
++    // Nothing on that side: the workspace gives a little, and goes back when let go.
++    if (!USABLE)
++        travel *= 0.15;
++
++    m_delta = -travel * SWIPEDISTANCE;
++
++    acquire(m_workspaceBegin);
++    releaseOtherParticipants(USABLE ? WORKSPACE : nullptr);
++    setPreviewOffset(m_workspaceBegin, Vector2D(travel * XDISTANCE, 0.0));
++    m_workspaceBegin->updateWindowDecos();
++
++    if (USABLE) {
++        setPreviewAlpha(WORKSPACE, 1.F);
++        setPreviewOffset(WORKSPACE, Vector2D(travel * XDISTANCE - (travel > 0 ? XDISTANCE : -XDISTANCE), 0.0));
++        WORKSPACE->updateWindowDecos();
++    }
++
++    g_pHyprRenderer->damageMonitor(MONITOR);
++}
++
++void CUnifiedWorkspaceSwipeGesture::endFollow(bool commit) {
++    if (!isGestureInProgress() || !m_follow)
++        return;
++
++    m_follow->commit = commit && followable((m_delta < 0 ? m_follow->left : m_follow->right).lock(), m_monitor.lock());
++    endSegment();
++}
++
+ void CUnifiedWorkspaceSwipeGesture::update(double delta) {
+     if (!isGestureInProgress())
+         return;
+@@ -375,7 +438,7 @@ bool CUnifiedWorkspaceSwipeGesture::endSegment() {
+     static auto PSWIPEUSER    = CConfigValue<Config::INTEGER>("gestures:workspace_swipe_use_r");
+     static auto PWORKSPACEGAP = CConfigValue<Config::INTEGER>("general:gaps_workspaces");
+     const auto  ANIMSTYLE     = m_workspaceBegin->m_renderOffset->getStyle();
+-    const bool  VERTANIMS     = ANIMSTYLE == "slidevert" || ANIMSTYLE.starts_with("slidefadevert");
++    const bool  VERTANIMS     = !m_follow && (ANIMSTYLE == "slidevert" || ANIMSTYLE.starts_with("slidefadevert"));
+ 
+     // commit
+     auto       workspaceLeft  = State::Workspace::resolver()->getWorkspaceTargetFromString((*PSWIPEUSER ? "r-1" : "m-1"), m_monitor.lock());
+@@ -389,7 +452,7 @@ bool CUnifiedWorkspaceSwipeGesture::endSegment() {
+     if (BEGIN_ID && RIGHT_ID && RIGHT_ID->value <= *BEGIN_ID && *PSWIPENEW)
+         workspaceRight = State::Workspace::resolver()->getWorkspaceTargetFromString("r+1", m_monitor.lock());
+ 
+-    if (!workspaceLeft.valid() || !workspaceRight.valid()) {
++    if (!m_follow && (!workspaceLeft.valid() || !workspaceRight.valid())) {
+         cancel();
+         return false;
+     }
+@@ -397,14 +460,16 @@ bool CUnifiedWorkspaceSwipeGesture::endSegment() {
+     // Our own activation emits the same signals that invalidate an externally replaced session.
+     resetListeners();
+ 
+-    auto       PWORKSPACER = State::Workspace::state()->find(workspaceRight); // not guaranteed if PSWIPENEW || PSWIPENUMBER
+-    auto       PWORKSPACEL = State::Workspace::state()->find(workspaceLeft);  // not guaranteed if PSWIPENUMBER
++    auto       PWORKSPACER = m_follow ? m_follow->right.lock() : State::Workspace::state()->find(workspaceRight); // not guaranteed if PSWIPENEW || PSWIPENUMBER
++    auto       PWORKSPACEL = m_follow ? m_follow->left.lock() : State::Workspace::state()->find(workspaceLeft);   // not guaranteed if PSWIPENUMBER
+ 
+     const auto RENDEROFFSETMIDDLE = m_workspaceBegin->m_renderOffset->value();
+     const auto XDISTANCE          = m_monitor->m_size.x + *PWORKSPACEGAP;
+     const auto YDISTANCE          = m_monitor->m_size.y + *PWORKSPACEGAP;
+ 
+-    if ((abs(m_delta) < SWIPEDISTANCE * *PSWIPEPERC && (*PSWIPEFORC == 0 || (*PSWIPEFORC != 0 && m_avgSpeed < *PSWIPEFORC))) || abs(m_delta) < 2) {
++    const bool REVERT = m_follow ? !m_follow->commit : abs(m_delta) < SWIPEDISTANCE * *PSWIPEPERC && (*PSWIPEFORC == 0 || (*PSWIPEFORC != 0 && m_avgSpeed < *PSWIPEFORC));
++
++    if (REVERT || abs(m_delta) < 2) {
+         // revert
+         if (abs(m_delta) < 2) {
+             if (PWORKSPACEL != m_workspaceBegin)
+diff --git a/src/managers/input/UnifiedWorkspaceSwipeGesture.hpp b/src/managers/input/UnifiedWorkspaceSwipeGesture.hpp
+index ed8bea0..396c77c 100644
+--- a/src/managers/input/UnifiedWorkspaceSwipeGesture.hpp
++++ b/src/managers/input/UnifiedWorkspaceSwipeGesture.hpp
+@@ -12,6 +12,12 @@ class CUnifiedWorkspaceSwipeGesture {
+     void     begin();
+     bool     begin(PHLMONITOR monitor);
+     void     update(double delta);
++
++    // A finger that carries the workspace along, between two given neighbors (either may be missing)
++    // rather than the numbered ones. travel is in monitor widths, to the right positive.
++    bool     beginFollow(PHLMONITOR monitor, PHLWORKSPACE left, PHLWORKSPACE right);
++    void     updateFollow(double travel);
++    void     endFollow(bool commit);
+     void     end();
+     void     cancel();
+ 
+@@ -45,6 +51,13 @@ class CUnifiedWorkspaceSwipeGesture {
+     PHLWORKSPACE              m_workspaceBegin = nullptr;
+     PHLMONITORREF             m_monitor;
+ 
++    struct SFollow {
++        PHLWORKSPACEREF left;
++        PHLWORKSPACEREF right;
++        bool            commit = false;
++    };
++    std::optional<SFollow>    m_follow;
++
+     double                    m_delta            = 0;
+     int                       m_initialDirection = 0;
+     float                     m_avgSpeed         = 0;

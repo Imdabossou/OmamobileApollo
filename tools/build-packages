@@ -522,7 +522,12 @@ for dir in "${build[@]}"; do
       # JOBS=N keeps the build on N processors, which is also how many jobs
       # make, ninja and cargo then start: each emulated compiler needs up to
       # 750 MB, too much for a small machine with one per core
-      [[ -z $JOBS ]] || taskset -cp "0-$((JOBS - 1))" $$ >/dev/null
+      # (and MAKEFLAGS for a recipe that takes its count from there: the image
+      # sets it for every processor, and hyprland ran 16 compilers on 3)
+      if [[ -n $JOBS ]]; then
+        taskset -cp "0-$((JOBS - 1))" $$ >/dev/null
+        export MAKEFLAGS="-j$JOBS"
+      fi
       # Hand every bind mount back to the owner it arrived with. Under
       # rootless Docker the container uid 1000 (builder) is a subordinate uid on
       # the host, so leaving /work owned by builder makes the package

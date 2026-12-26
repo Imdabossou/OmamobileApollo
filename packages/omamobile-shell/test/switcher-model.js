@@ -72,6 +72,20 @@ test("no entry: the title, then the class, then App", () => {
   assert.strictEqual(M.appName("x", "t", [{ id: "x", name: "" }]), "t", "an entry with no name")
 })
 
+test("a card closes on a flick or a long pull, not on a tremble or a way back", () => {
+  let trail = []
+  for (let i = 0; i <= 5; i++) trail = M.trailed(trail, 1000 + i * 8, -i * 8)
+  assert.strictEqual(Math.round(M.speed(trail, 1042)), -1000)
+  assert.strictEqual(M.speed(trail, 1300), 0, "it stopped before it let go")
+  assert.strictEqual(M.speed([], 0), 0)
+  assert.strictEqual(M.trailed(trail, 1130, -40).length, 3, "old places go")
+  assert.ok(M.closes(-40, -1000, 600), "short and quick")
+  assert.ok(M.closes(-160, 0, 600), "long and slow")
+  assert.ok(!M.closes(-40, -200, 600), "short and slow")
+  assert.ok(!M.closes(-12, -2000, 600), "a tremble")
+  assert.ok(!M.closes(-200, 600, 600), "on its way back down")
+})
+
 let failed = 0
 for (const [name, fn] of tests) {
   try { fn(); console.log("ok - switcher model: " + name) } catch (e) { failed++; console.log("not ok - switcher model: " + name + "\n  " + (e.stack || e)) }

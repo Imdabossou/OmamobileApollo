@@ -234,6 +234,30 @@ Item {
       tryVerify(function() { return top.copiesOf(stubborn) === 1 }, 4000, "the card of a window that stayed shows it again")
     }
 
+    function test_a_short_quick_flick_closes() {
+      var foot = fakeWindow.createObject(top)
+      openWith([foot])
+      var x = overlay.width / 2, y = overlay.height / 2, far = overlay.height * 0.1
+      var t = touchEvent(overlay.contentItem)
+      t.press(0, overlay.contentItem, x, y).commit()
+      for (var i = 1; i <= 5; i++) { wait(8); t.move(0, overlay.contentItem, x, y - far * i / 5).commit() }
+      t.release(0, overlay.contentItem, x, y - far).commit()
+      tryCompare(foot, "closes", 1, 2000, "a tenth of the screen, quickly")
+    }
+
+    function test_a_short_pull_that_rests_springs_back() {
+      var foot = fakeWindow.createObject(top)
+      openWith([foot])
+      var x = overlay.width / 2, y = overlay.height / 2, far = overlay.height * 0.1
+      var t = touchEvent(overlay.contentItem)
+      t.press(0, overlay.contentItem, x, y).commit()
+      for (var i = 1; i <= 5; i++) { wait(8); t.move(0, overlay.contentItem, x, y - far * i / 5).commit() }
+      wait(250)
+      t.release(0, overlay.contentItem, x, y - far).commit()
+      wait(500)
+      compare(foot.closes, 0)
+    }
+
     function test_card_tap_switches() {
       var foot = fakeWindow.createObject(top)
       openWith([foot])

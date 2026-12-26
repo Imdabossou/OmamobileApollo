@@ -402,16 +402,26 @@ Item {
             onLongPressed: root.openActions(slot.modelData)
           }
 
-          // Flick up to close; anything shorter springs back.
+          // Up to close, as on Android: a quarter of the card at any speed, or
+          // a quick flick however short (SwitcherModel.closes). Anything else
+          // springs back.
           DragHandler {
             id: drag
             target: null
             xAxis.enabled: false
             property real lift: 0
-            onActiveTranslationChanged: lift = Math.min(0, activeTranslation.y)
+            // The finger's last places, for its speed as it lets go.
+            property var trail: []
+            onActiveTranslationChanged: {
+              lift = Math.min(0, activeTranslation.y)
+              trail = SwitcherModel.trailed(trail, Date.now(), activeTranslation.y)
+            }
             onActiveChanged: {
-              if (active) return
-              if (lift < -card.height * 0.25) {
+              if (active) { trail = []; return }
+              var speed = SwitcherModel.speed(trail, Date.now())
+              var closes = SwitcherModel.closes(lift, speed, card.height)
+              console.log("omamobile-switcher: card up", Math.round(-lift), "of", Math.round(card.height), "at", Math.round(-speed), "px/s", closes ? "closes" : "stays")
+              if (closes) {
                 closeOut.start()
               } else {
                 springBack.start()

@@ -127,6 +127,29 @@ function appName(appId, title, entries) {
   return c || "App"
 }
 
+// A card under a finger. The finger's places in the last tenth of a second
+// ({ t: ms, y: px }), so that one that stopped before it let go has no speed.
+var TRAIL_MS = 100
+function trailed(trail, now, y) {
+  return trail.filter(function(p) { return now - p.t <= TRAIL_MS }).concat([{ t: now, y: y }])
+}
+
+// px/s, up negative.
+function speed(trail, now) {
+  var last = trail.filter(function(p) { return now - p.t <= TRAIL_MS })
+  if (last.length < 2) return 0
+  var a = last[0], b = last[last.length - 1]
+  return b.t > a.t ? (b.y - a.y) * 1000 / (b.t - a.t) : 0
+}
+
+// Whether a card let go at this height closes: flicked up (however short,
+// past a tap's tremble), or carried a quarter of its height and not on its
+// way back down.
+function closes(lift, speed, height) {
+  if (speed > 300) return false
+  return lift < -height * 0.25 || (lift < -20 && speed < -500)
+}
+
 if (typeof module !== "undefined") {
-  module.exports = { entryFor: entryFor, appName: appName, webAppKey: webAppKey, webAppUrl: webAppUrl }
+  module.exports = { trailed: trailed, speed: speed, closes: closes, entryFor: entryFor, appName: appName, webAppKey: webAppKey, webAppUrl: webAppUrl }
 }

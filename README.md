@@ -17,7 +17,7 @@ run on a real Mi 10T Pro since 24 December 2026.
 
 ## Where it stands
 
-**24 of 33 parts work** on the phone; the others say what is missing. Each row
+**25 of 33 parts work** on the phone; the others say what is missing. Each row
 links to the notes behind it. Parts with a command in the last column ship
 switched off: run it as root, one per boot, so a fault points at one thing.
 
@@ -35,12 +35,12 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Bluetooth | ✅ Works | Low Energy, aptX HD sound and headset calls' LC3-SWB, mSBC and CVSD, measured against a computer; not yet with real headphones ([notes](device/apollo/NOTES.md#bluetooth-on-the-phone-2026-12-25)) | |
 | Battery | ✅ Works | Level, a charge limit in Settings; set to power off cleanly at 3 % (not reached yet) ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
 | Charging | ✅ Works | About 1 A at 5 V, under the battery's limit and stopping by itself at the charge limit. Up to 0.7.0 it went past the battery's limit ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
-| Fast charging | 🧪 Partly tested | Through the charge pump, with a USB-PD PPS charger. Run once, from 70 %: 2.4 A into the battery instead of 1.5 A, held at the battery's limit. The full 33 W needs an emptier battery and hasn't been tried; off until switched on ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | `apollo-fastcharge enable` |
+| Fast charging | 🟡 Partly tested | Through the charge pump, with a USB-PD PPS charger. Run once, from 70 %: 2.4 A into the battery instead of 1.5 A, held at the battery's limit. The full 33 W needs an emptier battery and hasn't been tried; off until switched on ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | `apollo-fastcharge enable` |
 | Vibration | ✅ Works | AW8697, for typing and alerts ([notes](device/apollo/NOTES.md#vibration)) | `apollo-vibration enable` |
 | Torch | ✅ Works | The quick settings tile ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-camera enable` |
 | Speakers, microphones | ✅ Works | Both speakers with the phone's own calibration, and the microphones, through PipeWire | |
 | Sensors | ✅ Works | Through the sensor DSP; auto-rotate ([notes](device/apollo/NOTES.md#sleep-on-the-phone-2026-12-24)) | `apollo-sensors enable` |
-| Automatic brightness | 🟡 To be tried | Off until switched on in Settings, Display. It reads the light sensors on the front and the back and learns from the slider ([notes](device/apollo/NOTES.md#automatic-brightness-2026-12-25)) | |
+| Automatic brightness | ✅ Works | Off until switched on in Settings, Display. It reads the light sensors on the front and the back and learns from the slider ([notes](device/apollo/NOTES.md#automatic-brightness-2026-12-25)) | |
 | Proximity in calls | 🟡 Partly | There is no chip: ultrasound in the audio DSP. The sensor reports on the phone; not yet tried at the ear in a call ([notes](device/apollo/NOTES.md#proximity-ultrasound-in-the-adsp)) | `apollo-proximity enable` |
 | Fingerprint | ✅ Works | The reader in the power key, with Xiaomi's own software in a small chroot; unlocks the lock screen. Saving a print writes to the storage chip's protected area for good, so it asks first ([notes](device/apollo/NOTES.md#fingerprint-fpc-in-the-power-key-matched-in-the-secure-world)) | `apollo-fingerprint enable` |
 | Cameras | ✅ Works | Wide (autofocus), ultrawide, macro and front, processed on the GPU with colour from the stock tuning. The wide takes 27 MP photos, or 108 MP with a button; the lamp lights photos in the dark, and the chip encodes the video, 1080p at up to 60 fps or 4K at 30. They are below stock's ([notes](device/apollo/NOTES.md#cameras-four-sensors-through-camss)) | `apollo-camera enable` |

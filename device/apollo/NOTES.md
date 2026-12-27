@@ -1163,6 +1163,21 @@ internet over mobile data (no SIM was in), other makes of guest, 5 GHz.
 What made no difference with the old firmware: the sleep clock (0033), the
 band, Bluetooth off, power saving on either side, and Xiaomi's antenna file.
 
+## NFC on the phone (2026-12-27)
+
+The SN100U works with mainline's `nxp-nci` as it is: `nfctool -d nfc0 -1`, then
+`nfctool -d nfc0 -p Initiator` with a contactless bank card on the back, beside
+the cameras: "Targets found", ISO-DEP over NFC-A, again and again. The chip still
+has the antenna settings Android stored in it, so nothing of
+`libnfc-nxp_RF.conf` has to be written. NXP's own activation command (2F 02),
+which Xiaomi's software sends and the driver doesn't, makes no difference to
+finding a card. The first tries found nothing: the phone was in its case then and
+the card's place unsure, so begin with the case off.
+
+Patch 0045: the driver locked up for good when it was unbound or unloaded with
+the device up, and the next restart hung at "Rebooting." (hold the power button).
+Until the image has it, `nfctool -d nfc0 -0` before `apollo-nfc disable`.
+
 ## Keyboard with swipe typing (2026-12-26)
 
 The image installs `packages/squeekboard`: squeekboard 1.43.1 with swipe

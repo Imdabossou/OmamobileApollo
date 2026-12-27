@@ -1,0 +1,758 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:40:55 +0000
+Subject: [PATCH 1/2] Find the cameras built into phones and recent laptops,
+ through PipeWire
+
+Qt's FFmpeg backend lists V4L2 cameras alone. Bare sensors behind libcamera
+(phones, tablets, laptops with Intel's IPU6 and later) are offered by PipeWire
+only, so there Monologue said to connect a camera.
+
+They are listed after Qt's own. The picture is turned upright, taken at up to
+1080p, and a size smaller for the next take when the encoder fell behind.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CMakeLists.txt          |   3 +-
+ src/backend.cpp         |  51 ++++--
+ src/backend.h           |   6 +-
+ src/pipewirecamera.cpp  | 368 ++++++++++++++++++++++++++++++++++++++++
+ src/pipewirecamera.h    |  64 +++++++
+ src/writer.cpp          |   2 +-
+ src/writer.h            |   2 +
+ tests/backend_tests.cpp |  38 +++++
+ 8 files changed, 518 insertions(+), 16 deletions(-)
+ create mode 100644 src/pipewirecamera.cpp
+ create mode 100644 src/pipewirecamera.h
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 09d56f3..06fc086 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -12,6 +12,7 @@ endif()
+ find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Multimedia DBus Concurrent Test)
+ find_package(PkgConfig REQUIRED)
+ pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
++pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3)
+ pkg_check_modules(TURBOJPEG REQUIRED IMPORTED_TARGET libturbojpeg)
+ 
+ # Everything but main.cpp, shared by the app and the tests, so each source
+@@ -22,7 +23,7 @@ add_library(monologue_core STATIC ${monologue_sources})
+ target_include_directories(monologue_core PUBLIC src)
+ target_link_libraries(monologue_core PUBLIC
+   Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia Qt6::DBus Qt6::Concurrent
+-  PkgConfig::PULSE PkgConfig::TURBOJPEG)
++  PkgConfig::PULSE PkgConfig::PIPEWIRE PkgConfig::TURBOJPEG)
+ target_compile_options(monologue_core PUBLIC -Wall -Wextra)
+ 
+ add_executable(monologue src/main.cpp src/resources.qrc)
+diff --git a/src/backend.cpp b/src/backend.cpp
+index 8287655..3a73e85 100644
+--- a/src/backend.cpp
++++ b/src/backend.cpp
+@@ -34,6 +34,12 @@ Backend::Backend(FilePicker *picker, bool activateHardware, QObject *parent)
+     if(m_activateHardware) {
+         connect(&m_devices,&QMediaDevices::videoInputsChanged,this,&Backend::refreshDevices);
+         connect(&m_devices,&QMediaDevices::audioInputsChanged,this,&Backend::refreshDevices);
++        m_pipewire=new PipewireCamera(this);
++        connect(m_pipewire,&PipewireCamera::devicesChanged,this,&Backend::refreshDevices);
++        connect(m_pipewire,&PipewireCamera::frame,this,&Backend::receiveVideo);
++        connect(m_pipewire,&PipewireCamera::failed,this,[this](const QString &error) {
++            if(m_pipewire->active()) sourceFailed(tr("Camera: %1").arg(error));
++        });
+     }
+     connect(m_picker,&FilePicker::selected,this,&Backend::saveTo);
+     connect(m_picker,&FilePicker::closed,this,[this] { m_dialogOpen=false; emit changed(); });
+@@ -86,7 +92,7 @@ void Backend::retranslate() {
+     emit meterChanged();
+ }
+ QString Backend::describeFormat() const {
+-    return tr("%1 × %2 · up to %3 fps").arg(m_cameraFormat.resolution().width()).arg(m_cameraFormat.resolution().height()).arg(m_fps,0,'f',m_fps==int(m_fps)?0:2);
++    return tr("%1 × %2 · up to %3 fps").arg(m_cameraSize.width()).arg(m_cameraSize.height()).arg(m_fps,0,'f',m_fps==int(m_fps)?0:2);
+ }
+ std::pair<bool,bool> Backend::listDevices() {
+     // Infrared sensors (for face login) appear as greyscale-only cameras; they can't record a usable take.
+@@ -98,11 +104,14 @@ std::pair<bool,bool> Backend::listDevices() {
+         })) continue;
+         cameras.append(d);
+     }
++    const auto pipewire=m_pipewire ? m_pipewire->devices() : QList<PipewireCamera::Device>();
+     const auto microphones=QMediaDevices::audioInputs();
+     // Mid-take, a missing source has to stop the recording rather than be replaced.
+     if (!m_writer) {
+         auto ids=[](const auto &devices) { QStringList result; for(const auto &d:devices) result<<deviceId(d.id()); return result; };
+-        m_cameraId=media::chooseSource(ids(cameras),deviceId(QMediaDevices::defaultVideoInput().id()),m_cameraId);
++        auto cameraIds=ids(cameras);
++        for(const auto &d:pipewire) cameraIds<<deviceId(d.id);
++        m_cameraId=media::chooseSource(cameraIds,deviceId(QMediaDevices::defaultVideoInput().id()),m_cameraId);
+         if (m_audioId!="none") m_audioId=media::chooseSource(ids(microphones),deviceId(QMediaDevices::defaultAudioInput().id()),m_audioId);
+     }
+     auto label=[](const auto &device,const auto &all) {
+@@ -112,6 +121,7 @@ std::pair<bool,bool> Backend::listDevices() {
+     };
+     m_cameras.clear(); m_microphones.clear();
+     for(const auto &d:cameras) m_cameras.append(QVariantMap{{"id",deviceId(d.id())},{"label",label(d,cameras)}});
++    for(const auto &d:pipewire) m_cameras.append(QVariantMap{{"id",deviceId(d.id)},{"label",d.description}});
+     for(const auto &d:microphones) m_microphones.append(QVariantMap{{"id",deviceId(d.id())},{"label",label(d,microphones)}});
+     m_microphones.append(QVariantMap{{"id","none"},{"label",tr("No audio")}});
+     const bool cameraMissing=indexOf(m_cameras,m_cameraId)<0;
+@@ -123,6 +133,7 @@ std::pair<bool,bool> Backend::listDevices() {
+ }
+ void Backend::releaseSources(bool keepPicture) {
+     if(m_camera) { m_camera->disconnect(this); m_camera->stop(); m_capture.setCamera(nullptr); delete m_camera; m_camera=nullptr; }
++    if(m_pipewire) m_pipewire->stop();
+     if(m_audio) { m_audio->disconnect(this); m_audio->stop(); delete m_audio; m_audio=nullptr; }
+     m_cameraHealthy=false; m_audioHealthy=false;
+     m_videoOrigin=-1; m_audioCapturedUntil=-1; m_videoCapturedUntil=-1;
+@@ -139,15 +150,25 @@ void Backend::activateSources() {
+     for(const auto &d:QMediaDevices::videoInputs()) if(deviceId(d.id())==m_cameraId) selectedCamera=d;
+     QAudioDevice selectedAudio;
+     for(const auto &d:QMediaDevices::audioInputs()) if(deviceId(d.id())==m_audioId) selectedAudio=d;
+-    if(selectedCamera.isNull()) { m_state="unavailable"; m_message=tr("Connect a camera or choose an available video source."); }
++    QByteArray selectedPipewire;
++    if(m_pipewire) for(const auto &d:m_pipewire->devices()) if(deviceId(d.id)==m_cameraId) selectedPipewire=d.id;
++    if(!selectedPipewire.isEmpty()) {
++        if(m_pipewire->start(selectedPipewire,m_lines)) {
++            m_cameraSize=m_pipewire->resolution();
++            m_fps=30;
++            m_formatLabel=describeFormat();
++        } else { m_state="unavailable"; m_message=tr("Camera: %1").arg(tr("The camera could not be opened.")); }
++    }
++    else if(selectedCamera.isNull()) { m_state="unavailable"; m_message=tr("Connect a camera or choose an available video source."); }
+     else {
+-        m_cameraFormat=media::bestCameraFormat(selectedCamera);
+-        if(m_cameraFormat.isNull()) { m_state="unavailable"; m_message=tr("This camera advertises no supported video formats."); }
++        const auto format=media::bestCameraFormat(selectedCamera);
++        if(format.isNull()) { m_state="unavailable"; m_message=tr("This camera advertises no supported video formats."); }
+         else {
+-            m_fps=media::targetFps(m_cameraFormat.minFrameRate(),m_cameraFormat.maxFrameRate());
++            m_fps=media::targetFps(format.minFrameRate(),format.maxFrameRate());
++            m_cameraSize=format.resolution();
+             m_formatLabel=describeFormat();
+             m_camera=new QCamera(selectedCamera,this);
+-            m_camera->setCameraFormat(m_cameraFormat);
++            m_camera->setCameraFormat(format);
+             m_capture.setCamera(m_camera);
+             connect(m_camera,&QCamera::errorOccurred,this,[this,camera=QPointer<QCamera>(m_camera)](auto,const QString &error) {
+                 if(camera && camera==m_camera) sourceFailed(tr("Camera: %1").arg(error));
+@@ -178,21 +199,21 @@ void Backend::updateReady() {
+     }
+ }
+ void Backend::receiveVideo(QVideoFrame frame) {
+-    if(!m_camera || !frame.isValid()) return;
++    if(!cameraActive() || !frame.isValid()) return;
+     // uvcvideo flags a frame the camera cut short, but Qt passes it on regardless,
+     // and it decodes as a coloured grid. Skip it, and the recording holds the frame
+     // before. A camera that sends nothing else still times out as stalled.
+     if(!media::completeFrame(frame)) return;
+     // Qt maps V4L2's sRGB colorspace to BT.601 and ignores the YCbCr encoding the
+     // driver reports, so HDMI capture cards sending BT.709 decode with skewed colors.
+-    if(!m_cameraHealthy) m_colorSpace=media::cameraColorSpace(m_camera->cameraDevice().id());
++    if(!m_cameraHealthy) m_colorSpace=m_camera ? media::cameraColorSpace(m_camera->cameraDevice().id()) : QVideoFrameFormat::ColorSpace_Undefined;
+     if(frame.surfaceFormat().colorSpace()==QVideoFrameFormat::ColorSpace_BT601 &&
+        m_colorSpace!=QVideoFrameFormat::ColorSpace_Undefined && m_colorSpace!=QVideoFrameFormat::ColorSpace_BT601) {
+         auto format=frame.surfaceFormat(); format.setColorSpace(m_colorSpace);
+         frame=media::withFormat(frame,format);
+     }
+     m_lastVideoAt=now();
+-    if(frame.size()!=m_cameraFormat.resolution()) {
++    if(frame.size()!=m_cameraSize) {
+         sourceFailed(tr("The camera did not provide its maximum resolution. Choose another source or Retry.")); return;
+     }
+     m_lastFrame=frame;
+@@ -201,7 +222,7 @@ void Backend::receiveVideo(QVideoFrame frame) {
+     if(!m_cameraHealthy) {
+         m_cameraHealthy=true;
+         m_settings.setValue("camera/id",m_cameraId);
+-        m_settings.setValue("camera/label",m_camera->cameraDevice().description());
++        m_settings.setValue("camera/label",m_camera ? m_camera->cameraDevice().description() : m_pipewire->description());
+         updateReady();
+     }
+     qint64 captureTime=m_lastVideoAt;
+@@ -256,7 +277,7 @@ void Backend::tick() {
+         if(duration!=m_duration) { m_duration=duration; emit changed(); }
+     }
+     if((m_state=="starting" || m_state=="ready" || m_state=="recording" || m_state=="paused") && time-m_activatedAt>5000000) {
+-        if(m_camera && time-m_lastVideoAt>3000000) sourceFailed(tr("The camera stopped delivering video. Check the connection, then Retry."));
++        if(cameraActive() && time-m_lastVideoAt>3000000) sourceFailed(tr("The camera stopped delivering video. Check the connection, then Retry."));
+         else if(audioEnabled() && m_audio && time-m_lastAudioAt>3000000) sourceFailed(tr("The microphone stopped delivering audio. Check the connection, then Retry."));
+     }
+ }
+@@ -310,6 +331,10 @@ void Backend::startTake() {
+     readAudio();
+     m_writer=new Writer(this);
+     connect(m_writer,&Writer::finished,this,&Backend::writerFinished,Qt::QueuedConnection);
++    // The next take has a chance: a smaller picture, where the camera's sizes are known to work.
++    connect(m_writer,&Writer::tooSlow,this,[this] {
++        if(m_pipewire && m_pipewire->active()) m_lines=PipewireCamera::fewerLines(m_lines);
++    });
+     connect(m_writer,&Writer::failed,this,[this](const QString &error) { m_interruption=error; m_message=error; m_state="finalizing"; emit changed(); });
+     m_state="recording"; m_message.clear();
+     const auto start=now();
+@@ -363,7 +388,7 @@ void Backend::probeClip(const QString &path,bool currentTake) {
+     connect(watcher,&QFutureWatcher<media::Probe>::finished,this,[this,watcher,path,currentTake] {
+         const auto result=watcher->result(); watcher->deleteLater(); m_probing=false;
+         if(m_discardAfter) { m_discardAfter=false; deleteTake(); emit safeToClose(); return; }
+-        const bool correct=currentTake ? result.size==m_cameraFormat.resolution() && result.audio==audioEnabled() : true;
++        const bool correct=currentTake ? result.size==m_cameraSize && result.audio==audioEnabled() : true;
+         if(result.ok && correct) {
+             m_clipPath=path; m_clipFileName=QFileInfo(path).fileName(); m_duration=result.duration;
+             m_state="finished"; m_message=m_interruption; m_clipAudio=result.audio;
+diff --git a/src/backend.h b/src/backend.h
+index aaf6af3..bd74f00 100644
+--- a/src/backend.h
++++ b/src/backend.h
+@@ -4,6 +4,7 @@
+ #include <QMediaCaptureSession>
+ #include <QCamera>
+ #include "audiocapture.h"
++#include "pipewirecamera.h"
+ #include <QVideoSink>
+ #include <QElapsedTimer>
+ #include <QSettings>
+@@ -143,15 +144,18 @@ private:
+     bool lockTake(const QString &directory);
+     void deleteTake();
+     void updateReady();
++    bool cameraActive() const { return m_camera || (m_pipewire && m_pipewire->active()); }
+     QMediaDevices m_devices;
+     QMediaCaptureSession m_capture;
+     QVideoSink m_sink;
+     QPointer<QVideoSink> m_preview;
+     QCamera *m_camera = nullptr;
++    PipewireCamera *m_pipewire = nullptr;
+     AudioCapture *m_audio = nullptr;
+     QAudioFormat m_audioFormat;
+     QVideoFrame m_lastFrame;
+-    QCameraFormat m_cameraFormat;
++    QSize m_cameraSize;
++    int m_lines = 1080; // For PipeWire cameras: fewer once a take was too much for the encoder.
+     QVideoFrameFormat::ColorSpace m_colorSpace = QVideoFrameFormat::ColorSpace_Undefined;
+     QElapsedTimer m_wall;
+     QTimer m_tick;
+diff --git a/src/pipewirecamera.cpp b/src/pipewirecamera.cpp
+new file mode 100644
+index 0000000..8bcf73c
+--- /dev/null
++++ b/src/pipewirecamera.cpp
+@@ -0,0 +1,368 @@
++#include "pipewirecamera.h"
++#include <QElapsedTimer>
++#include <QPointer>
++#include <QSocketNotifier>
++#include <QTimer>
++#include <algorithm>
++#include <cerrno>
++#include <cstring>
++#include <vector>
++#include <pipewire/pipewire.h>
++#include <spa/param/format-utils.h>
++#include <spa/param/video/format-utils.h>
++#include <spa/pod/builder.h>
++
++namespace {
++QVideoFrameFormat::PixelFormat pixelFormat(quint32 spa) {
++    switch (spa) {
++    case SPA_VIDEO_FORMAT_RGBx: return QVideoFrameFormat::Format_RGBX8888;
++    case SPA_VIDEO_FORMAT_BGRx: return QVideoFrameFormat::Format_BGRX8888;
++    // A camera's picture is opaque whatever its fourth byte holds.
++    case SPA_VIDEO_FORMAT_RGBA: return QVideoFrameFormat::Format_RGBX8888;
++    case SPA_VIDEO_FORMAT_BGRA: return QVideoFrameFormat::Format_BGRX8888;
++    case SPA_VIDEO_FORMAT_NV12: return QVideoFrameFormat::Format_NV12;
++    default: return QVideoFrameFormat::Format_Invalid;
++    }
++}
++}
++
++struct PipewireCamera::Private {
++    struct Node {
++        Private *owner;
++        quint32 id;
++        QByteArray name;
++        QString description, nick;
++        int rotation = 0;
++        bool external = false;
++        QList<Format> formats;
++        pw_node *proxy = nullptr;
++        spa_hook listener{};
++    };
++    PipewireCamera *q;
++    pw_loop *loop = nullptr;
++    pw_context *context = nullptr;
++    pw_core *core = nullptr;
++    pw_registry *registry = nullptr;
++    pw_stream *stream = nullptr;
++    spa_hook coreListener{}, registryListener{}, streamListener{};
++    QSocketNotifier *notifier = nullptr;
++    std::vector<std::unique_ptr<Node>> nodes;
++    int synced = -1;
++    bool entered = false, settled = false;
++    // The camera in use
++    QByteArray name;
++    QString label;
++    int rotation = 0;
++    Format format;
++    spa_video_info_raw negotiated{};
++    bool usable = false;
++
++    void connectDesktop();
++    void disconnectDesktop();
++    bool waitForReply();
++    void addNode(quint32 id, const spa_dict *props);
++    void removeNode(quint32 id);
++    void process();
++    void later(void (PipewireCamera::*signal)());
++    void fail(const QString &message);
++};
++
++void PipewireCamera::Private::later(void (PipewireCamera::*signal)()) {
++    // Receivers may stop the stream or drop a node, which PipeWire doesn't allow inside its own callbacks.
++    QMetaObject::invokeMethod(q, [q = q, signal] { emit (q->*signal)(); }, Qt::QueuedConnection);
++}
++void PipewireCamera::Private::fail(const QString &message) {
++    QMetaObject::invokeMethod(q, [q = q, message] { emit q->failed(message); }, Qt::QueuedConnection);
++}
++
++void PipewireCamera::Private::connectDesktop() {
++    static const pw_registry_events registryEvents = [] {
++        pw_registry_events e{};
++        e.version = PW_VERSION_REGISTRY_EVENTS;
++        e.global = [](void *data, uint32_t id, uint32_t, const char *type, uint32_t, const spa_dict *props) {
++            if (props && spa_streq(type, PW_TYPE_INTERFACE_Node)) static_cast<Private *>(data)->addNode(id, props);
++        };
++        e.global_remove = [](void *data, uint32_t id) { static_cast<Private *>(data)->removeNode(id); };
++        return e;
++    }();
++    static const pw_core_events coreEvents = [] {
++        pw_core_events e{};
++        e.version = PW_VERSION_CORE_EVENTS;
++        e.done = [](void *data, uint32_t id, int sequence) {
++            if (id == PW_ID_CORE) static_cast<Private *>(data)->synced = sequence;
++        };
++        e.error = [](void *data, uint32_t id, int, int result, const char *) {
++            auto *self = static_cast<Private *>(data);
++            if (id != PW_ID_CORE || result != -EPIPE) return;
++            // The desktop's media server restarted. Its cameras are gone until it is back.
++            QMetaObject::invokeMethod(self->q, [self] {
++                const bool active = self->stream;
++                self->disconnectDesktop();
++                emit self->q->devicesChanged();
++                if (active) emit self->q->failed(PipewireCamera::tr("The desktop's media server disconnected."));
++                QTimer::singleShot(2000, self->q, [self] {
++                    if (!self->core) { self->connectDesktop(); emit self->q->devicesChanged(); }
++                });
++            }, Qt::QueuedConnection);
++        };
++        return e;
++    }();
++    settled = false;
++    loop = pw_loop_new(nullptr);
++    if (!loop) return;
++    context = pw_context_new(loop, nullptr, 0);
++    core = context ? pw_context_connect(context, nullptr, 0) : nullptr;
++    // No PipeWire on this desktop: Qt's own cameras are all there is.
++    if (!core) { disconnectDesktop(); return; }
++    pw_core_add_listener(core, &coreListener, &coreEvents, this);
++    registry = pw_core_get_registry(core, PW_VERSION_REGISTRY, 0);
++    pw_registry_add_listener(registry, &registryListener, &registryEvents, this);
++    // First the cameras, then their formats.
++    if (!waitForReply() || !waitForReply()) { disconnectDesktop(); return; }
++    settled = true;
++    notifier = new QSocketNotifier(pw_loop_get_fd(loop), QSocketNotifier::Read, q);
++    QObject::connect(notifier, &QSocketNotifier::activated, q, [this] {
++        pw_loop_enter(loop);
++        pw_loop_iterate(loop, 0);
++        pw_loop_leave(loop);
++    });
++}
++bool PipewireCamera::Private::waitForReply() {
++    const int wanted = pw_core_sync(core, PW_ID_CORE, 0);
++    QElapsedTimer time;
++    time.start();
++    pw_loop_enter(loop);
++    while (synced != wanted && time.elapsed() < 1000)
++        if (pw_loop_iterate(loop, 100) < 0 && errno != EINTR) break;
++    pw_loop_leave(loop);
++    return synced == wanted;
++}
++void PipewireCamera::Private::disconnectDesktop() {
++    q->stop();
++    // Not in the notifier's own signal
++    if (notifier) { notifier->setEnabled(false); notifier->deleteLater(); notifier = nullptr; }
++    for (auto &node : nodes) {
++        spa_hook_remove(&node->listener);
++        pw_proxy_destroy(reinterpret_cast<pw_proxy *>(node->proxy));
++    }
++    nodes.clear();
++    if (registry) { spa_hook_remove(&registryListener); pw_proxy_destroy(reinterpret_cast<pw_proxy *>(registry)); registry = nullptr; }
++    if (core) { spa_hook_remove(&coreListener); pw_core_disconnect(core); core = nullptr; }
++    if (context) { pw_context_destroy(context); context = nullptr; }
++    if (loop) { pw_loop_destroy(loop); loop = nullptr; }
++}
++
++void PipewireCamera::Private::addNode(quint32 id, const spa_dict *props) {
++    const auto value = [props](const char *key) { return QByteArray(spa_dict_lookup(props, key)); };
++    if (value(PW_KEY_MEDIA_CLASS) != "Video/Source") return;
++    static const pw_node_events nodeEvents = [] {
++        pw_node_events e{};
++        e.version = PW_VERSION_NODE_EVENTS;
++        e.info = [](void *data, const pw_node_info *info) {
++            auto *node = static_cast<Node *>(data);
++            if (!info->props || !(info->change_mask & PW_NODE_CHANGE_MASK_PROPS)) return;
++            const auto value = [info](const char *key) { return QByteArray(spa_dict_lookup(info->props, key)); };
++            node->rotation = ((value("api.libcamera.rotation").toInt() % 360) + 360) % 360;
++            node->external = value("api.libcamera.location") == "external";
++            node->nick = QString::fromUtf8(value(PW_KEY_NODE_NICK));
++            node->description = QString::fromUtf8(value(PW_KEY_NODE_DESCRIPTION));
++        };
++        e.param = [](void *data, int, uint32_t id, uint32_t, uint32_t, const spa_pod *param) {
++            uint32_t type = 0, subtype = 0, format = 0;
++            if (id != SPA_PARAM_EnumFormat || !param || spa_format_parse(param, &type, &subtype) < 0 ||
++                type != SPA_MEDIA_TYPE_video || subtype != SPA_MEDIA_SUBTYPE_raw) return;
++            // Either may be a choice, whose first value is the preferred one.
++            spa_rectangle size{};
++            const auto *formats = spa_pod_find_prop(param, nullptr, SPA_FORMAT_VIDEO_format);
++            const auto *sizes = spa_pod_find_prop(param, nullptr, SPA_FORMAT_VIDEO_size);
++            if (!formats || !sizes) return;
++            uint32_t formatCount = 0, sizeCount = 0, choice = 0;
++            const auto *format0 = spa_pod_get_values(&formats->value, &formatCount, &choice);
++            const auto *size0 = spa_pod_get_values(&sizes->value, &sizeCount, &choice);
++            if (!formatCount || !sizeCount || spa_pod_get_id(format0, &format) < 0 || spa_pod_get_rectangle(size0, &size) < 0) return;
++            static_cast<Node *>(data)->formats.append({format, QSize(int(size.width), int(size.height))});
++        };
++        return e;
++    }();
++    // V4L2 cameras are Qt's. The registry need not name the API, but the session manager's name for the node tells.
++    const auto api = value(PW_KEY_DEVICE_API);
++    if (api.isEmpty() ? !value(PW_KEY_NODE_NAME).startsWith("libcamera_input.") : api != "libcamera") return;
++    auto node = std::make_unique<Node>();
++    node->owner = this;
++    node->id = id;
++    node->name = value(PW_KEY_NODE_NAME);
++    node->description = QString::fromUtf8(value(PW_KEY_NODE_DESCRIPTION));
++    node->proxy = static_cast<pw_node *>(pw_registry_bind(registry, id, PW_TYPE_INTERFACE_Node, PW_VERSION_NODE, 0));
++    if (!node->proxy) return;
++    pw_node_add_listener(node->proxy, &node->listener, &nodeEvents, node.get());
++    pw_node_enum_params(node->proxy, 0, SPA_PARAM_EnumFormat, 0, UINT32_MAX, nullptr);
++    nodes.push_back(std::move(node));
++    // Its formats arrive in the meantime.
++    if (settled) QTimer::singleShot(200, q, [q = q] { emit q->devicesChanged(); });
++}
++void PipewireCamera::Private::removeNode(quint32 id) {
++    const auto found = std::find_if(nodes.begin(), nodes.end(), [id](const auto &node) { return node->id == id; });
++    if (found == nodes.end()) return;
++    spa_hook_remove(&(*found)->listener);
++    pw_proxy_destroy(reinterpret_cast<pw_proxy *>((*found)->proxy));
++    nodes.erase(found);
++    later(&PipewireCamera::devicesChanged);
++}
++
++PipewireCamera::PipewireCamera(QObject *parent) : QObject(parent), d(new Private{}) {
++    d->q = this;
++    pw_init(nullptr, nullptr);
++    d->connectDesktop();
++}
++PipewireCamera::~PipewireCamera() { d->disconnectDesktop(); }
++bool PipewireCamera::active() const { return d->stream; }
++QString PipewireCamera::description() const { return d->label; }
++QSize PipewireCamera::resolution() const { return d->rotation % 180 ? d->format.size.transposed() : d->format.size; }
++QList<PipewireCamera::Device> PipewireCamera::devices() const {
++    QList<Device> result;
++    for (const auto &node : d->nodes) {
++        // libcamera offers USB webcams too, which Qt has already.
++        if (node->external || bestFormat(node->formats).size.isEmpty()) continue;
++        // A phone has several cameras on its back, all with the same description.
++        const bool alone = std::count_if(d->nodes.begin(), d->nodes.end(), [&](const auto &other) { return other->description == node->description; }) == 1;
++        result.append({"pipewire:" + node->name, alone || node->nick.isEmpty() ? node->description : node->description + " · " + node->nick});
++    }
++    return result;
++}
++PipewireCamera::Format PipewireCamera::bestFormat(const QList<Format> &formats, int lines) {
++    // Portrait sensors count by their longer side, too.
++    const auto fits = [lines](QSize s) { return std::max(s.width(), s.height()) <= lines * 16 / 9 && std::min(s.width(), s.height()) <= lines; };
++    const auto area = [](QSize s) { return qint64(s.width()) * s.height(); };
++    Format best;
++    for (const auto &f : formats) {
++        if (f.size.isEmpty() || pixelFormat(f.spa) == QVideoFrameFormat::Format_Invalid) continue;
++        // Planes of an odd size would need rounding; no camera has one.
++        if (f.size.width() % 2 || f.size.height() % 2) continue;
++        if (best.size.isEmpty()) { best = f; continue; }
++        const bool ok = fits(f.size), bestOk = fits(best.size);
++        const bool better = ok != bestOk ? ok : ok ? area(f.size) > area(best.size) : area(f.size) < area(best.size);
++        // NV12 is what the encoder takes, and half the size.
++        if (better || (f.size == best.size && f.spa == SPA_VIDEO_FORMAT_NV12)) best = f;
++    }
++    return best;
++}
++
++bool PipewireCamera::start(const QByteArray &id, int lines) {
++    stop();
++    const auto found = std::find_if(d->nodes.begin(), d->nodes.end(), [&id](const auto &node) { return "pipewire:" + node->name == id; });
++    if (found == d->nodes.end()) return false;
++    const auto &node = **found;
++    d->format = bestFormat(node.formats, lines);
++    if (d->format.size.isEmpty()) return false;
++    d->name = node.name;
++    d->rotation = node.rotation % 90 ? 0 : node.rotation;
++    for (const auto &device : devices()) if (device.id == id) d->label = device.description;
++
++    static const pw_stream_events streamEvents = [] {
++        pw_stream_events e{};
++        e.version = PW_VERSION_STREAM_EVENTS;
++        e.state_changed = [](void *data, pw_stream_state, pw_stream_state state, const char *) {
++            if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED)
++                static_cast<Private *>(data)->fail(PipewireCamera::tr("The camera stopped or could not be opened."));
++        };
++        e.param_changed = [](void *data, uint32_t id, const spa_pod *param) {
++            auto *self = static_cast<Private *>(data);
++            if (id != SPA_PARAM_Format) return;
++            self->usable = false;
++            if (!param || spa_format_video_raw_parse(param, &self->negotiated) < 0) return;
++            const auto &size = self->negotiated.size;
++            self->usable = QSize(int(size.width), int(size.height)) == self->format.size && self->negotiated.format == self->format.spa;
++            uint8_t buffer[512];
++            spa_pod_builder builder;
++            spa_pod_builder_init(&builder, buffer, sizeof buffer);
++            const spa_pod *params[2];
++            params[0] = static_cast<const spa_pod *>(spa_pod_builder_add_object(&builder,
++                SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
++                SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int((1 << SPA_DATA_MemPtr) | (1 << SPA_DATA_MemFd))));
++            params[1] = static_cast<const spa_pod *>(spa_pod_builder_add_object(&builder,
++                SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,
++                SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Header),
++                SPA_PARAM_META_size, SPA_POD_Int(int(sizeof(spa_meta_header)))));
++            pw_stream_update_params(self->stream, params, 2);
++        };
++        e.process = [](void *data) { static_cast<Private *>(data)->process(); };
++        return e;
++    }();
++    d->stream = pw_stream_new(d->core, "Monologue", pw_properties_new(
++        PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, "Camera",
++        PW_KEY_TARGET_OBJECT, d->name.constData(), nullptr));
++    if (!d->stream) return false;
++    pw_stream_add_listener(d->stream, &d->streamListener, &streamEvents, d.get());
++    uint8_t buffer[512];
++    spa_pod_builder builder;
++    spa_pod_builder_init(&builder, buffer, sizeof buffer);
++    const spa_rectangle size{uint32_t(d->format.size.width()), uint32_t(d->format.size.height())};
++    const spa_pod *params[1];
++    params[0] = static_cast<const spa_pod *>(spa_pod_builder_add_object(&builder,
++        SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
++        SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
++        SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
++        SPA_FORMAT_VIDEO_format, SPA_POD_Id(d->format.spa),
++        SPA_FORMAT_VIDEO_size, SPA_POD_Rectangle(&size)));
++    const auto flags = pw_stream_flags(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_DONT_RECONNECT);
++    if (pw_stream_connect(d->stream, PW_DIRECTION_INPUT, PW_ID_ANY, flags, params, 1) < 0) { stop(); return false; }
++    return true;
++}
++void PipewireCamera::stop() {
++    if (!d->stream) return;
++    spa_hook_remove(&d->streamListener);
++    pw_stream_destroy(d->stream);
++    d->stream = nullptr;
++    d->usable = false;
++}
++
++void PipewireCamera::Private::process() {
++    // Only the newest: an event loop that fell behind would never catch up.
++    pw_buffer *buffer = nullptr;
++    while (auto *next = pw_stream_dequeue_buffer(stream)) {
++        if (buffer) pw_stream_queue_buffer(stream, buffer);
++        buffer = next;
++    }
++    if (!buffer) return;
++    const auto *spa = buffer->buffer;
++    const auto *header = static_cast<const spa_meta_header *>(spa_buffer_find_meta_data(spa, SPA_META_Header, sizeof(spa_meta_header)));
++    const QSize size = format.size;
++    const bool planar = format.spa == SPA_VIDEO_FORMAT_NV12;
++    const int bytes = planar ? 1 : 4;
++
++    struct Plane { const uchar *data; qsizetype stride; };
++    // Whether `rows` rows of `row` bytes are inside this block of memory
++    const auto plane = [spa](uint32_t index, qsizetype skip, qsizetype row, qsizetype rows) -> Plane {
++        if (index >= spa->n_datas) return {nullptr, 0};
++        const auto &data = spa->datas[index];
++        if (!data.data || !data.chunk || (data.chunk->flags & SPA_CHUNK_FLAG_CORRUPTED)) return {nullptr, 0};
++        const qsizetype stride = data.chunk->stride > 0 ? data.chunk->stride : row;
++        const qsizetype offset = qsizetype(data.chunk->offset) + skip * stride;
++        if (stride < row || offset + stride * (rows - 1) + row > qsizetype(data.maxsize)) return {nullptr, 0};
++        return {static_cast<const uchar *>(data.data) + offset, stride};
++    };
++    const bool corrupted = header && (header->flags & SPA_META_HEADER_FLAG_CORRUPTED);
++    const Plane first = plane(0, 0, qsizetype(size.width()) * bytes, size.height());
++    Plane second{};
++    if (planar) second = spa->n_datas > 1 ? plane(1, 0, size.width(), size.height() / 2)
++                                          : plane(0, size.height(), size.width(), size.height() / 2);
++    QVideoFrame result;
++    if (usable && !corrupted && first.data && (!planar || second.data) && spa->datas[0].chunk->size > 0) {
++        QVideoFrameFormat target(q->resolution(), pixelFormat(format.spa));
++        if (planar) target.setColorSpace(negotiated.color_matrix == SPA_VIDEO_COLOR_MATRIX_BT709 ? QVideoFrameFormat::ColorSpace_BT709
++                                                                                                 : QVideoFrameFormat::ColorSpace_BT601);
++        target.setColorRange(!planar || negotiated.color_range == SPA_VIDEO_COLOR_RANGE_0_255 ? QVideoFrameFormat::ColorRange_Full
++                                                                                              : QVideoFrameFormat::ColorRange_Video);
++        result = QVideoFrame(target);
++        if (result.map(QVideoFrame::WriteOnly)) {
++            if (planar) {
++                turn<quint8>(first.data, first.stride, size, result.bits(0), result.bytesPerLine(0), rotation);
++                turn<quint16>(second.data, second.stride, size / 2, result.bits(1), result.bytesPerLine(1), rotation);
++            } else turn<quint32>(first.data, first.stride, size, result.bits(0), result.bytesPerLine(0), rotation);
++            result.unmap();
++            if (header && header->pts > 0) result.setStartTime(header->pts / 1000);
++        } else result = QVideoFrame();
++    }
++    pw_stream_queue_buffer(stream, buffer);
++    if (result.isValid()) emit q->frame(result);
++}
+diff --git a/src/pipewirecamera.h b/src/pipewirecamera.h
+new file mode 100644
+index 0000000..167254f
+--- /dev/null
++++ b/src/pipewirecamera.h
+@@ -0,0 +1,64 @@
++#pragma once
++#include <QList>
++#include <QObject>
++#include <QSize>
++#include <QVideoFrame>
++#include <memory>
++
++// Qt's FFmpeg backend finds cameras through V4L2 alone. The cameras built into
++// phones, tablets and recent laptops are bare sensors there: libcamera has to
++// develop their picture, and the desktop offers the result through PipeWire.
++// Lists those cameras and captures from one of them. Everything runs on the
++// caller's thread, from the event loop.
++class PipewireCamera : public QObject {
++    Q_OBJECT
++public:
++    struct Device { QByteArray id; QString description; };
++    struct Format { quint32 spa = 0; QSize size; };
++
++    explicit PipewireCamera(QObject *parent = nullptr);
++    ~PipewireCamera() override;
++    QList<Device> devices() const;
++    // `lines` is the shorter side of the largest picture wanted.
++    bool start(const QByteArray &id, int lines = 1080);
++    void stop();
++    bool active() const;
++    QString description() const;
++    // The size of the frames, upright.
++    QSize resolution() const;
++
++    // PipeWire doesn't say how fast each size runs, and a sensor's largest is a
++    // still size. So: the largest up to 1080p (or fewer lines), or else the smallest there is.
++    static Format bestFormat(const QList<Format> &formats, int lines = 1080);
++    // The next size down, or the same when there is none worth recording.
++    static int fewerLines(int lines) { return lines > 720 ? 720 : 480; }
++    // Copies one plane of pixels, turned counter-clockwise by 0, 90, 180 or 270.
++    template <typename Pixel>
++    static void turn(const uchar *from, qsizetype fromStride, QSize size, uchar *to, qsizetype toStride, int degrees);
++signals:
++    void devicesChanged();
++    void frame(const QVideoFrame &frame);
++    void failed(const QString &message);
++private:
++    struct Private;
++    std::unique_ptr<Private> d;
++};
++
++template <typename Pixel>
++void PipewireCamera::turn(const uchar *from, qsizetype fromStride, QSize size, uchar *to, qsizetype toStride, int degrees) {
++    const int width = size.width(), height = size.height();
++    // Squares that fit the cache: a quarter turn reads along rows and writes along columns.
++    constexpr int block = 32;
++    for (int top = 0; top < height; top += block)
++        for (int left = 0; left < width; left += block)
++            for (int y = top; y < std::min(top + block, height); ++y) {
++                const auto *row = reinterpret_cast<const Pixel *>(from + y * fromStride);
++                for (int x = left; x < std::min(left + block, width); ++x) {
++                    int toX = x, toY = y;
++                    if (degrees == 90) { toX = y; toY = width - 1 - x; }
++                    else if (degrees == 180) { toX = width - 1 - x; toY = height - 1 - y; }
++                    else if (degrees == 270) { toX = height - 1 - y; toY = x; }
++                    reinterpret_cast<Pixel *>(to + toY * toStride)[toX] = row[x];
++                }
++            }
++}
+diff --git a/src/writer.cpp b/src/writer.cpp
+index 7295cfc..d440980 100644
+--- a/src/writer.cpp
++++ b/src/writer.cpp
+@@ -349,7 +349,7 @@ void Writer::videoAt(QVideoFrame frame, qint64 position, bool fromCamera) {
+     frame.setStreamFrameRate(m_fps);
+     m_lastVideo = timestamp;
+     // Bounded native-frame references; never build an unbounded 4K frame queue.
+-    if (m_frames.size() >= 6) { fail(tr("Video encoding cannot keep up at this camera's maximum resolution, so the take was stopped.")); return; }
++    if (m_frames.size() >= 6) { emit tooSlow(); fail(tr("Video encoding cannot keep up at this camera's maximum resolution, so the take was stopped.")); return; }
+     m_frames.enqueue(frame);
+     drain();
+ }
+diff --git a/src/writer.h b/src/writer.h
+index 8475033..4eb36b9 100644
+--- a/src/writer.h
++++ b/src/writer.h
+@@ -50,6 +50,8 @@ public:
+     static bool supported(bool audio);
+ signals:
+     void finished();
++    // Emitted before failed(): this machine can't encode so large a picture in time.
++    void tooSlow();
+     void failed(const QString &message);
+ private:
+     void drain();
+diff --git a/tests/backend_tests.cpp b/tests/backend_tests.cpp
+index b947f6c..6861fc0 100644
+--- a/tests/backend_tests.cpp
++++ b/tests/backend_tests.cpp
+@@ -16,6 +16,8 @@
+ #include <QAbstractVideoBuffer>
+ #include <cmath>
+ #include <sys/stat.h>
++#include "pipewirecamera.h"
++#include <spa/param/video/raw.h>
+ #include "mediautils.h"
+ #include "theme.h"
+ #include "writer.h"
+@@ -102,6 +104,42 @@ private slots:
+         QCOMPARE(frame.startTime(),1234); QCOMPARE(frame.endTime(),5678);
+         QCOMPARE(frame.toImage().size(),QSize(4,4));
+     }
++    void pipewireFormats() {
++        const quint32 rgbx=SPA_VIDEO_FORMAT_RGBx, nv12=SPA_VIDEO_FORMAT_NV12, yuy2=SPA_VIDEO_FORMAT_YUY2;
++        using F=PipewireCamera::Format;
++        // The largest up to 1080p, not the still size above it, and not a format nothing here reads.
++        QCOMPARE(PipewireCamera::bestFormat({F{rgbx,{640,480}},F{rgbx,{1920,1080}},F{rgbx,{4096,3072}}}).size,QSize(1920,1080));
++        QCOMPARE(PipewireCamera::bestFormat({F{yuy2,{1920,1080}},F{rgbx,{1280,720}}}).size,QSize(1280,720));
++        QCOMPARE(PipewireCamera::bestFormat({F{rgbx,{1080,1920}},F{rgbx,{1280,720}}}).size,QSize(1080,1920));
++        QCOMPARE(PipewireCamera::bestFormat({F{rgbx,{4096,3072}},F{rgbx,{2592,1944}}}).size,QSize(2592,1944));
++        QCOMPARE(PipewireCamera::bestFormat({F{rgbx,{1280,720}},F{nv12,{1280,720}},F{rgbx,{1280,720}}}).spa,nv12);
++        QVERIFY(PipewireCamera::bestFormat({F{rgbx,{1279,720}}}).size.isEmpty());
++        QVERIFY(PipewireCamera::bestFormat({}).size.isEmpty());
++        // A machine that can't keep up with one size records the next, down to 480 lines.
++        const QList<F> sizes{F{rgbx,{640,480}},F{rgbx,{848,480}},F{rgbx,{1280,720}},F{rgbx,{1280,960}},F{rgbx,{1920,1080}}};
++        QCOMPARE(PipewireCamera::bestFormat(sizes,PipewireCamera::fewerLines(1080)).size,QSize(1280,720));
++        QCOMPARE(PipewireCamera::bestFormat(sizes,PipewireCamera::fewerLines(720)).size,QSize(848,480));
++        QCOMPARE(PipewireCamera::fewerLines(480),480);
++    }
++    void pipewireRotation() {
++        // 3 x 2 pixels and a byte of padding: 1 2 3 / 4 5 6
++        const uchar from[]{1,2,3,0,4,5,6,0};
++        auto turned=[&](int degrees) {
++            QByteArray to(6,0);
++            PipewireCamera::turn<quint8>(from,4,{3,2},reinterpret_cast<uchar*>(to.data()),degrees%180?2:3,degrees);
++            return to;
++        };
++        QCOMPARE(turned(0),QByteArray("\1\2\3\4\5\6"));
++        QCOMPARE(turned(90),QByteArray("\3\6\2\5\1\4")); // Counter-clockwise: the right edge ends up on top.
++        QCOMPARE(turned(180),QByteArray("\6\5\4\3\2\1"));
++        QCOMPARE(turned(270),QByteArray("\4\1\5\2\6\3"));
++        // Larger than the blocks it works in
++        QByteArray big(100*70,0); for(int i=0;i<big.size();++i) big[i]=char(i*7+i/100);
++        QByteArray there(big.size(),0), back(big.size(),0);
++        PipewireCamera::turn<quint8>(reinterpret_cast<const uchar*>(big.constData()),100,{100,70},reinterpret_cast<uchar*>(there.data()),70,90);
++        PipewireCamera::turn<quint8>(reinterpret_cast<const uchar*>(there.constData()),70,{70,100},reinterpret_cast<uchar*>(back.data()),100,270);
++        QCOMPARE(back,big);
++    }
+     void clockExcludesPauses() {
+         TakeClock c;
+         c.pause(500000); QCOMPARE(c.pausedAt(),qint64(-1));

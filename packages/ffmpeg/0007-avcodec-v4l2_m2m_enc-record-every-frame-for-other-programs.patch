@@ -1,0 +1,106 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] avcodec/v4l2_m2m_enc: every frame, and in other programs
+
+A packet held the encoder's own buffer until the program had written it, so
+a muxer that waits starved the encoder and the last frames were lost: copy
+the packet and give the buffer back at once. The header came as a packet
+without a picture: ask for it with the first frame. And say that the H.264
+and HEVC encoders take NV12: Qt leaves out an encoder that names no format,
+and recorded video on the processor.
+
+--- a/libavcodec/v4l2_buffers.c
++++ b/libavcodec/v4l2_buffers.c
+@@ -678,27 +678,44 @@ int ff_v4l2_buffer_buf_to_avframe(AVFrame *frame, V4L2Buffer *avbuf)
+ 
+ int ff_v4l2_buffer_buf_to_avpkt(AVPacket *pkt, V4L2Buffer *avbuf)
+ {
++    unsigned int size, offset;
+     int ret;
+ 
+     av_packet_unref(pkt);
+-    ret = v4l2_buf_to_bufref(avbuf, 0, &pkt->buf);
+-    if (ret)
+-        return ret;
+ 
+-    pkt->size = V4L2_TYPE_IS_MULTIPLANAR(avbuf->buf.type) ? avbuf->buf.m.planes[0].bytesused : avbuf->buf.bytesused;
+-    pkt->data = pkt->buf->data;
++    /* A copy, so that the buffer goes back to the encoder at once. The few
++     * there are can all be with a muxer that writes later than we encode, and
++     * without one the encoder waits, or drops the last frames when draining. */
++    size = V4L2_TYPE_IS_MULTIPLANAR(avbuf->buf.type) ? avbuf->buf.m.planes[0].bytesused : avbuf->buf.bytesused;
++    offset = V4L2_TYPE_IS_MULTIPLANAR(avbuf->buf.type) ? avbuf->planes[0].data_offset : 0;
++    if (offset > avbuf->plane_info[0].length || size > avbuf->plane_info[0].length - offset)
++        ret = AVERROR_EXTERNAL;
++    else
++        ret = av_new_packet(pkt, size);
++    if (ret >= 0) {
++        memcpy(pkt->data, (uint8_t *)avbuf->plane_info[0].mm_addr + offset, size);
+ 
+-    if (avbuf->buf.flags & V4L2_BUF_FLAG_KEYFRAME)
+-        pkt->flags |= AV_PKT_FLAG_KEY;
++        if (avbuf->buf.flags & V4L2_BUF_FLAG_KEYFRAME)
++            pkt->flags |= AV_PKT_FLAG_KEY;
+ 
+-    if (avbuf->buf.flags & V4L2_BUF_FLAG_ERROR) {
+-        av_log(logger(avbuf), AV_LOG_ERROR, "%s driver encode error\n", avbuf->context->name);
+-        pkt->flags |= AV_PKT_FLAG_CORRUPT;
++        if (avbuf->buf.flags & V4L2_BUF_FLAG_ERROR) {
++            av_log(logger(avbuf), AV_LOG_ERROR, "%s driver encode error\n", avbuf->context->name);
++            pkt->flags |= AV_PKT_FLAG_CORRUPT;
++        }
++
++        pkt->dts = pkt->pts = v4l2_get_pts(avbuf);
+     }
+ 
+-    pkt->dts = pkt->pts = v4l2_get_pts(avbuf);
++    /* the last buffer of a stream has nothing to come back for */
++    if (!avbuf->context->done) {
++        int err = ff_v4l2_buffer_enqueue(avbuf);
++        if (err < 0 && ret >= 0) {
++            av_packet_unref(pkt);
++            ret = err;
++        }
++    }
+ 
+-    return 0;
++    return ret;
+ }
+ 
+ int ff_v4l2_buffer_avpkt_to_buf(const AVPacket *pkt, V4L2Buffer *out)
+--- a/libavcodec/v4l2_m2m_enc.c
++++ b/libavcodec/v4l2_m2m_enc.c
+@@ -193,7 +193,8 @@ static int v4l2_prepare_encoder(V4L2m2mContext *s)
+         v4l2_set_timeperframe(s, avctx->framerate.den, avctx->framerate.num);
+ 
+     /* set ext ctrls */
+-    v4l2_set_ext_ctrl(s, MPEG_CID(HEADER_MODE), MPEG_VIDEO(HEADER_MODE_SEPARATE), "header mode", 0);
++    /* a header on its own would be a packet, and so a frame, without a picture */
++    v4l2_set_ext_ctrl(s, MPEG_CID(HEADER_MODE), MPEG_VIDEO(HEADER_MODE_JOINED_WITH_1ST_FRAME), "header mode", 0);
+     v4l2_set_ext_ctrl(s, MPEG_CID(BITRATE) , avctx->bit_rate, "bit rate", 1);
+     v4l2_set_ext_ctrl(s, MPEG_CID(FRAME_RC_ENABLE), 1, "frame level rate control", 0);
+     v4l2_set_ext_ctrl(s, MPEG_CID(GOP_SIZE), avctx->gop_size,"gop size", 1);
+@@ -419,7 +420,7 @@ static const FFCodecDefault v4l2_m2m_defaults[] = {
+         .version    = LIBAVUTIL_VERSION_INT, \
+     };
+ 
+-#define M2MENC(NAME, LONGNAME, OPTIONS_NAME, CODEC) \
++#define M2MENC(NAME, LONGNAME, OPTIONS_NAME, CODEC, ...) \
+     M2MENC_CLASS(NAME, OPTIONS_NAME) \
+     const FFCodec ff_ ## NAME ## _v4l2m2m_encoder = { \
+         .p.name         = #NAME "_v4l2m2m" , \
+@@ -437,10 +438,13 @@ static const FFCodecDefault v4l2_m2m_defaults[] = {
+         .caps_internal  = FF_CODEC_CAP_NOT_INIT_THREADSAFE | \
+                           FF_CODEC_CAP_INIT_CLEANUP, \
+         .p.wrapper_name = "v4l2m2m", \
++        __VA_ARGS__ \
+     }
+ 
+ M2MENC(mpeg4,"MPEG4", mpeg4_options, AV_CODEC_ID_MPEG4);
+ M2MENC(h263, "H.263", options,       AV_CODEC_ID_H263);
+-M2MENC(h264, "H.264", options,       AV_CODEC_ID_H264);
+-M2MENC(hevc, "HEVC",  options,       AV_CODEC_ID_HEVC);
++/* What this package's phones take. Programs such as Qt leave out an encoder that
++ * doesn't say, and then encode on the processor. */
++M2MENC(h264, "H.264", options,       AV_CODEC_ID_H264, CODEC_PIXFMTS(AV_PIX_FMT_NV12));
++M2MENC(hevc, "HEVC",  options,       AV_CODEC_ID_HEVC, CODEC_PIXFMTS(AV_PIX_FMT_NV12));
+ M2MENC(vp8,  "VP8",   options,       AV_CODEC_ID_VP8);

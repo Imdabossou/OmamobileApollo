@@ -15,7 +15,9 @@
 #  - 0005-avcodec-v4l2_m2m-*.patch: 10-bit (HDR) video decodes on the chip.
 #  - 0006-avcodec-v4l2_m2m_dec-*.patch: mpv shows the DMA-BUFs without copying.
 #  - the release tarball instead of a clone; aarch64 only.
-#  - pkgrel 4.2, above Arch Linux ARM's 4 and below its 5.
+#  - 0007-avcodec-v4l2_m2m_enc-*.patch: the V4L2 encoders keep every frame and
+#    show up in Qt.
+#  - pkgrel 4.3, above Arch Linux ARM's 4 and below its 5.
 #
 # Maintainer of the original: Maxime Gauduin <alucryd@archlinux.org>;
 # contributors Bartłomiej Piotrowski, Ionut Biru, Tom Newsom, Paul Mattal,
@@ -23,7 +25,7 @@
 
 pkgname=ffmpeg
 pkgver=9.1
-pkgrel=4.2
+pkgrel=4.3
 epoch=2
 pkgdesc='Complete solution to record, convert and stream audio and video'
 arch=(aarch64)
@@ -137,6 +139,7 @@ source=(
   0004-avcodec-v4l2_buffers-lay-frames-out-as-the-driver-asks.patch
   0005-avcodec-v4l2_m2m-10-bit-video-as-P010.patch
   0006-avcodec-v4l2_m2m_dec-say-that-DMA-BUF-frames-are-there.patch
+  0007-avcodec-v4l2_m2m_enc-record-every-frame-for-other-programs.patch
 )
 sha256sums=('1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433'
             'f865d677f8ad39c79dde69186629cb6468c2b289c4156dbb8dec8e68b0131b40'
@@ -144,7 +147,8 @@ sha256sums=('1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433'
             '6d1eae1a2852731dadcac1d07d6a0cca4374b229253e49826fc38d913b0010f4'
             'f239bfea73c4ff4091e74152f1a5cdd557029eef817570cadbdff2a68ab07ce3'
             '61418bb3f40852fe097efb1ccbbf74e47c17e66199c9bace6b0dfebdbc933e4a'
-            '5c81dd67b8feb5dc5bca4d422f538a82b813dae86435560c287f54d5d0f6bcc2')
+            '5c81dd67b8feb5dc5bca4d422f538a82b813dae86435560c287f54d5d0f6bcc2'
+            'b8b9454d4a908a2c8b251abb5f3e0e7f71af1c4fe0e2e1762900ec19733da741')
 
 prepare() {
   cd ffmpeg-${pkgver}

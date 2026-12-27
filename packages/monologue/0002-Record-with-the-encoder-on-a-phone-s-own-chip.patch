@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 03:11:26 +0000
+Subject: [PATCH 2/2] Record with the encoder on a phone's own chip
+
+Qt rates x264 and a V4L2 memory-to-memory encoder alike and takes x264, which
+comes first: 1080p kept a phone's processor busy for longer than the video
+lasts. When the chip has an H.264 encoder, leave x264 out.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/mediautils.cpp | 26 ++++++++++++++++++++++++++
+ 1 file changed, 26 insertions(+)
+
+diff --git a/src/mediautils.cpp b/src/mediautils.cpp
+index f19acb6..9e35770 100644
+--- a/src/mediautils.cpp
++++ b/src/mediautils.cpp
+@@ -88,6 +88,28 @@ bool media::completeFrame(const QVideoFrame &frame) {
+     mapped.unmap();
+     return complete;
+ }
++// An encoder of its own on the chip, as phones and small boards have, behind
++// V4L2. The desktop APIs above don't cover it.
++static bool chipEncodesH264() {
++    for (int i = 0; i < 64; ++i) {
++        const int fd = open(qPrintable(QStringLiteral("/dev/video%1").arg(i)), O_RDWR | O_NONBLOCK | O_CLOEXEC);
++        if (fd < 0) continue;
++        bool encodes = false;
++        v4l2_capability cap = {};
++        if (ioctl(fd, VIDIOC_QUERYCAP, &cap) == 0) {
++            const quint32 caps = cap.capabilities & V4L2_CAP_DEVICE_CAPS ? cap.device_caps : cap.capabilities;
++            // A decoder takes H.264 in on the output queue; an encoder gives it on the capture queue.
++            const quint32 type = caps & V4L2_CAP_VIDEO_M2M_MPLANE ? V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE
++                               : caps & V4L2_CAP_VIDEO_M2M ? V4L2_BUF_TYPE_VIDEO_CAPTURE : 0;
++            v4l2_fmtdesc format = {};
++            for (format.type = type; type && !encodes && ioctl(fd, VIDIOC_ENUM_FMT, &format) == 0; ++format.index)
++                encodes = format.pixelformat == V4L2_PIX_FMT_H264;
++        }
++        close(fd);
++        if (encodes) return true;
++    }
++    return false;
++}
+ void media::useFfmpeg() {
+     qputenv("QT_MEDIA_BACKEND", "ffmpeg");
+     // Loading the backend tries every hardware API before returning, about two
+@@ -95,6 +117,10 @@ void media::useFfmpeg() {
+     // only needs the APIs behind NVENC (CUDA) and Intel and AMD's encoders (VA-API).
+     for (const char *variable : {"QT_FFMPEG_ENCODING_HW_DEVICE_TYPES", "QT_FFMPEG_DECODING_HW_DEVICE_TYPES"})
+         if (!qEnvironmentVariableIsSet(variable)) qputenv(variable, "cuda,vaapi");
++    // Qt rates x264 and a V4L2 encoder the same and takes the first, x264, which
++    // keeps every core of a phone busy. Without it, Qt takes the chip's.
++    if (!qEnvironmentVariableIsSet("QT_FFMPEG_EXCLUDE_ENCODERS") && chipEncodesH264())
++        qputenv("QT_FFMPEG_EXCLUDE_ENCODERS", "libx264,libx264rgb,h264_vulkan");
+ }
+ double media::targetFps(double minimum, double maximum) { return std::clamp(30.0, minimum, maximum); }
+ int media::bestFormat(const QList<Format> &formats) {

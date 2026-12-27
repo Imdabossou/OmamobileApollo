@@ -1131,6 +1131,22 @@ about:config bring the others back.
   went by these; ffmpeg gives real times. Now it goes by the frame rate that
   was set: 4.02 and 12.03 Mb/s on the phone, HEVC 8.02 for 8, ffmpeg as before.
 
+- Patch 0047: upright video of about 1080x1920 crashed the firmware
+  (`Err_Fatal`, venus_venc_fw_utils.c:146; it recovers), H.264 and HEVC alike,
+  as did 1056 to 1088 by 1904 to 1920, 960x2160, 864x2400, 720x2880 and
+  608x3424: upright sizes of about 7,700 to 8,160 macroblocks. The same number
+  lying down, fewer and more are fine. The scratch 1 buffer is too small for
+  them, by up to 256 KiB for H.264 and 2 to 4 MiB for HEVC (found by adding to
+  each buffer in turn). Upright video gets 4 MiB more; 13 sizes in both formats
+  then encode.
+- Other programs record on the chip too (`packages/ffmpeg`, patch 0007): Qt left
+  the encoder out because it names no pixel format, and frames were lost when
+  the muxer kept packets. Two seconds of 4K at 30 fps take 0.9 s and 1.1 s of
+  processor time, against 11 s and 63 s for x264; 1080p for three seconds 0.6 s
+  and 0.6 s against 4.8 s and 27 s. Qt still rates x264 the same and takes it
+  first, so a program has to leave x264 out (`QT_FFMPEG_EXCLUDE_ENCODERS`), as
+  our Monologue does.
+
 Don't unload `venus` and load it again in one session: the second load crashes
 in `venus_add_dynamic_nodes` with a lock held, after which nothing hears from
 the battery and the phone doesn't shut down by itself. Try a changed module

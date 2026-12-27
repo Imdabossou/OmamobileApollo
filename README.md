@@ -16,7 +16,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 
 | Part | Status | Notes | Switch on |
 | --- | --- | --- | --- |
-| Boot | ✅ Works | Kernel 7.2, a community SM8250 tree with the apollo device tree and 46 patches. The phone has one set of boot partitions, so it replaces Android ([notes](device/apollo/NOTES.md#first-time-on-the-phone)) | |
+| Boot | ✅ Works | Kernel 7.2, a community SM8250 tree with the apollo device tree and 47 patches. The phone has one set of boot partitions, so it replaces Android ([notes](device/apollo/NOTES.md#first-time-on-the-phone)) | |
 | Storage | ✅ Works | UFS, behind the read-only partition guard; the Arch root on `userdata` ([notes](device/apollo/NOTES.md#storage-guard)) | |
 | Display | ✅ Works | 1080x2400 at 144 Hz (or 120, 90, 60, 50, 48 and 30), brightness, the bar laid out around the camera hole ([notes](device/apollo/NOTES.md#screen-scale)) | |
 | GPU | ✅ Works | Adreno 650, with Arch Linux ARM's Mesa | |
@@ -79,7 +79,8 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | | general | Exposure that knows the lens's dark corners, focus in dim light and again on a new scene, the focus motor off when idle, clean picture edges, no colour cast at the start, 30 fps |
 | [`omacam`](packages/omacam) (Camera) | device | Macro, 108 MP, the lamp, 60 fps and 4K video, video by the phone's own encoder |
 | | general | Shorter exposures against hand shake, a sharper preview, focus on what the zoom shows, no photo out of turn |
-| [`ffmpeg`](packages/ffmpeg) | device | Video on the chip: decoding without copying (Firefox, mpv), HDR, encoding at any size the camera uses |
+| [`monologue`](packages/monologue) | general | Omarchy's webcam recorder finds a phone's built-in cameras, turns the picture upright and records with the chip's encoder |
+| [`ffmpeg`](packages/ffmpeg) | device | Video on the chip: decoding without copying (Firefox, mpv), HDR, encoding at any size with every frame kept |
 | [`modemmanager`](packages/modemmanager), [`msm-modem-uim-selection`](packages/msm-modem-uim-selection), [`81voltd`](packages/81voltd) | device | The external modem behind PCIe: mobile data beside calls, the SIM, VoLTE |
 | [`hyprland`](packages/hyprland) | extra | A workspace that follows the finger, for switching apps |
 | [`omamobile-waydroid`](packages/omamobile-waydroid) | general | The cameras keep working with Waydroid installed |
@@ -104,9 +105,6 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | App switching after Android's: the app follows the finger on the home pill, sideways and up into recent apps, with a tick of the motor; the pill is on every screen | extra |
 | The watts beside the battery, off by default | extra |
 
-In progress, not in the images: Omarchy's webcam recorder, Monologue, finding the
-phone's built-in cameras and recording with the chip's encoder.
-
 What each piece is, where it came from and what is still unknown:
 [`device/apollo/NOTES.md`](device/apollo/NOTES.md); the device package:
 [`packages/omamobile-device-apollo/`](packages/omamobile-device-apollo).
@@ -130,6 +128,15 @@ on the phone" and "Gates"). In short:
   name, PIN and Wi-Fi at your terminal and writes `userdata.img`.
 - The way back is Xiaomi's fastboot ROM, V14.0.4.0 or newer, without locking
   the bootloader.
+
+## Updates
+
+`omarchy update` updates Omarchy and Arch Linux ARM as usual and leaves the
+programs above alone: the phone's own copy of them
+(`/var/lib/omamobile/repo`) comes first in its package sources, so a newer
+version elsewhere doesn't replace a patched one. They, and the kernel, change
+only with a new release here. The phone doesn't tell you about one yet: watch
+the releases page.
 
 ## Upstream
 

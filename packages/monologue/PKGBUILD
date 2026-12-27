@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: MIT
+#
+# monologue, Omarchy's webcam recorder, for phones: it finds the cameras that
+# only PipeWire offers, and records with the chip's encoder. Omarchy's own
+# package, at the same release, plus:
+#  - 0001-*.patch: the cameras of phones and recent laptops, through PipeWire.
+#  - 0002-*.patch: the H.264 encoder on the chip instead of the processor.
+#  - pkgrel 1.1, above Omarchy's 1 and below its 2.
+pkgname=monologue
+pkgver=0.4.1
+pkgrel=1.1
+pkgdesc="A simple, theme-synced webcam recorder for Omarchy"
+arch=(aarch64)
+url="https://github.com/omacom/monologue"
+license=(MIT)
+depends=(
+  'ffmpeg>=2:9.1-4.3'   # ours: its V4L2 encoders work with Qt
+  hicolor-icon-theme
+  libjpeg-turbo
+  libpipewire
+  libpulse
+  qt6-base
+  qt6-declarative
+  'qt6-multimedia>=6.9'
+  qt6-multimedia-ffmpeg
+  qt6-svg
+  qt6-wayland
+  xdg-desktop-portal
+)
+makedepends=(cmake)
+options=('!debug')
+source=("monologue-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+        0001-Find-the-cameras-built-into-phones-and-recent-laptop.patch
+        0002-Record-with-the-encoder-on-a-phone-s-own-chip.patch)
+sha256sums=('c94c67125c299ccf1bfcbc4374ddbc2882b8ac117f913344ad40543bf9ce7fd1'
+            'df7b8e1704d1301157fb1a4aa76a8391e6ea857288a146500360063cf93fd88c'
+            'c06ce6489255fdaea9b9b378625b1d399a010e2ab62dc4bf5273648d05a5913e')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  local p
+  for p in "$srcdir"/000*.patch; do patch -Np1 -i "$p"; done
+}
+
+build() {
+  cmake -S "$pkgname-$pkgver" -B build -DCMAKE_BUILD_TYPE=Release
+  cmake --build build --target monologue monologue_tests
+}
+
+check() {
+  QT_QPA_PLATFORM=offscreen ctest --test-dir build -R '^monologue_tests$' --output-on-failure
+}
+
+package() {
+  install -Dm755 build/monologue "$pkgdir/usr/bin/monologue"
+  cd "$pkgname-$pkgver"
+  install -Dm644 pkgbuild/monologue.desktop "$pkgdir/usr/share/applications/monologue.desktop"
+  install -Dm644 pkgbuild/monologue.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/monologue.svg"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/monologue/LICENSE"
+}

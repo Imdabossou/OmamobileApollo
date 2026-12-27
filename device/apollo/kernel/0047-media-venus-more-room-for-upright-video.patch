@@ -1,0 +1,26 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 03:10:00 +0000
+Subject: [PATCH] media: venus: more room for upright video
+
+Encoding 1080x1920 crashed the video firmware (Err_Fatal in
+venus_venc_fw_utils.c), as did every upright size between 1024x1920 and
+1088x1920 and narrower ones of as many macroblocks: the encoder's scratch 1
+buffer is too small for them. Lying down, the same sizes work. Give upright
+video 4 MiB more, which covers all of them for H.264 and HEVC.
+---
+--- a/drivers/media/platform/qcom/venus/hfi_plat_bufs_v6.c
++++ b/drivers/media/platform/qcom/venus/hfi_plat_bufs_v6.c
+@@ -1312,6 +1312,13 @@
+ 	} else if (buftype == HFI_BUFFER_INTERNAL_SCRATCH_1(version)) {
+ 		bufreq->size = enc_ops->scratch1(width, height, num_ref,
+ 						 is_tenbit, num_vpp_pipes);
++		/*
++		 * The firmware asks for more than this for upright video of
++		 * 7680 to 8160 macroblocks (1080x1920), and crashes without:
++		 * up to 256 KiB more for H.264, 2 to 4 MiB for HEVC.
++		 */
++		if (height > width)
++			bufreq->size += SZ_4M;
+ 	} else if (buftype == HFI_BUFFER_INTERNAL_SCRATCH_2(version)) {
+ 		bufreq->size = enc_ops->scratch2(width, height, num_ref,
+ 						 is_tenbit);

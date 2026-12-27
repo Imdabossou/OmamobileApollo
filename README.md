@@ -17,7 +17,7 @@ run on a real Mi 10T Pro since 24 December 2026.
 
 ## Where it stands
 
-**27 of 33 parts work** on the phone; the others say what is missing. Each row
+**28 of 33 parts work** on the phone; the others say what is missing. Each row
 links to the notes behind it. Parts with a command in the last column ship
 switched off: run it as root, one per boot, so a fault points at one thing.
 
@@ -49,7 +49,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Calls and texts | 🟡 Partly | A call to voicemail over VoLTE works on the earpiece. Still to test: a call with a person, calls in, the loudspeaker and texts ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
 | GPS | ✅ Works | In the modem, also without a SIM: outdoors a first position within about a minute, and apps get it ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | the Location tile |
 | NFC | ✅ Works | Finds cards: a contactless bank card read through the driver, beside the cameras on the back. No app uses it yet, and it can't pay ([notes](device/apollo/NOTES.md#nfc-on-the-phone-2026-12-27)) | `apollo-nfc enable` |
-| USB host, Type-C | 🧪 Not tested | The port's driver runs; no adapter tried yet ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-usbc enable` |
+| USB host, Type-C | ✅ Works | A USB drive on an adapter gets its power from the phone, opens by itself and reads and writes at 30 to 40 MB/s (the port is USB 2.0). A thick case can keep the plug from seating ([notes](device/apollo/NOTES.md#usb-host-on-the-phone-2026-12-27)) | `apollo-usbc enable` |
 | IR blaster | 🧪 Not tested | It sends codes without errors from the Remote app ([Omaremote](https://github.com/Imdabossou/Omaremote)); not yet tried on a TV ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | |
 | Sleep | 🟡 Partly | Sleeps and wakes, also with the modem on and data back after it. The battery's use asleep isn't measured, the chip's deepest states are never reached, and a call waking it isn't tested ([notes](device/apollo/NOTES.md#sleep-on-the-phone-2026-12-24)) | `omarchy-toggle omamobile-sleep on` |
 | Clock | ✅ Works | Kept across restarts | |

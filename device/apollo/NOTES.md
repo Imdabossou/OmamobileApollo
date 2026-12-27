@@ -764,6 +764,20 @@ On the phone, in this order (each with the modem on unless said):
    plug-in. A plain 5 V charger: "no PPS", ordinary charging. If anything
    looks wrong, `apollo-fastcharge disable`.
 
+### USB host on the phone (2026-12-27)
+
+A USB-C to USB-A adapter with a SATA drive in a USB case (uas): host role and
+5 V within half a second of the plug, 300 MB read raw at 29.7 MB/s, 100 MB
+written through exFAT at 40 MB/s and read back the same. The plug's first
+tries dropped out after two seconds ("CC2: 2 -> 0", the drive never listed):
+the phone's case kept it from seating.
+
+The storage guard took the drive for the phone's own: `sdg1` read-only and
+hidden from the desktop. Its udev rules now leave a disk with a USB parent
+alone (device package 0.6.21). All 122 of the UFS's nodes were the same before
+and after. In the initramfs nothing changes: the port's driver is a module, so
+no USB disk is there yet.
+
 ### Battery check list (on the phone, once it runs itself)
 
 Measured with `tools/power-ab` (on the phone, as root, the cable out; it

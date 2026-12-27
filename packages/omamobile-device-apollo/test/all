@@ -116,6 +116,9 @@ PY
 echo ok firmware-parsers
 # nothing but userdata may be writable; Android partitions are opened read-only
 grep -q 'ENV{PARTNAME}!="userdata", RUN+="/usr/bin/blockdev --setro' udev/10-omamobile-storage.rules
+# only a disk on USB may pass the guard, and by nothing but its parent
+[ "$(grep -c GOTO= udev/10-omamobile-storage.rules)" = 1 ]
+grep -qx 'SUBSYSTEM=="block", KERNEL=="sd\*", SUBSYSTEMS=="usb", GOTO="omamobile_storage_end"' udev/10-omamobile-storage.rules
 grep -q 'opts = "ro,nodev,nosuid,noexec"' bin/omamobile-apollo-firmware
 grep -q '"create", "--readonly"' bin/omamobile-apollo-firmware
 grep -q '/image/venus\.\*' bin/omamobile-apollo-firmware

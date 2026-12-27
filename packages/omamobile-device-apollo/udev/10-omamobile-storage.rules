@@ -4,6 +4,10 @@
 # partition but userdata is set read-only again whenever udev sees
 # it. Matches the kernel's PARTNAME: with /dev/sda unusable udev can't read
 # that LUN's partition table.
+# A USB stick is an sd disk too: whatever hangs off a USB device isn't the
+# phone's own storage, and is left alone.
+SUBSYSTEM=="block", KERNEL=="sd*", SUBSYSTEMS=="usb", GOTO="omamobile_storage_end"
 SUBSYSTEM=="block", KERNEL=="sda", MODE="0000", ENV{UDISKS_IGNORE}="1"
 SUBSYSTEM=="block", KERNEL=="sd[a-z][0-9]*", ENV{PARTNAME}!="userdata", ENV{UDISKS_IGNORE}="1"
 ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="sd[a-z][0-9]*", ENV{DEVTYPE}=="partition", ENV{PARTNAME}!="userdata", RUN+="/usr/bin/blockdev --setro $devnode"
+LABEL="omamobile_storage_end"

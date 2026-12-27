@@ -10,13 +10,13 @@ run on a real Mi 10T Pro since 24 December 2026.
 
 ## Where it stands
 
-**29 of 33 parts work** on the phone; the others say what is missing. Each row
+**30 of 33 parts work** on the phone; the others say what is missing. Each row
 links to the notes behind it. Parts with a command in the last column ship
 switched off: run it as root, one per boot, so a fault points at one thing.
 
 | Part | Status | Notes | Switch on |
 | --- | --- | --- | --- |
-| Boot | ✅ Works | Kernel 7.2, a community SM8250 tree with the apollo device tree and 44 patches. The phone has one set of boot partitions, so it replaces Android ([notes](device/apollo/NOTES.md#first-time-on-the-phone)) | |
+| Boot | ✅ Works | Kernel 7.2, a community SM8250 tree with the apollo device tree and 46 patches. The phone has one set of boot partitions, so it replaces Android ([notes](device/apollo/NOTES.md#first-time-on-the-phone)) | |
 | Storage | ✅ Works | UFS, behind the read-only partition guard; the Arch root on `userdata` ([notes](device/apollo/NOTES.md#storage-guard)) | |
 | Display | ✅ Works | 1080x2400 at 144 Hz (or 120, 90, 60, 50, 48 and 30), brightness, the bar laid out around the camera hole ([notes](device/apollo/NOTES.md#screen-scale)) | |
 | GPU | ✅ Works | Adreno 650, with Arch Linux ARM's Mesa | |
@@ -27,8 +27,8 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Wi-Fi hotspot | ✅ Works | With the Wi-Fi firmware from the phone's own partition; not yet with mobile data behind it ([notes](device/apollo/NOTES.md#wi-fi-hotspot-2026-12-26)) | |
 | Bluetooth | ✅ Works | Low Energy, aptX HD sound and headset calls' LC3-SWB, mSBC and CVSD, measured against a computer; not yet with real headphones ([notes](device/apollo/NOTES.md#bluetooth-on-the-phone-2026-12-25)) | |
 | Battery | ✅ Works | Level, a charge limit in Settings; set to power off cleanly at 3 % (not reached yet) ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
-| Charging | ✅ Works | About 1 A at 5 V, under the battery's limit and stopping by itself at the charge limit. ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
-| Fast charging | 🟡 Partly tested | Through the charge pump, with a USB-PD PPS charger. Run once, from 70 %: 2.4 A into the battery instead of 1.5 A, held at the battery's limit. The full 33 W needs an emptier battery and hasn't been tried; off until switched on ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | `apollo-fastcharge enable` |
+| Charging | ✅ Works | About 1 A at 5 V, under the battery's limit and stopping by itself at the charge limit ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
+| Fast charging | ✅ Works | 33 W with a USB-PD PPS charger (10 V, 3 A or more), through the charge pump: about 27 W from the charger and 5 A into the battery, and from 42 % to 67 % in 13 minutes. Held at the battery's limit of 4.45 V, and easing off from 40 °C; off until switched on ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | `apollo-fastcharge enable` |
 | Vibration | ✅ Works | AW8697, for typing and alerts ([notes](device/apollo/NOTES.md#vibration)) | `apollo-vibration enable` |
 | Torch | ✅ Works | The quick settings tile ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-camera enable` |
 | Speakers, microphones | ✅ Works | Both speakers with the phone's own calibration, and the microphones, through PipeWire | |
@@ -56,32 +56,56 @@ This is the owner's own build, so it holds more than the port. The two are
 kept apart here because only the first is meant for Omamobile, without the
 extras.
 
-**Device support:** what the phone's hardware needs.
+**Everything changed is listed here**, program by program; what isn't named is
+Omamobile's or the distribution's own. *Device* is what the phone's hardware
+needs, *general* helps any phone, *extra* is a matter of taste.
 
-- `device/apollo/` (kernel patches, device tree, notes), `fingerprint/`'s apollo
-  bridge and `packages/omamobile-device-apollo`.
-- New packages: `modemmanager`, `msm-modem-uim-selection`, `81voltd`,
-  `q6voiced` (modem and calls) and `ffmpeg` (the video codec).
-- Patches to `libcamera` (this phone's sensors) and `omacam` (macro, 108 MP,
-  the lamp, video by the chip).
-- In `omamobile-shell` and `omamobile-settings`: mobile data through
-  NetworkManager, a torch on a flash LED, double tap to wake, the bar around a
-  corner camera hole.
-- The IR blaster's app, [Omaremote](https://github.com/Imdabossou/Omaremote),
-  and its quick settings tile.
+### New here
 
-**General fixes,** for any phone: among them the bar after a full-screen video,
-pop-ups wider than the screen, Back in browsers and in the app drawer, a held
-key's bell, and the camera beside Waydroid (`omamobile-waydroid`).
+| What | For | |
+| --- | --- | --- |
+| [`device/apollo/`](device/apollo) | device | Kernel patches, device tree, boot images, notes |
+| [`omamobile-device-apollo`](packages/omamobile-device-apollo) | device | The phone's services and its `apollo-*` switches: modem, sensors, cameras, fingerprint, NFC, fast charging, the partition guard |
+| `fingerprint/`, the apollo bridge | device | The reader in the power key |
+| [`q6voiced`](packages/q6voiced) | device | Sound in calls |
+| [Omaremote](https://github.com/Imdabossou/Omaremote) | device | The infrared remote app, with its quick settings tile |
+| [Squeekboard-Swipe](https://github.com/Imdabossou/Squeekboard-Swipe), in place of `squeekboard` | extra | Slide from letter to letter to type a word; Settings, Keyboard turns it off |
 
-**Extras,** a matter of taste:
+### Programs with patches
 
-- App switching after Android's: the app follows the finger on the home pill,
-  sideways (a patch to `hyprland`) and up into recent apps, and the pill is on
-  every screen.
-- [Squeekboard-Swipe](https://github.com/Imdabossou/Squeekboard-Swipe): slide
-  from letter to letter to type a word. Settings, Keyboard turns it off.
-- The watts beside the battery, off by default.
+| Program | For | What the patches do |
+| --- | --- | --- |
+| [`libcamera`](packages/libcamera) | device | This phone's four sensors, their colour, 27 and 108 MP |
+| | general | Exposure that knows the lens's dark corners, focus in dim light and again on a new scene, the focus motor off when idle, clean picture edges, no colour cast at the start, 30 fps |
+| [`omacam`](packages/omacam) (Camera) | device | Macro, 108 MP, the lamp, 60 fps and 4K video, video by the phone's own encoder |
+| | general | Shorter exposures against hand shake, a sharper preview, focus on what the zoom shows, no photo out of turn |
+| [`ffmpeg`](packages/ffmpeg) | device | Video on the chip: decoding without copying (Firefox, mpv), HDR, encoding at any size the camera uses |
+| [`modemmanager`](packages/modemmanager), [`msm-modem-uim-selection`](packages/msm-modem-uim-selection), [`81voltd`](packages/81voltd) | device | The external modem behind PCIe: mobile data beside calls, the SIM, VoLTE |
+| [`hyprland`](packages/hyprland) | extra | A workspace that follows the finger, for switching apps |
+| [`omamobile-waydroid`](packages/omamobile-waydroid) | general | The cameras keep working with Waydroid installed |
+
+### In Omamobile's shell and Settings
+
+| What | For |
+| --- | --- |
+| Mobile data set up from the SIM, through NetworkManager | device |
+| Torch on a flash LED | device |
+| Double tap to wake | device |
+| The bar and the quick settings clock laid out around a camera hole in the corner | device |
+| Settings, Display: 144 to 30 Hz, automatic brightness, backlight saving, the notification light | device |
+| Settings, Vibration: on or off, and how strong | general |
+| The bar comes back after a full-screen video; no gap or rounded corners around a full-screen app | general |
+| Pop-ups wider than the screen are made to fit, with their buttons in reach | general |
+| The Back swipe goes back in browsers, the Files app and the app drawer | general |
+| Programs built on Electron get a scale that fits the phone | general |
+| The keyboard starts again after a crash and closes on the way home; a held key's bell doesn't pile up | general |
+| LibreOffice opens without its welcome and tips windows | general |
+| Up from the edge closes the quick settings, also with many notifications | general |
+| App switching after Android's: the app follows the finger on the home pill, sideways and up into recent apps, with a tick of the motor; the pill is on every screen | extra |
+| The watts beside the battery, off by default | extra |
+
+In progress, not in the images: Omarchy's webcam recorder, Monologue, finding the
+phone's built-in cameras and recording with the chip's encoder.
 
 What each piece is, where it came from and what is still unknown:
 [`device/apollo/NOTES.md`](device/apollo/NOTES.md); the device package:
@@ -90,7 +114,7 @@ What each piece is, where it came from and what is still unknown:
 ## Install
 
 Images are on the [releases page](https://github.com/Imdabossou/OmamobileApollo/releases):
-take v0.7.1 or newer, because of the charging fault above.
+take the newest one.
 
 A release carries `boot-probe.img`, `boot.img` and the root image. The steps, the
 order of the first boot and the checks between them are in NOTES ("First time

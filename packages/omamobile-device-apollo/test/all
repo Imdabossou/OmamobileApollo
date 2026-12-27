@@ -813,6 +813,10 @@ fc '{"ticks": 160, "at": {"40": {"fault": 16}}}'      # a pump fault: not again 
 grep -q 'pump off: pump fault 0x10' "$t/log"; [[ $(n 'pump on') == 1 ]]
 fc '{"ticks": 200, "at": {"40": {"temp": 490}, "60": {"temp": 400}}}'   # warm battery: back once cool
 grep -q 'pump off: battery temperature 490' "$t/log"; [[ $(n 'pump on') == 2 ]]
+fc '{"ticks": 160, "at": {"60": {"temp": 450}}}'     # 45 degC: eased off to 3 A, the pump still on
+[[ $(n 'pump on') == 1 && $(n 'pump off') == 0 ]] && (( $(sim ibus) >= 1400 && $(sim ibus) <= 1600 ))
+fc '{"ticks": 160, "at": {"60": {"temp": 479}}}'     # hotter: no lower than 2.4 A
+[[ $(n 'pump off') == 0 ]] && (( $(sim ibus) >= 1100 && $(sim ibus) <= 1300 ))
 fc '{"ticks": 300, "limit": 60}'                     # the charge limit stops it
 grep -q 'pump off: charge limit or full' "$t/log"; (( $(sim cap | cut -d. -f1) < 63 ))
 fc '{"ticks": 160, "dead": true}'                    # a pump that never comes on: given up, tried again later

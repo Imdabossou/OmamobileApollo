@@ -489,6 +489,7 @@ if command -v node >/dev/null; then
   node test/media-model.js >/dev/null || { node test/media-model.js; fail "the shade's media card model"; }
   node test/home-model.js || fail "home screen model"
   node test/back-model.js || fail "back gesture model"
+  test/files-back >/dev/null || fail "back gesture in Files"
   node test/back-link.js >/dev/null || { node test/back-link.js | grep -v '^ok'; fail "Back's list (BackLink.js)"; }
   node test/swipe-pause.js >/dev/null || fail "a finger that slows down on its way up (SwipePause.js)"
   node test/page-link.js >/dev/null || fail "the full-screen pages' list (PageLink.js)"

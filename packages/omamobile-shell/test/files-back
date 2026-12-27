@@ -1,0 +1,37 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# bin/omamobile-files-back against a stand-in accessibility bus: which key goes for what Nautilus has open. The items are
+# as Nautilus 51 answered on the phone: name, role, and the two words of state.
+set -euo pipefail
+src=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+tmp=$(mktemp -d); trap 'rm -rf -- "$tmp"' EXIT
+mkdir "$tmp/bin"
+cat > "$tmp/bin/busctl" <<'F'
+#!/bin/bash
+case "$*" in
+  *GetAddress) [[ $MODE != nobus ]] && echo '{"type":"s","data":["unix:path=/x"]}' ;;
+  *list*) printf ':1.7 77 other\n:1.9 4242 nautilus\norg.x 4242 nautilus\n' ;;
+  *':1.9 '*GetItems) echo "$ITEMS" ;;
+  *) exit 1 ;;
+esac
+F
+printf '#!/bin/bash\necho "$*"\n' > "$tmp/bin/wtype"
+chmod +x "$tmp"/bin/*
+showing=$((1 << 25)); focused=$((1 << 12)); editable=$((1 << 7))
+item() { printf '[["a","b"],["a","b"],["a","b"],0,0,[],"%s",%d,"",[%d,0]]' "$1" "$2" "$3"; }
+items() { local IFS=,; printf '{"type":"x","data":[[%s]]}' "$*"; }
+run() { env PATH="$tmp/bin:/usr/bin:/bin" MODE="${MODE:-}" ITEMS="$1" bash "$src/bin/omamobile-files-back" "${2:-4242}" 2>&1 || true; }
+eq() { [[ $1 == "$2" ]] || { echo "FAIL: $3: got $1, want $2" >&2; exit 1; }; }
+back='-M alt -k Left -m alt' esc='-k Escape'
+win=$(item Two 23 $showing) list=$(item 'Content View' 55 $((showing | focused)))
+eq "$(run "$(items "$win" "$list")")" "$back" "a folder"
+eq "$(run "$(items "$win" "$list" "$(item '' 33 $showing)")")" "$back" "a menu that has closed"
+eq "$(run "$(items "$win" "$(item '' 33 $showing)" "$(item 'New Folder' 35 $((showing | focused)))")")" "$esc" "an open menu"
+eq "$(run "$(items "$win" "$(item '' 16 $showing)")")" "$esc" "a dialog"
+eq "$(run "$(items "$win" "$list" "$(item '' 16 0)")")" "$back" "a dialog not shown"
+eq "$(run "$(items "$win" "$(item '' 61 $((showing | focused | editable)))")")" "$esc" "a text field"
+eq "$(run "$(items "$win" "$(item '' 61 $((showing | editable)))")")" "$back" "a text field without the focus"
+eq "$(MODE=nobus run "$(items "$win")")" "$back" "no accessibility bus"
+eq "$(run "$(items "$(item '' 16 $showing)")" 99)" "$back" "not on the bus"
+eq "$(run x nonsense)" "usage: omamobile-files-back PID" "a bad argument"
+echo "files back: ok"

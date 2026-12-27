@@ -11,6 +11,7 @@
 #   - asks for twice the battery plus 0.4 V, switches the pump on, then
 #     steps 20 mV at a time: up while the bus current is under its target,
 #     down at 4.45 V, at the pump's regulation or alarms, or a hot pump;
+#   - eases the current off from 40 degC of battery (our own addition);
 #   - hands back to the PMIC (which finishes the charge) once the current
 #     tapers at the top, and at once on a fault, unplugging, the charge
 #     limit or the battery temperature (after which it tries again).
@@ -45,6 +46,9 @@ TAPER_HYS=80		# mV under VBAT_MAX where tapering counts
 TAPER_MS=10000
 WARM=480		# 0.1 degC: no pump from here (mi,pd-battery-warm-th)
 COOL=100		# 0.1 degC: nor from here down
+EASE_FROM=400		# 0.1 degC: from here the current eases off with the heat,
+EASE_SLOPE=60		# this many mA for every 0.1 degC (45 degC: 3 A),
+EASE_MIN=2400		# to no less than this (over TAPER_MA); not from stock, to spare the battery
 HYS=20
 TDIE_HOT=900		# 0.1 degC: pump this hot steps down
 TDIE_STOP=1200		# and this hot stops
@@ -114,6 +118,20 @@ fcc() {
 	local t
 	t=$(num "$BAT/temp") || { echo 0; return; }
 	if ((t > 150)); then echo "$FCC_MAX"; elif ((t > 100)); then echo 3840; else echo 0; fi
+}
+
+# The bus current to aim for: ibus_target lowered as the battery warms up.
+# Only by voltage steps: req_ma stays, so the adapter never cuts in and
+# drops the bus under the pump.
+ease_off() {
+	local t c
+	t=$(num "$BAT/temp") || return 0
+	((t > EASE_FROM)) || return 0
+	c=$((FCC_MAX - (t - EASE_FROM) * EASE_SLOPE))
+	((c < EASE_MIN)) && c=$EASE_MIN
+	c=$((c / 2 + IBUS_COMP))
+	((ibus_target > c)) && ibus_target=$c
+	return 0
 }
 
 hold_awake() {
@@ -273,6 +291,7 @@ step_charging() {
 	((ibus_target > apdo_ma)) && ibus_target=$apdo_ma
 	((ibus_target > IBUS_MAX + IBUS_COMP)) && ibus_target=$((IBUS_MAX + IBUS_COMP))
 	req_ma=$ibus_target
+	ease_off
 
 	# tapered: the pump's part is done, the PMIC finishes
 	ibat=$((cp_ibus_ma * 2))

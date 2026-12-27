@@ -26,7 +26,7 @@ test("Escape goes through a virtual keyboard, with Hyprland's dispatcher (down t
 
 // The script itself, against stand-ins on a private PATH: what runs for a
 // terminal, for another app, with nothing focused, and without wtype.
-test("a terminal gets no Escape: Back goes home; a browser gets Alt+Left; every other window gets the virtual keyboard's Escape", () => {
+test("a terminal gets no Escape: Back goes home; a browser gets Alt+Left; Files asks its helper; every other window gets the virtual keyboard's Escape", () => {
   const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process")
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "back-esc-"))
   const log = path.join(dir, "log")
@@ -34,6 +34,7 @@ test("a terminal gets no Escape: Back goes home; a browser gets Alt+Left; every 
   const real = n => cp.execSync("command -v " + n, { shell: "/bin/sh" }).toString().trim()
   for (const n of ["sh", "jq", "sleep"]) fs.symlinkSync(real(n), path.join(dir, n))
   stub("hyprctl", 'if [ "$1" = activewindow ]; then printf %s "$ACTIVE"; else echo "hyprctl $*" >> "$LOG"; fi')
+  stub("omamobile-files-back", 'echo "files-back $*" >> "$LOG"')
   stub("omamobile-home", 'echo home >> "$LOG"')
   const run = (active, withWtype) => {
     fs.writeFileSync(log, "")
@@ -51,6 +52,11 @@ test("a terminal gets no Escape: Back goes home; a browser gets Alt+Left; every 
     for (const b of M.BROWSERS) assert.deepStrictEqual(run(JSON.stringify({ class: b }), true), ["wtype -M alt -k Left -m alt"], b)
     assert.deepStrictEqual(run('{"class":"firefox"}', false), ["hyprctl dispatch " + M.PAGE_BACK_DOWN, "hyprctl dispatch " + M.PAGE_BACK_UP])
     assert.deepStrictEqual(run('{"class":"chrome-web.whatsapp.com__-Default"}', true), ["wtype -k Escape"])
+    // Files: its helper, with the window's process
+    assert.deepStrictEqual(run('{"class":"org.gnome.Nautilus","pid":4242}', true), ["files-back 4242"])
+    assert.deepStrictEqual(run('{"class":"org.gnome.NautilusPreviewer","pid":4242}', true), ["wtype -k Escape"])
+    assert.deepStrictEqual(run('{"class":"org.gnome.Nautilus","pid":4242}', false),
+                           ["hyprctl dispatch " + M.ESCAPE_DOWN, "hyprctl dispatch " + M.ESCAPE_UP])
     // nothing focused (a shell sheet has the keyboard), or no answer: Escape, never home
     assert.deepStrictEqual(run("{}", true), ["wtype -k Escape"])
     assert.deepStrictEqual(run("Invalid", true), ["wtype -k Escape"])

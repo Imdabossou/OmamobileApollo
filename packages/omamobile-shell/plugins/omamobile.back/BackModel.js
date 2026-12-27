@@ -41,16 +41,23 @@ function isTerminal(windowClass) {
 var BROWSERS = ["firefox", "org.mozilla.firefox", "firefox-esr", "firefox-developer-edition", "librewolf", "zen", "floorp", "waterfox",
                 "chromium", "Chromium", "google-chrome", "Google-chrome", "brave-browser", "Brave-browser", "vivaldi-stable", "Vivaldi-stable",
                 "microsoft-edge", "helium", "org.gnome.Epiphany", "org.kde.falkon"]
+//
+// Files (Nautilus) has the same key for the folder before, but not while it
+// has a menu, a dialog or a search open: bin/omamobile-files-back tells which
+// and sends the key, given the window's process.
+var FILES = ["org.gnome.Nautilus"]
 var PAGE_BACK_DOWN = 'hl.dsp.send_key_state({ mods = "ALT", key = "code:113", state = "down" })'
 var PAGE_BACK_UP = 'hl.dsp.send_key_state({ mods = "ALT", key = "code:113", state = "up" })'
 var ESCAPE_ARGV = ["sh", "-c",
                    'cls=$(hyprctl activewindow -j 2>/dev/null | jq -r ".class // empty" 2>/dev/null); ' +
                    'if [ -n "$cls" ]; then for t in $3; do if [ "$t" = "$cls" ]; then exec omamobile-home; fi; done; ' +
+                   'for f in $7; do if [ "$f" = "$cls" ] && command -v wtype >/dev/null 2>&1; then ' +
+                   'exec omamobile-files-back "$(hyprctl activewindow -j | jq -r .pid)"; fi; done; ' +
                    'for b in $4; do if [ "$b" = "$cls" ]; then ' +
                    'if command -v wtype >/dev/null 2>&1; then exec wtype -M alt -k Left -m alt; fi; set -- "$5" "$6"; break; fi; done; fi; ' +
                    'if command -v wtype >/dev/null 2>&1; then exec wtype -k Escape; fi; ' +
                    'hyprctl dispatch "$1" >/dev/null; sleep 0.05; hyprctl dispatch "$2" >/dev/null',
-                   "sh", ESCAPE_DOWN, ESCAPE_UP, TERMINALS.join(" "), BROWSERS.join(" "), PAGE_BACK_DOWN, PAGE_BACK_UP]
+                   "sh", ESCAPE_DOWN, ESCAPE_UP, TERMINALS.join(" "), BROWSERS.join(" "), PAGE_BACK_DOWN, PAGE_BACK_UP, FILES.join(" ")]
 
 // Home, for an app at its top level: Back is phone-wide, so an app goes back
 // one level on Escape while it has one, and at its top level runs this
@@ -85,7 +92,7 @@ function inwardFor(rightEdge, translationX) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { TERMINALS: TERMINALS, BROWSERS: BROWSERS, PAGE_BACK_DOWN: PAGE_BACK_DOWN, PAGE_BACK_UP: PAGE_BACK_UP, isTerminal: isTerminal,
+  module.exports = { TERMINALS: TERMINALS, BROWSERS: BROWSERS, FILES: FILES, PAGE_BACK_DOWN: PAGE_BACK_DOWN, PAGE_BACK_UP: PAGE_BACK_UP, isTerminal: isTerminal,
     ESCAPE_DOWN: ESCAPE_DOWN, ESCAPE_UP: ESCAPE_UP, ESCAPE_ARGV: ESCAPE_ARGV, HOME_ARGV: HOME_ARGV, THRESHOLD: THRESHOLD,
     progress: progress, fires: fires, inwardFor: inwardFor
   }

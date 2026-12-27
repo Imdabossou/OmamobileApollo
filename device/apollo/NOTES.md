@@ -671,8 +671,8 @@ loaded profiles and the active one; if Three UK's isn't active,
   gadget, which stays as it is. `apollo-fastchargd` is the policy, after
   Xiaomi's: PPS of 10 V and 2 A or more, battery 10–48 °C, 3.5–4.35 V and
   under 95 % to start; bus voltage stepped 20 mV at a time toward at most
-  3 A on the bus and 6 A into the battery, battery held under 4.45 V, pump
-  off below 2.2 A for 10 s (the PMIC finishes), at 120 °C on the pump die
+  3 A on the bus and 6 A into the battery, battery held under 4.45 V and eased off
+  from 40 °C, pump off below 2.2 A for 10 s (the PMIC finishes), at 120 °C on the pump die
   (eased from 90 °C), on any pump fault, at the charge limit or on a stop
   signal; it always leaves the pump off, the PMIC on and 5 V selected. After a
   taper, fault or limit it waits for a replug. Not done: QC3 chargers (5 V
@@ -690,8 +690,18 @@ loaded profiles and the active one; if Three UK's isn't active,
   when the PMIC stands aside (4 s instead of 22). A `faults=0x80` before the
   first switch-on is the chip's power-on battery limit, lower than ours; it
   clears when the pump goes on. This battery drops about 0.14 V per amp, so
-  above 70 % it can't take much more than 2.4 A. Still to do: the 6 A cap,
-  from about 30 %.
+  above 70 % it can't take much more than 2.4 A.
+  Full run (the same day and power bank, the 6 A cap): from 27 % at 3 A, then
+  6 A from 29 %. It climbed to 5.3 A in a minute and there met 4.45 V: 9.2 V
+  and 2.7 A on the bus with the phone's own use on top, about 27 W, and 23 W
+  into the battery. 42 % to 67 % took 13 minutes. The current falls with the
+  voltage held, 4.4 A at 43 %, 3.3 A at 57 %, 2.6 A at 66 %, and at 73 % the
+  pump handed over to the PMIC. The gauge's highest reading was 4.454 V, the
+  pump 49 °C, no faults. The battery warmed from 38 to 43 °C in three minutes,
+  so the current now eases off by 0.6 A for every degree from 40 °C (3 A at
+  45 °C, never under 2.4 A), which stock doesn't do: 42 °C was the most from
+  then on. Now and then one PMIC reading times out (`Connection timed out`);
+  the next one is fine.
 - **Flat battery**: at 3 % the phone powers off cleanly
   (`UPower.conf.d/50-omamobile-critical.conf`).
 - **Wi-Fi and Bluetooth addresses** (`apollo-addr`, never run on the phone):

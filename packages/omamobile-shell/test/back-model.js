@@ -57,6 +57,10 @@ test("a terminal gets no Escape: Back goes home; a browser gets Alt+Left; Files 
     assert.deepStrictEqual(run('{"class":"org.gnome.NautilusPreviewer","pid":4242}', true), ["wtype -k Escape"])
     assert.deepStrictEqual(run('{"class":"org.gnome.Nautilus","pid":4242}', false),
                            ["hyprctl dispatch " + M.ESCAPE_DOWN, "hyprctl dispatch " + M.ESCAPE_UP])
+    // what a file opens in: the helper, to close it
+    for (const v of M.VIEWERS) assert.deepStrictEqual(run(JSON.stringify({ class: v, pid: 77 }), true), ["files-back 77 close"], v)
+    assert.deepStrictEqual(run('{"class":"mpv","pid":77}', false),
+                           ["hyprctl dispatch " + M.ESCAPE_DOWN, "hyprctl dispatch " + M.ESCAPE_UP])
     // nothing focused (a shell sheet has the keyboard), or no answer: Escape, never home
     assert.deepStrictEqual(run("{}", true), ["wtype -k Escape"])
     assert.deepStrictEqual(run("Invalid", true), ["wtype -k Escape"])

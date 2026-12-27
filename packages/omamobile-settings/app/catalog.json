@@ -20,7 +20,7 @@
       {
         "id": "keyboard",
         "title": "Keyboard",
-        "detail": "Swipe typing",
+        "detail": "Size and swipe typing",
         "icon": "keyboard",
         "page": "keyboard",
         "requires": "keyboard"

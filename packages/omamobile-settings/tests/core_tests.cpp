@@ -40,8 +40,9 @@ private slots:
         QFile k(stubs("on") + "/keyboard.sh");
         QVERIFY(k.open(QIODevice::WriteOnly));
         k.write("printf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/keyboard-calls\"\n"
+                "t=100; case \"$*\" in 'set tall 150') t=150 ;; esac\n"
                 "case \"$*\" in 'set swipe off') s=false e= ;; 'set spelling american') s=true e=',\"error\":\"no\"' ;; *) s=true e= ;; esac\n"
-                "printf '{\"available\":true,\"swipe\":%s,\"spelling\":\"british\",\"learns\":false%s}\\n' $s \"$e\"\n");
+                "printf '{\"available\":true,\"tall\":%s,\"wide\":100,\"swipes\":true,\"swipe\":%s,\"spelling\":\"british\",\"learns\":false%s}\\n' $t $s \"$e\"\n");
         QFile noSwipe(stubs("off") + "/keyboard.sh");
         QVERIFY(noSwipe.open(QIODevice::WriteOnly));
         noSwipe.write("printf '%s\\n' '{\"available\":false}'\n");
@@ -181,11 +182,24 @@ private slots:
         QTRY_VERIFY(!page->property("busy").toBool());
         QCOMPARE(page->property("status").toString(), QString("no"));
         QCOMPARE(page->property("spelling").toString(), QString("british"));
+        // the height: let go where it was sets nothing, else it snaps to a step
+        auto *tall = page->findChild<QObject *>("tallSize");
+        auto *slider = page->findChild<QObject *>("tallSlider");
+        auto *shown = page->findChild<QObject *>("tallValue");
+        QVERIFY(tall && slider && shown && page->findChild<QObject *>("wideSlider"));
+        const auto commit = [tall](double v) { return QMetaObject::invokeMethod(tall, "commit", Q_ARG(QVariant, v)); };
+        QCOMPARE(slider->property("value").toInt(), 100);
+        QVERIFY(commit(102));
+        QVERIFY(!page->property("busy").toBool());
+        QVERIFY(commit(148));
+        QTRY_VERIFY(!page->property("busy").toBool());
+        QCOMPARE(slider->property("value").toInt(), 150);
+        QCOMPARE(shown->property("text").toString(), QString(u"150\u00a0%"));
         QFile calls(stubs("on") + "/keyboard-calls");
         QVERIFY(calls.open(QIODevice::ReadOnly));
-        QCOMPARE(calls.readAll(), QByteArray("get\nset swipe off\nset spelling american\n"));
+        QCOMPARE(calls.readAll(), QByteArray("get\nset swipe off\nset spelling american\nset tall 150\n"));
     }
-    void keyboardPageSaysWhenItCannotSwipe() {
+    void keyboardPageSaysWhenItCannotChangeIt() {
         ActionRunner runner;
         runner.setBackendDir(stubs("off"));
         Backend backend;
@@ -198,7 +212,7 @@ private slots:
         QVERIFY2(page, qPrintable(component.errorString()));
         QTRY_VERIFY(!page->property("busy").toBool());
         QVERIFY(!page->property("available").toBool());
-        QCOMPARE(page->property("status").toString(), QString("This keyboard has no swipe typing."));
+        QCOMPARE(page->property("status").toString(), QString("Settings cannot change this keyboard."));
     }
     void vibrationPageShowsAndSetsTheStrength() {
         ActionRunner runner;

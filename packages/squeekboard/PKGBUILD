@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: 0BSD
 #
 # squeekboard with swipe typing, from its own repository
-# (github.com/Imdabossou/Squeekboard-Swipe): a fork that follows squeekboard's
+# (github.com/Imdabossou/SqueekboardSwipe): a fork that follows squeekboard's
 # releases. Named only: a device that wants it lists it in ROOTFS_PACKAGES.
 # Without it Arch's own squeekboard is installed; nothing else depends on which.
 #
@@ -12,11 +12,11 @@
 # Ghassan Alduraibi, Philip Goto.
 pkgname=squeekboard
 pkgver=1.43.1
-_commit=98f6383948d27adef993bfa088f5df112514da7c
-pkgrel=6.3
+_commit=39eac91116fc8f6952e8432b1ef3ba95330184e1
+pkgrel=6.4
 pkgdesc='An on-screen-keyboard input method for Wayland, with swipe typing'
 arch=(aarch64)
-url='https://github.com/Imdabossou/Squeekboard-Swipe'
+url='https://github.com/Imdabossou/SqueekboardSwipe'
 # The last three: the words
 license=(GPL-3.0-or-later CC-BY-SA-4.0 LicenseRef-CC-BY-2.0-FR LicenseRef-SCOWL)
 depends=(cairo dconf feedbackd gdk-pixbuf2 glib2 glibc gnome-desktop gtk3 libgcc
@@ -26,21 +26,21 @@ optdepends=('python-gobject: squeekboard-entry command')
 conflicts=(stevia)
 provides=(phosh-osk-provider)
 options=(!debug)
-source=("squeekboard-swipe-$_commit.tar.gz::$url/archive/$_commit.tar.gz")
-sha256sums=('96f3e7fc1173d7420abf866a019cf33f46ecc4ff495e734054e56e5152177873')
+source=("squeekboardswipe-$_commit.tar.gz::$url/archive/$_commit.tar.gz")
+sha256sums=('887e2f4fe29779ea208f3fee8afc62394904471d2270f4b9a82aa14df902916b')
 
 prepare() {
-  cd "Squeekboard-Swipe-$_commit"
+  cd "SqueekboardSwipe-$_commit"
   cargo fetch --locked --target "$(rustc --print host-tuple)"
 }
 
 build() {
-  arch-meson "Squeekboard-Swipe-$_commit" build --buildtype=release
+  arch-meson "SqueekboardSwipe-$_commit" build --buildtype=release
   CARGO_NET_OFFLINE=true meson compile -C build
 }
 
 package() {
   meson install -C build --destdir "$pkgdir" --no-rebuild
   install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" \
-    "Squeekboard-Swipe-$_commit"/words/{WORDS,SCOWL}
+    "SqueekboardSwipe-$_commit"/words/{WORDS,SCOWL}
 }

@@ -215,6 +215,7 @@ Item {
     opened = true
     focusInputOnShow = payload.focus === true
     focusDrawer()
+    if (focusInputOnShow) takeKeyboard()
     settleTo(true, gesture ? gestureSpeed : 0)
     gestureSpeed = 0
   }
@@ -225,6 +226,7 @@ Item {
   // focus back first, so nothing asks for the keyboard as the drawer goes.
   function close() {
     if (input.activeFocus) sheet.forceActiveFocus()
+    takingKeyboard = false
     opened = false
     query = ""
     homeSwipe = false
@@ -239,9 +241,12 @@ Item {
     else close()
   }
 
-  function expand() {
-    if (shell && typeof shell.summon === "function") shell.summon(pluginId, "{}")
-    else open("{}")
+  // typing: the search pill was tapped, so the field is ready with the
+  // keyboard up, one tap in all. A swipe up only shows the apps.
+  function expand(typing) {
+    var payload = typing === true ? '{"focus":true}' : "{}"
+    if (shell && typeof shell.summon === "function") shell.summon(pluginId, payload)
+    else open(payload)
   }
 
   // Back (omamobile.back's BackLink.js) closes the drawer. Opened by a swipe
@@ -404,6 +409,17 @@ Item {
     else sheet.forceActiveFocus()
   }
 
+  // Hyprland gives a mapped layer the keyboard only when it turns exclusive
+  // (or is touched), and the on-screen keyboard follows the focused field.
+  // So exclusive just until the field has it, half a second at most.
+  property bool takingKeyboard: false
+  function takeKeyboard() {
+    takingKeyboard = true
+    keyboardTaken.interval = 500
+    keyboardTaken.restart()
+  }
+  Timer { id: keyboardTaken; onTriggered: root.takingKeyboard = false }
+
   // The home screen's swipe up (omamobile.home, through DrawerLink.js):
   // begin once its finger turns out to be going up, move with how far it
   // has gone up (px), end with its speed (px/s, negative up). The drawer
@@ -480,7 +496,7 @@ Item {
             anchors.margins: Style.spacing.xxl
             anchors.bottomMargin: root.dockBottomMargin
             placeholder: (root.hasAgent ? "Search apps or ask " + root.agentName + "…" : "Search apps…")
-            onTapped: root.expand()
+            onTapped: root.expand(true)
             // Hold: the voice bar, as a hold on the home pill.
             onHeld: root.voiceHold()
           }
@@ -642,7 +658,7 @@ Item {
   // The on-screen keyboard's calls are omamobile.keyboard's (squeekboard's
   // sm.puri.OSK0 SetVisible): through IPC, as goHome reaches the home
   // screen, since a plugin only calls into its own panels. method:
-  // hideKeyboard, showKeyboard or toggleKeyboard.
+  // hideKeyboard, showKeyboard, showForField or toggleKeyboard.
   function keyboardCall(method) {
     console.log("omamobile-home-indicator: keyboard", method)
     Quickshell.execDetached(["qs", "ipc", "-p", Quickshell.shellDir, "call", "shell", "call", "omamobile.keyboard", method, ""])
@@ -837,7 +853,9 @@ Item {
     WlrLayershell.layer: WlrLayer.Top
     // OnDemand, not Exclusive: Hyprland sends no touch to other layers while
     // one holds exclusive focus, and that includes the on-screen keyboard.
-    WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+    // Except for the moment an open takes the keyboard (takeKeyboard).
+    WlrLayershell.keyboardFocus: !root.opened ? WlrKeyboardFocus.None
+      : root.takingKeyboard ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
 
     // The home screen dims under the rising drawer: Omarchy's own menu
     // scrim (the theme's), as strong as the drawer is open. It shows only
@@ -1168,6 +1186,15 @@ Item {
           foreground: root.foreground
           text: root.query
           onTextEdited: root.query = text
+          // Back put the keyboard away and left the field focused: nothing
+          // changes with another tap, so the keyboard has to be asked for.
+          property bool hadFocus: false
+          onPressed: hadFocus = activeFocus
+          onReleased: if (hadFocus && !root.oskOpen) root.keyboardCall("showForField")
+          onActiveFocusChanged: if (activeFocus && root.takingKeyboard) {
+            keyboardTaken.interval = 50
+            keyboardTaken.restart()
+          }
           Keys.onReturnPressed: root.activate()
           Keys.onEnterPressed: root.activate()
           Keys.onEscapePressed: {

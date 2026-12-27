@@ -52,9 +52,10 @@ terminals' font size) and `omarchy-hyprland-toggle no-animations` (also blur and
 runs `backends/accessibility.sh`, which reads the size back from `~/.config/omarchy/shell.toml` and the animations from
 the running Hyprland, and puts the flag back when Hyprland didn't take it (with no running Hyprland it keeps the flag for the next start and says so). A control whose command is missing isn't shown.
 
-A fourth page, Keyboard, turns swipe typing on or off, picks the English spelling a swipe gives and whether the
-keyboard learns words (`backends/keyboard.sh`, squeekboard's own GSettings keys). Its row shows only where the
-on-screen keyboard has those keys: squeekboard from github.com/Imdabossou/Squeekboard-Swipe, not the one it comes from.
+A fourth page, Keyboard, sets the on-screen keyboard's height, 80 to 200 %, for the phone held upright and on its side,
+with a field to try it. Where the keyboard has swipe typing (squeekboard from github.com/Imdabossou/SqueekboardSwipe)
+it also turns that on or off, picks the English spelling a swipe gives and whether the keyboard learns words
+(`backends/keyboard.sh`, squeekboard's own GSettings keys). Its row shows where the on-screen keyboard is squeekboard.
 
 A fifth page, Vibration, sets how strong the motor plays, from off to 100 % (`backends/vibration.sh`, feedbackd's own
 cap `max-haptic-strength`), and plays a tick at the new strength. Its row shows only where feedbackd has that key and

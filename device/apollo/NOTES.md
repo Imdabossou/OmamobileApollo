@@ -1257,7 +1257,7 @@ Until the image has it, `nfctool -d nfc0 -0` before `apollo-nfc disable`.
 ## Keyboard with swipe typing (2026-12-26)
 
 The image installs `packages/squeekboard`: squeekboard 1.43.1 with swipe
-typing, from its own repository (github.com/Imdabossou/Squeekboard-Swipe).
+typing, from its own repository (github.com/Imdabossou/SqueekboardSwipe).
 It is not device support: without the package in `ROOTFS_PACKAGES` the phone
 gets Arch's squeekboard, and nothing else changes. On this phone 25 of 26
 words swiped by a script came out right, at about 240 ms of CPU a word and

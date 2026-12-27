@@ -69,7 +69,7 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | `fingerprint/`, the apollo bridge | device | The reader in the power key |
 | [`q6voiced`](packages/q6voiced) | device | Sound in calls |
 | [Omaremote](https://github.com/Imdabossou/Omaremote) | device | The infrared remote app, with its quick settings tile |
-| [Squeekboard-Swipe](https://github.com/Imdabossou/Squeekboard-Swipe), in place of `squeekboard` | extra | Slide from letter to letter to type a word; Settings, Keyboard turns it off |
+| [SqueekboardSwipe](https://github.com/Imdabossou/SqueekboardSwipe), in place of `squeekboard` | extra | Slide from letter to letter to type a word; Settings, Keyboard turns it off; the right height on a screen scaled by a fraction |
 
 ### Programs with patches
 
@@ -95,9 +95,12 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | The bar and the quick settings clock laid out around a camera hole in the corner | device |
 | Settings, Display: 144 to 30 Hz, automatic brightness, backlight saving, the notification light | device |
 | Settings, Vibration: on or off, and how strong | general |
+| Settings, Keyboard: how tall it is, upright and on its side | general |
 | The bar comes back after a full-screen video; no gap or rounded corners around a full-screen app | general |
 | Pop-ups wider than the screen are made to fit, with their buttons in reach | general |
-| The Back swipe goes back in browsers, the Files app and the app drawer | general |
+| The Back swipe goes back in browsers, the Files app and the app drawer, and closes a picture, document or video | general |
+| A screenshot is felt, and one press takes one; lost pictures in recent apps come back | general |
+| The search box on the home screen opens the apps with the keyboard up in one tap, and brings it back after Back | general |
 | Programs built on Electron get a scale that fits the phone | general |
 | The keyboard starts again after a crash and closes on the way home; a held key's bell doesn't pile up | general |
 | LibreOffice opens without its welcome and tips windows | general |

@@ -153,6 +153,9 @@ Item {
   // for itself)
   function hideKeyboard() { setVisible(false); return "ok" }
   function showKeyboard() { setVisible(true); return "ok" }
+  // For a text field that already has the focus (the app drawer's), so not
+  // "by hand": it may be up over the home screen, and goes with the field.
+  function showForField() { setVisible(true); shownByHand = false; return "ok" }
   function toggleKeyboard() {
     var show = KeyboardModel.toggleTarget(oskOpen, lastRequest, Date.now() - lastRequestAt)
     setVisible(show)

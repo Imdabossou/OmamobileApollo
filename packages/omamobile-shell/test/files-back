@@ -20,7 +20,7 @@ chmod +x "$tmp"/bin/*
 showing=$((1 << 25)); focused=$((1 << 12)); editable=$((1 << 7))
 item() { printf '[["a","b"],["a","b"],["a","b"],0,0,[],"%s",%d,"",[%d,0]]' "$1" "$2" "$3"; }
 items() { local IFS=,; printf '{"type":"x","data":[[%s]]}' "$*"; }
-run() { env PATH="$tmp/bin:/usr/bin:/bin" MODE="${MODE:-}" ITEMS="$1" bash "$src/bin/omamobile-files-back" "${2:-4242}" 2>&1 || true; }
+run() { env PATH="$tmp/bin:/usr/bin:/bin" MODE="${MODE:-}" ITEMS="$1" bash "$src/bin/omamobile-files-back" "${2:-4242}" ${3:+"$3"} 2>&1 || true; }
 eq() { [[ $1 == "$2" ]] || { echo "FAIL: $3: got $1, want $2" >&2; exit 1; }; }
 back='-M alt -k Left -m alt' esc='-k Escape'
 win=$(item Two 23 $showing) list=$(item 'Content View' 55 $((showing | focused)))
@@ -33,5 +33,10 @@ eq "$(run "$(items "$win" "$(item '' 61 $((showing | focused | editable)))")")" 
 eq "$(run "$(items "$win" "$(item '' 61 $((showing | editable)))")")" "$back" "a text field without the focus"
 eq "$(MODE=nobus run "$(items "$win")")" "$back" "no accessibility bus"
 eq "$(run "$(items "$(item '' 16 $showing)")" 99)" "$back" "not on the bus"
-eq "$(run x nonsense)" "usage: omamobile-files-back PID" "a bad argument"
+eq "$(run x nonsense)" "usage: omamobile-files-back PID [close]" "a bad argument"
+eq "$(run x 4242 open)" "usage: omamobile-files-back PID [close]" "a bad second argument"
+close='-M ctrl -k w -m ctrl'
+eq "$(run "$(items "$win")" 4242 close)" "$close" "a viewer"
+eq "$(run "$(items "$win" "$(item '' 16 $showing)")" 4242 close)" "$esc" "a viewer's dialog"
+eq "$(MODE=nobus run x 4242 close)" "$close" "a viewer that isn't on the bus"
 echo "files back: ok"

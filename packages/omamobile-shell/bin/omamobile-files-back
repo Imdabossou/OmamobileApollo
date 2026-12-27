@@ -3,10 +3,11 @@
 # Back in Files (Nautilus): the folder before, Alt+Left. But while a menu, a dialog or a text field (search, a new name)
 # is open that key does nothing or changes the folder behind it, so then it is Escape, which closes them. Nautilus tells
 # which over the accessibility bus, in about 10 ms; without an answer it is the folder before.
-#   omamobile-files-back PID    the process of the focused window
+# A viewer that Files opened something in is the same, but goes with Ctrl+W, which closes it.
+#   omamobile-files-back PID [close]    the process of the focused window; close: it is a viewer
 set -uo pipefail
 pid=${1:-}
-[[ $pid =~ ^[0-9]+$ ]] || { echo "usage: omamobile-files-back PID" >&2; exit 2; }
+[[ $pid =~ ^[0-9]+$ && ${2:-close} == close ]] || { echo "usage: omamobile-files-back PID [close]" >&2; exit 2; }
 # True if a dialog (roles 2 and 16) shows (state 25), or the focus (12) is in a menu (33, its items 8, 35 and 45) or a
 # field that takes text (state 7). A menu's "shows" isn't enough: Nautilus 51 leaves it set after the menu has closed.
 something_open() {
@@ -20,4 +21,5 @@ something_open() {
     any(.data[0][]; has(25) and ((.[7] | IN(2, 16)) or (has(12) and (has(7) or (.[7] | IN(8, 33, 35, 45))))))' >/dev/null
 }
 if something_open; then exec wtype -k Escape; fi
+if [[ ${2:-} == close ]]; then exec wtype -M ctrl -k w -m ctrl; fi
 exec wtype -M alt -k Left -m alt

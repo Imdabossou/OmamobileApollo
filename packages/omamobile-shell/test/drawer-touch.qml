@@ -90,6 +90,42 @@ Item {
       verify(input.activeFocus)
     }
 
+    function test_an_open_that_asks_takes_the_keyboard_for_a_moment() {
+      openSettled()
+      verify(!harness.takingKeyboard, "a swipe up leaves the keyboard alone")
+      harness.close()
+      tryCompare(harness, "progress", 0, 3000)
+      harness.open(JSON.stringify({ focus: true }))
+      verify(harness.takingKeyboard)
+      tryCompare(harness, "takingKeyboard", false, 1000)
+      harness.open(JSON.stringify({ focus: true }))
+      harness.close()
+      verify(!harness.takingKeyboard, "a closed drawer lets go at once")
+    }
+
+    function tapField() {
+      var c = input.mapToItem(view, input.width / 2, input.height / 2)
+      var t = touchEvent(view)
+      t.press(0, view, c.x, c.y).commit()
+      t.release(0, view, c.x, c.y).commit()
+    }
+
+    // Back hides the keyboard and the field keeps the focus: the next tap
+    // brings the keyboard back.
+    function test_a_tap_on_the_focused_field_brings_the_keyboard_back() {
+      openSettled()
+      harness.oskOpen = false
+      tapField()
+      tryCompare(input, "activeFocus", true)
+      compare(harness.calls, [], "the first tap: the focus brings the keyboard")
+      harness.oskOpen = true
+      tapField()
+      compare(harness.calls, [], "it is up already")
+      harness.oskOpen = false
+      tapField()
+      compare(harness.calls, ["showForField"])
+    }
+
     function test_closing_never_holds_a_focused_field() {
       openSettled()
       input.forceActiveFocus()

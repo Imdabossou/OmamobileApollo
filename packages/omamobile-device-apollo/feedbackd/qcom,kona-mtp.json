@@ -1,0 +1,13 @@
+{
+  "name": "qcom,kona-mtp",
+  "parent-name": "default",
+  "profiles": [
+    {
+      "name": "quiet",
+      "feedbacks": [
+        { "event-name": "button-pressed", "type": "VibraRumble", "duration": 20 },
+        { "event-name": "key-pressed", "type": "VibraPattern", "magnitudes": [0.5], "durations": [7] }
+      ]
+    }
+  ]
+}

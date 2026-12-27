@@ -57,6 +57,17 @@ Item {
     }
   }
 
+  // Under the list, as under the shade.
+  EdgeShut {
+    id: edge
+    x: 0
+    y: 400
+    width: top.width
+    height: 32
+    onShut: shuts++
+    property int shuts: 0
+  }
+
   TestCase {
     id: test
     name: "ShadeTouch"
@@ -160,6 +171,29 @@ Item {
       compare(sheet.forgotten.length, 0)
       compare(sheet.opened.length, 0)
       for (var i = 0; i < repeater.count; i++) compare(rowAt(i).swipeOffset, 0)
+    }
+
+    function test_a_swipe_from_the_bottom_edge_closes_and_scrolls_nothing() {
+      fill(8)
+      edge.shuts = 0
+      drag(edge, 200, 20, 0, -200, 12, 16)
+      tryVerify(function() { return edge.shuts === 1 }, 1000)
+      wait(300)
+      verify(list.contentY < 12, "the list stayed: " + list.contentY)
+      compare(edge.offset, 0)
+      compare(sheet.opened.length, 0)
+    }
+
+    function test_a_tap_on_the_bottom_edge_closes_and_a_short_drag_does_not() {
+      edge.shuts = 0
+      drag(edge, 200, 20, 0, -25, 8, 16)
+      wait(100)
+      compare(edge.shuts, 0)
+      compare(edge.offset, 0)
+      var t = touchEvent(top)
+      t.press(0, top, 200, 420).commit()
+      t.release(0, top, 200, 420).commit()
+      tryVerify(function() { return edge.shuts === 1 })
     }
   }
 }

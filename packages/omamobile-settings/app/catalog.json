@@ -26,6 +26,14 @@
         "requires": "keyboard"
       },
       {
+        "id": "vibration",
+        "title": "Vibration",
+        "detail": "Vibration strength",
+        "icon": "vibration",
+        "page": "vibration",
+        "requires": "vibration"
+      },
+      {
         "id": "accessibility",
         "title": "Accessibility",
         "detail": "Text size and animations",
@@ -78,6 +86,10 @@
   },
   "keyboard": {
     "title": "Keyboard",
+    "rows": []
+  },
+  "vibration": {
+    "title": "Vibration",
     "rows": []
   },
   "accessibility": {

@@ -15,6 +15,7 @@ import "NotificationsModel.js" as NotificationsModel
 import "Readable.js" as Readable
 import "MediaModel.js" as MediaModel
 import "WifiModel.js" as WifiModel
+import "../omamobile.bar/StatusModel.js" as StatusModel
 
 // Pull-down quick settings for the phone. The sheet drops from the top edge
 // over the status bar, collapsed as on Android: a clock header, the first
@@ -1542,7 +1543,7 @@ Item {
       readonly property real cutoutRoom: Math.max(0, root.cutoutLeft - x - contentLeftInset)
       readonly property real handleRoom: handleRow.visible ? handleRow.height + root.pad : 0
       height: Math.min(content.implicitHeight + handleRoom + sheet.contentTopInset + sheet.contentBottomInset, window.height - Style.gapsOut * 2)
-      y: Style.gapsOut - (height + Style.gapsOut * 2) * (1 - root.reveal) + drag.offset
+      y: Style.gapsOut - (height + Style.gapsOut * 2) * (1 - root.reveal) + Math.min(drag.offset, shadeDrag.offset, edge.offset)
       color: Commons.Color.popups.background
       borderSpec: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Math.max(1, Style.space(2)))
       radius: Style.cornerRadius
@@ -2048,7 +2049,7 @@ Item {
       // Sliding changes position, not the settled notification viewport.
       // Expansion still updates the available room through sheet.height.
       readonly property real restingTop: root.wide ? Style.gapsOut : Style.gapsOut + sheet.height + Style.spacing.lg
-      readonly property real room: window.height - restingTop - Style.gapsOut
+      readonly property real room: window.height - restingTop - Math.max(Style.gapsOut, edge.height)
       readonly property real insets: shade.contentTopInset + shade.contentBottomInset
       readonly property real listHeight: root.notifications.length > 0 ? shadeList.contentHeight : shadeEmpty.implicitHeight
       // The media card and the gap under it, when a player is up.
@@ -2066,8 +2067,23 @@ Item {
       radius: Style.cornerRadius
       padding: root.pad
 
-      // Taps on the card stay off the scrim, which would close the sheet.
-      MouseArea { anchors.fill: parent }
+      // Taps on the card stay off the scrim, which would close the sheet. A
+      // swipe up beside the list closes it, as on the sheet.
+      MouseArea {
+        id: shadeDrag
+        objectName: "shadeDrag"
+        anchors.fill: parent
+        property real startY: 0
+        property real offset: 0
+        onPressed: function(mouse) { startY = mapToItem(null, 0, mouse.y).y; offset = 0 }
+        onPositionChanged: function(mouse) { offset = Math.min(0, mapToItem(null, 0, mouse.y).y - startY) }
+        onReleased: {
+          var up = offset < -Style.space(60)
+          offset = 0
+          if (up) root.dismiss()
+        }
+        onCanceled: offset = 0
+      }
 
       Column {
         id: shadeColumn
@@ -2140,6 +2156,8 @@ Item {
           height: Math.max(0, shade.height - shade.insets - shade.mediaRoom - shadeHeader.height - shadeColumn.spacing)
           contentWidth: width
           contentHeight: shadeRows.implicitHeight
+          // With all of it in sight a swipe up is the card's, which closes.
+          interactive: contentHeight > height + 1
           boundsBehavior: Flickable.StopAtBounds
           clip: true
 
@@ -2160,6 +2178,20 @@ Item {
           }
         }
       }
+    }
+
+    EdgeShut {
+      id: edge
+      objectName: "edgeShut"
+      anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+      // As the pill's strip: a whole number of the screen's pixels.
+      readonly property int touch: Math.max(44, Style.space(44))
+      height: StatusModel.wholePixels(touch, Screen.devicePixelRatio)
+      distance: Style.space(40)
+      visible: !root.editing
+      enabled: root.opened
+      opacity: root.reveal
+      onShut: root.dismiss()
     }
   }
 

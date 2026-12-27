@@ -125,6 +125,7 @@ grep -q '/image/venus\.\*' bin/omamobile-apollo-firmware
 grep -q 'mount -t ext4 -o ro,noload' bin/apollo-speaker-cal
 grep -q 'blacklist sdx55m_pon' modprobe.d/omamobile-apollo.conf
 grep -q '^blacklist aw8695_haptics$' modprobe.d/omamobile-apollo-vibration.conf
+python3 -c 'import json; d = json.load(open("feedbackd/qcom,kona-mtp.json")); assert d["name"] == "qcom,kona-mtp" and d["parent-name"] == "default"'
 grep -q '^blacklist nxp_nci_i2c$' modprobe.d/omamobile-apollo-nfc.conf
 echo ok storage
 # The fingerprint: shipped off, Android partitions read-only, persist never

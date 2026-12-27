@@ -1,0 +1,52 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 02:20:00 +0000
+Subject: [PATCH] input: aw8695-haptics: play as strong as asked
+
+The magnitude of an effect was only on or off, so feedbackd's gentler taps
+and its strength setting (max-haptic-strength) did nothing. Scale the
+waveform by the chip's data gain. The ordinary rumble plays as before.
+---
+--- a/drivers/input/misc/aw8695-haptics.c
++++ b/drivers/input/misc/aw8695-haptics.c
+@@ -305,6 +305,7 @@
+ 
+ /* Data Gain */
+ #define AW8695_DATDBG				0x39
++#define AW8695_DATDBG_FULL			0x80	/* the waveform as it is */
+ 
+ /* Boost Debug #4 */
+ #define AW8695_BSTDBG4				0x3a
+@@ -503,6 +504,7 @@
+ 	struct regmap *regmap;
+ 	struct gpio_desc *reset_gpio;
+ 	bool running;
++	u8 gain;
+ 	bool stale;	/* reset, and not yet configured again */
+ 	struct work_struct play_work;
+ 	/* Parameters from devicetree */
+@@ -654,6 +656,14 @@
+ 	if (!level)
+ 		level = effect->u.rumble.weak_magnitude;
+ 
++	/*
++	 * 0x5fff is the force-feedback clients' ordinary rumble and what the
++	 * waveform is made for: it plays as it is from there up, and in
++	 * proportion below. Never above, which would overdrive the motor.
++	 */
++	if (level)
++		haptics->gain = clamp(level * AW8695_DATDBG_FULL / 0x5fff,
++				      1, AW8695_DATDBG_FULL);
+ 	haptics->running = level;
+ 	schedule_work(&haptics->play_work);
+ 
+@@ -762,6 +772,10 @@
+ 	if (err)
+ 		return err;
+ 
++	err = regmap_write(haptics->regmap, AW8695_DATDBG, haptics->gain);
++	if (err)
++		return err;
++
+ 	/* Start vibration */
+ 	return regmap_update_bits(haptics->regmap, AW8695_GO,
+ 		AW8695_GO_ENABLE, AW8695_GO_ENABLE);

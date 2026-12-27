@@ -15,7 +15,7 @@ runner=$(command -v qmltestrunner6 || command -v /usr/lib/qt6/bin/qmltestrunner 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/quicksettings"
-cp "$plugin/NotificationRow.qml" "$plugin/NotificationsModel.js" "$plugin/Readable.js" "$work/quicksettings/"
+cp "$plugin/NotificationRow.qml" "$plugin/EdgeShut.qml" "$plugin/NotificationsModel.js" "$plugin/Readable.js" "$work/quicksettings/"
 cp "$here/shade-touch.qml" "$work/tst_shade_touch.qml"
 
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1

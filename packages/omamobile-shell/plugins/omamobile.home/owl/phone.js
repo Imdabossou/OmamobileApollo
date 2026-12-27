@@ -237,7 +237,7 @@ function actionArgv(name, args) {
   var a = args || []
   function s(i) { return a[i] === undefined || a[i] === null ? "" : String(a[i]) }
   switch (name) {
-  case "haptic": return ["fbcli", "-E", "button-pressed"]
+  case "haptic": return ["sh", "-c", "sleep 1 | fbcli -E button-pressed"]  // fbcli ends it with its input
   case "torch": {
     var v = a[0]
     if (v === true || s(0) === "on" || s(0) === "true") return ["brightnessctl", "--device=" + TORCH, "--quiet", "set", "100%"]

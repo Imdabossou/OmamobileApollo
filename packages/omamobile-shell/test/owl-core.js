@@ -322,7 +322,7 @@ test("an OWL widget runs only when it compiles, can run here and is approved", (
 })
 
 test("phone actions and android.* answers, with mocks", () => {
-  eq(P.actionArgv("haptic", []), ["fbcli", "-E", "button-pressed"])
+  eq(P.actionArgv("haptic", []), ["sh", "-c", "sleep 1 | fbcli -E button-pressed"])
   eq(P.actionArgv("torch", [true]), ["brightnessctl", "--device=white:[tf]*", "--quiet", "set", "100%"])
   eq(P.actionArgv("torch", ["off"]), ["brightnessctl", "--device=white:[tf]*", "--quiet", "set", "0"])
   eq(P.actionArgv("torch", ["toggle"])[0], "sh")

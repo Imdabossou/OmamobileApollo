@@ -499,7 +499,7 @@ function parseProgress(line) {
 
 // A short tick at the start and the end of listening: a feedbackd event, so
 // the user's feedback profile (silent, quiet) decides; nothing without fbcli.
-var HAPTIC_ARGV = ["sh", "-c", "command -v fbcli >/dev/null 2>&1 && exec fbcli -E button-pressed"]
+var HAPTIC_ARGV = ["sh", "-c", "command -v fbcli >/dev/null 2>&1 && sleep 1 | fbcli -E button-pressed"]
 
 // Does this phase change tick? Listening starting, and listening ending.
 function ticks(was, now) {

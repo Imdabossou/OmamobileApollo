@@ -62,7 +62,7 @@ Item {
 
   // Optional feedback uses the same event as the launcher's voice hold.
   function haptic() {
-    Quickshell.execDetached(["sh", "-c", "command -v fbcli >/dev/null 2>&1 && exec fbcli -E button-pressed"])
+    Quickshell.execDetached(["sh", "-c", "command -v fbcli >/dev/null 2>&1 && sleep 1 | fbcli -E button-pressed"])
   }
 
   // `shell call omamobile.back state ''`

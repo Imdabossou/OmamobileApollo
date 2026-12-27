@@ -993,6 +993,17 @@ Also:
   an hour of typing). It now forces standby, and reloads after any reset.
 - The chip ignores a stop now and then when buzzes follow each other closely:
   2 of 300 on the phone with a 2 ms rest before each. Those end after 50 ms.
+- Gesture ticks were often not felt (2026-12-27). `fbcli` takes the end of its
+  input for "end feedback right away", and the shell's detached commands have no
+  input: feedbackd stopped the motor 0.3 to 6 ms after starting it. The shell
+  holds the input open now. feedbackd's own tap is 7 ms, of which the motor runs
+  3 (it starts 4 ms late): `feedbackd/qcom,kona-mtp.json` makes it 20.
+- Strength (kernel patch 0046, 2026-12-27): the driver knew only on and off. It
+  now scales the waveform by the chip's data gain (register 0x39), full from
+  the ordinary rumble's level up. Measured with feedbackd's
+  `max-haptic-strength`: 1.0 and 0.6 give 0x80 (as before), 0.3 0x4c, 0.1 0x19.
+  Settings > Vibration sets it. The key taps in `qcom,kona-mtp.json` ask for the
+  default theme's level, so they are as strong as they were.
 
 ## Sleep on the phone (2026-12-24)
 

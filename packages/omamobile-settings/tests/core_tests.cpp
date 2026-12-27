@@ -45,6 +45,15 @@ private slots:
         QFile noSwipe(stubs("off") + "/keyboard.sh");
         QVERIFY(noSwipe.open(QIODevice::WriteOnly));
         noSwipe.write("printf '%s\\n' '{\"available\":false}'\n");
+        // The vibration motor: one that takes every set but 30, logging each call's arguments, and none
+        QFile v(stubs("on") + "/vibration.sh");
+        QVERIFY(v.open(QIODevice::WriteOnly));
+        v.write("printf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/vibration-calls\"\n"
+                "case \"$*\" in get) s=100 e= ;; 'set strength 30') s=60 e=',\"error\":\"no\"' ;; *) s=$3 e= ;; esac\n"
+                "printf '{\"available\":true,\"strength\":%s%s}\\n' $s \"$e\"\n");
+        QFile noMotor(stubs("off") + "/vibration.sh");
+        QVERIFY(noMotor.open(QIODevice::WriteOnly));
+        noMotor.write("printf '%s\\n' '{\"available\":false}'\n");
         // "rec": a charger that starts with no limit, takes every set, and logs each call's arguments
         QVERIFY(QDir(m_stubs.path()).mkpath("rec"));
         QFile rec(stubs("rec") + "/charge.sh");
@@ -57,11 +66,12 @@ private slots:
         Backend on;
         on.setBackendDir(stubs("on"));
         QCOMPARE(on.rows().size(), 3);
-        QTRY_COMPARE(on.rows().size(), 5); // Battery and Keyboard
+        QTRY_COMPARE(on.rows().size(), 6); // Battery, Keyboard and Vibration
         Backend off;
         off.setBackendDir(stubs("off"));
         off.setToolAvailable("charge", true);
         off.setToolAvailable("keyboard", true);
+        off.setToolAvailable("vibration", true);
         QTRY_COMPARE(off.rows().size(), 3); // the probe's answer clears it
     }
     void navigationRejectsUnknownAndHiddenActions() {
@@ -189,6 +199,59 @@ private slots:
         QTRY_VERIFY(!page->property("busy").toBool());
         QVERIFY(!page->property("available").toBool());
         QCOMPARE(page->property("status").toString(), QString("This keyboard has no swipe typing."));
+    }
+    void vibrationPageShowsAndSetsTheStrength() {
+        ActionRunner runner;
+        runner.setBackendDir(stubs("on"));
+        Backend backend; // outlives the engine, as above; its probe gets the other stub, so only the page's calls are logged
+        backend.setBackendDir(stubs("off"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("actions", &runner);
+        QQmlComponent component(&engine, QUrl("qrc:/VibrationPage.qml"));
+        QFile::remove(stubs("on") + "/vibration-calls");
+        std::unique_ptr<QObject> page(component.create());
+        QVERIFY2(page, qPrintable(component.errorString()));
+        QTRY_VERIFY(!page->property("busy").toBool());
+        auto *slider = page->findChild<QObject *>("vibrationSlider");
+        auto *value = page->findChild<QObject *>("vibrationValue");
+        QVERIFY(slider && value);
+        QCOMPARE(slider->property("value").toInt(), 100);
+        QCOMPARE(page->property("status").toString(), QString());
+        const auto commit = [&page](double v) { return QMetaObject::invokeMethod(page.get(), "commit", Q_ARG(QVariant, v)); };
+        QVERIFY(commit(100)); // let go where it was: nothing to set
+        QVERIFY(!page->property("busy").toBool());
+        QVERIFY(commit(58)); // snaps to a step
+        QTRY_VERIFY(!page->property("busy").toBool());
+        QCOMPARE(slider->property("value").toInt(), 60);
+        QCOMPARE(value->property("text").toString(), QString(u"60\u00a0%"));
+        // a set that didn't take says so, and the slider goes back to what the phone holds
+        slider->setProperty("value", 30); // as a finger does, which breaks the binding
+        QVERIFY(commit(30));
+        QTRY_VERIFY(!page->property("busy").toBool());
+        QCOMPARE(page->property("status").toString(), QString("no"));
+        QCOMPARE(slider->property("value").toInt(), 60);
+        QVERIFY(commit(0));
+        QTRY_VERIFY(!page->property("busy").toBool());
+        QCOMPARE(value->property("text").toString(), QString("Off"));
+        QFile calls(stubs("on") + "/vibration-calls");
+        QVERIFY(calls.open(QIODevice::ReadOnly));
+        QCOMPARE(calls.readAll(), QByteArray("get\nset strength 60\nset strength 30\nset strength 0\n"));
+    }
+    void vibrationPageSaysWhenThereIsNoMotor() {
+        ActionRunner runner;
+        runner.setBackendDir(stubs("off"));
+        Backend backend;
+        backend.setBackendDir(stubs("off"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("actions", &runner);
+        QQmlComponent component(&engine, QUrl("qrc:/VibrationPage.qml"));
+        std::unique_ptr<QObject> page(component.create());
+        QVERIFY2(page, qPrintable(component.errorString()));
+        QTRY_VERIFY(!page->property("busy").toBool());
+        QVERIFY(!page->property("available").toBool());
+        QCOMPARE(page->property("status").toString(), QString("Settings cannot set the vibration strength on this phone."));
     }
     void runnerKnowsChargeAndRejectsOthers() {
         ActionRunner runner;

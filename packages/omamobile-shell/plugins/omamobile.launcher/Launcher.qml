@@ -624,9 +624,11 @@ Item {
   Timer { id: switchDone; interval: 500; onTriggered: root.switching = false }
 
   // A short tap of the vibration motor (feedbackd's button-pressed, so the
-  // feedback profile decides; nothing without fbcli).
+  // feedback profile decides; nothing without fbcli). fbcli takes the end of
+  // its input for "end it right away", and a detached command has none: the
+  // sleep holds it open, or the motor stops before it has begun.
   function tick() {
-    Quickshell.execDetached(["sh", "-c", "command -v fbcli >/dev/null 2>&1 && exec fbcli -E button-pressed"])
+    Quickshell.execDetached(["sh", "-c", "command -v fbcli >/dev/null 2>&1 && sleep 1 | fbcli -E button-pressed"])
   }
   function startsSideways(x, y) {
     return Math.abs(x) >= 12 && Math.abs(x) > Math.abs(y) * 1.5

@@ -55,6 +55,10 @@ the running Hyprland, and puts the flag back when Hyprland didn't take it (with 
 A fourth page, Keyboard, turns swipe typing on or off, picks the English spelling a swipe gives and whether the
 keyboard learns words (`backends/keyboard.sh`, squeekboard's own GSettings keys). Its row shows only where the
 on-screen keyboard has those keys: squeekboard from github.com/Imdabossou/Squeekboard-Swipe, not the one it comes from.
+
+A fifth page, Vibration, sets how strong the motor plays, from off to 100 % (`backends/vibration.sh`, feedbackd's own
+cap `max-haptic-strength`), and plays a tick at the new strength. Its row shows only where feedbackd has that key and
+the phone has a vibration motor. How finely the steps feel is up to the motor's kernel driver.
 Omarchy's existing tools continue to provide the other settings changes. Network, wallpaper, app management and
 recording controls are separate future contributions with their own runtime
 contracts and tests; this catalog does not offer those routes.

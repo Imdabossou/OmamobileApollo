@@ -100,6 +100,9 @@ package() {
   install -Dm755 "$s/bin/omamobile-gnss" "$pkgdir/usr/bin/omamobile-gnss"
   install -Dm644 "$s/geoclue/90-omamobile-apollo.conf" "$pkgdir/etc/geoclue/conf.d/90-omamobile-apollo.conf"
   install -Dm644 "$s/geoclue/gnss.conf" "$pkgdir/etc/omamobile-apollo/gnss.conf"
+  # feedbackd picks its theme by the device tree's compatible: this one's is
+  # still the bootloader's. The motor needs 4 ms to start; the default tap is 7.
+  install -Dm644 -t "$pkgdir/usr/share/feedbackd/themes" "$s/feedbackd/qcom,kona-mtp.json"
   install -Dm644 "$s/polkit/50-omamobile-gnss.rules" "$pkgdir/usr/share/polkit-1/rules.d/50-omamobile-gnss.rules"
   install -Dm644 -t "$pkgdir/usr/lib/systemd/user" "$s/systemd/user/omamobile-geoclue-agent.service" \
     "$s/systemd/user/omamobile-autobrightness.service"

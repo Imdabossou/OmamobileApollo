@@ -32,6 +32,15 @@ TestCase {
             id: drag
             property real offset: 0
         }
+        QtObject {
+            id: shadeDrag
+            property real offset: 0
+        }
+        QtObject {
+            id: edge
+            property real offset: 0
+            property real height: 32
+        }
         Item {
             id: sheet
             height: root.baseHeight
@@ -76,7 +85,7 @@ TestCase {
         }, 600);
         console.log("REVEAL_GEOMETRY_UPDATES", root.roomChanges, root.heightChanges);
         CHURN;
-        compare(shade.room, window.height - style.gapsOut - sheet.height - style.spacing.lg - style.gapsOut);
+        compare(shade.room, window.height - style.gapsOut - sheet.height - style.spacing.lg - Math.max(style.gapsOut, edge.height));
     }
     function test_endStateAndExpansion() {
         root.reveal = 1;
@@ -112,7 +121,7 @@ TestCase {
             window.height = v.h;
             root.baseHeight = v.sheet;
             shade.natural = v.n;
-            var room = v.h - (v.wide ? style.gapsOut : style.gapsOut + v.sheet + style.spacing.lg) - style.gapsOut;
+            var room = v.h - (v.wide ? style.gapsOut : style.gapsOut + v.sheet + style.spacing.lg) - Math.max(style.gapsOut, edge.height);
             compare(shade.room, room);
             compare(shade.height, Math.min(v.n, room));
             compare(shade.y, v.wide ? style.gapsOut : style.gapsOut + v.sheet + style.spacing.lg);

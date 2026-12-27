@@ -573,6 +573,30 @@ Item {
       tryVerify(function() { return test.offCentre(cards) < 1 }, 2000, "centred")
     }
 
+    // The keyboard goes, every window changes size and every copy ends.
+    function test_lost_pictures_come_back() {
+      var a = fakeWindow.createObject(top), b = fakeWindow.createObject(top, { appId: "chromium" })
+      openWith([a, b])
+      var copies = []
+      function collect(item) {
+        if (item.objectName === "appPicture") copies.push(item)
+        for (var i = 0; i < item.children.length; i++) collect(item.children[i])
+      }
+      tryVerify(function() { copies = []; collect(overlay.contentItem); return copies.length === 2 }, 2000)
+      for (var i = 0; i < 2; i++) { copies[i].failed = true; verify(!copies[i].hasContent) }
+      tryVerify(function() { return copies[0].hasContent && copies[1].hasContent }, 400, "both show their app again")
+      var starts = copies[0].starts
+      wait(700)
+      compare(copies[0].starts, starts, "a picture that is there is left alone")
+      // Closed for good: nothing asks for a copy of it.
+      copies[0].failed = true
+      sw.close()
+      tryVerify(function() { return !overlay.visible }, 2000)
+      starts = copies[1].starts
+      wait(200)
+      compare(copies[1].starts, starts, "nor while recent apps are away")
+    }
+
     // A window that gets its size after it is shown still opens centred.
     function test_centred_after_a_resize() {
       var a = fakeWindow.createObject(top), b = fakeWindow.createObject(top, { appId: "chromium" })

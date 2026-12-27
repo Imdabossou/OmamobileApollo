@@ -11,4 +11,7 @@ if [ -n "$device" ] && [ -r "$sys/class/backlight/$device/bl_power" ] &&
   exit 0
 fi
 hyprctl monitors -j 2>/dev/null | jq -e 'any(.[]; .dpmsStatus == false)' >/dev/null && exit 0
-exec omarchy-capture-screenshot fullscreen
+omarchy-capture-screenshot fullscreen || exit
+# A tap of the motor once it is taken: the notification may be silenced.
+command -v fbcli >/dev/null 2>&1 && sleep 1 | fbcli -E button-pressed
+exit 0

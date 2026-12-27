@@ -21,6 +21,10 @@ cat >"$t/bin/omarchy-capture-screenshot" <<STUB
 #!/bin/bash
 echo "\$*" >>"$log"
 STUB
+cat >"$t/bin/fbcli" <<STUB
+#!/bin/bash
+echo "\$*" >>"$log.felt"
+STUB
 chmod +x "$t"/bin/*
 
 export PATH="$t/bin:$PATH" OMAMOBILE_KEYS_SYSFS="$t/sys"
@@ -33,6 +37,7 @@ grep -c 'root.scriptPath("screenshot.sh")' "$here/plugins/omamobile.quicksetting
 echo '[{"dpmsStatus": true}]' >"$t/monitors.json"
 sh "$here/plugins/omamobile.quicksettings/screenshot.sh"
 [[ $(cat "$log") == "fullscreen" ]] || fail "takes fullscreen shot when panel and DPMS are on"
+[[ $(cat "$log.felt") == "-E button-pressed" ]] || fail "a screenshot is felt"
 
 : >"$log"; echo 4 >"$t/sys/class/backlight/panel/bl_power"
 echo '[{"dpmsStatus": true}]' >"$t/monitors.json"

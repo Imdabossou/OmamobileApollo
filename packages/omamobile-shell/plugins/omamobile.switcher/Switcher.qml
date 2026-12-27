@@ -626,9 +626,25 @@ Item {
             // still running, the compositor ended it with the window and the
             // shell's next request was a protocol error, which took the whole
             // shell down (it restarted, home screen and all).
-            captureSource: overlay.visible && !root.closingAll && !card.closing
+            captureSource: overlay.visible && !root.closingAll && !card.closing && !again
               && (!root.lifting || root.opened || root.pictured || slot.ListView.isCurrentItem) ? slot.modelData : null
             live: true
+
+            // The compositor ends a copy when its window changes size between
+            // two frames, as every app does when the keyboard goes, and
+            // Quickshell doesn't start it again: the card stayed empty. So ask
+            // again, soon for a picture that was lost, later for one that has
+            // yet to come (asking again would only put it off).
+            property bool lost: false
+            property bool again: false
+            onHasContentChanged: if (!hasContent) lost = true
+            onCaptureSourceChanged: lost = false
+            Timer {
+              interval: copy.lost ? 50 : 600
+              repeat: true
+              running: copy.captureSource !== null && !copy.hasContent
+              onTriggered: { copy.again = true; copy.again = false }
+            }
           }
 
           // The keyboard, cut out of one picture of the screen, taken while

@@ -384,6 +384,10 @@ cat >"$t/bin/omarchy-capture-screenshot" <<STUB
 #!/bin/bash
 echo "screenshot \$*" >>"$log"
 STUB
+cat >"$t/bin/fbcli" <<STUB
+#!/bin/bash
+echo "feedback \$*" >>"$log"
+STUB
 chmod +x "$t"/bin/*
 echo false >"$t/locked"
 echo 0 >"$t/sys/class/backlight/panel/bl_power"
@@ -396,6 +400,10 @@ shot_chord() { reset; keys power-down; keys volume-down; sleep "$shot_wait"; }
 
 reset; keys power-down; keys volume-down
 logged "screenshot fullscreen" || fail "screenshot chord fires when panel is lit"
+logged "feedback -E button-pressed" || fail "a screenshot is felt"
+# Volume down repeats while it is held: still one picture.
+reset; keys power-down; keys volume-down & keys volume-down & keys volume-down; wait; sleep "$shot_wait"
+[[ $(grep -c "screenshot fullscreen" "$log") == 1 ]] || fail "one screenshot for a held chord"
 
 echo false >"$t/dpms"
 shot_chord

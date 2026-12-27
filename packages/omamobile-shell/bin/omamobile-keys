@@ -151,8 +151,10 @@ in_chord() {
 chord() {
   touch "$state/chord"
   # Power's release bind won't fire after the second key, so forget it now:
-  # a later volume press on its own must not count as a chord.
-  rm -f "$state/power"
+  # a later volume press on its own must not count as a chord. Volume down
+  # repeats while held: only the call that removes the marker takes the
+  # picture, or a second one tells the first to quit.
+  rm "$state/power" 2>/dev/null || return 0
   # A moment for the fingers to leave the keys, then Omarchy's screenshot:
   # saved, copied, and a notification with a thumbnail to edit. Skip when the
   # panel is off or still shutting down (#1238): a capture while dark fails to
@@ -164,7 +166,9 @@ chord() {
       going_off=$(cat "$state/going-off" 2>/dev/null || echo 0)
       (( $(now) - ${going_off:-0} < 5000 )) && exit 0
     fi
-    screen_off || omarchy-capture-screenshot fullscreen
+    screen_off && exit 0
+    # A tap of the motor once it is taken: the notification may be silenced.
+    omarchy-capture-screenshot fullscreen && command -v fbcli && sleep 1 | fbcli -E button-pressed
   ) >/dev/null 2>&1 &
 }
 

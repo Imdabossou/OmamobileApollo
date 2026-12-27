@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 03:11:26 +0000
-Subject: [PATCH 2/2] Record with the encoder on a phone's own chip
+Subject: [PATCH 2/3] Record with the encoder on a phone's own chip
 
 Qt rates x264 and a V4L2 memory-to-memory encoder alike and takes x264, which
 comes first: 1080p kept a phone's processor busy for longer than the video
@@ -9,14 +9,16 @@ lasts. When the chip has an H.264 encoder, leave x264 out.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- src/mediautils.cpp | 26 ++++++++++++++++++++++++++
- 1 file changed, 26 insertions(+)
+ src/mediautils.cpp | 28 ++++++++++++++++++++++++++++
+ src/mediautils.h   |  2 ++
+ src/writer.cpp     |  7 +++++++
+ 3 files changed, 37 insertions(+)
 
 diff --git a/src/mediautils.cpp b/src/mediautils.cpp
-index f19acb6..9e35770 100644
+index f19acb6..8f68519 100644
 --- a/src/mediautils.cpp
 +++ b/src/mediautils.cpp
-@@ -88,6 +88,28 @@ bool media::completeFrame(const QVideoFrame &frame) {
+@@ -88,6 +88,30 @@ bool media::completeFrame(const QVideoFrame &frame) {
      mapped.unmap();
      return complete;
  }
@@ -42,17 +44,50 @@ index f19acb6..9e35770 100644
 +    }
 +    return false;
 +}
++static bool recordsOnChip = false;
++bool media::chipEncoder() { return recordsOnChip; }
  void media::useFfmpeg() {
      qputenv("QT_MEDIA_BACKEND", "ffmpeg");
      // Loading the backend tries every hardware API before returning, about two
-@@ -95,6 +117,10 @@ void media::useFfmpeg() {
+@@ -95,6 +119,10 @@ void media::useFfmpeg() {
      // only needs the APIs behind NVENC (CUDA) and Intel and AMD's encoders (VA-API).
      for (const char *variable : {"QT_FFMPEG_ENCODING_HW_DEVICE_TYPES", "QT_FFMPEG_DECODING_HW_DEVICE_TYPES"})
          if (!qEnvironmentVariableIsSet(variable)) qputenv(variable, "cuda,vaapi");
 +    // Qt rates x264 and a V4L2 encoder the same and takes the first, x264, which
 +    // keeps every core of a phone busy. Without it, Qt takes the chip's.
 +    if (!qEnvironmentVariableIsSet("QT_FFMPEG_EXCLUDE_ENCODERS") && chipEncodesH264())
-+        qputenv("QT_FFMPEG_EXCLUDE_ENCODERS", "libx264,libx264rgb,h264_vulkan");
++        recordsOnChip = qputenv("QT_FFMPEG_EXCLUDE_ENCODERS", "libx264,libx264rgb,h264_vulkan");
  }
  double media::targetFps(double minimum, double maximum) { return std::clamp(30.0, minimum, maximum); }
  int media::bestFormat(const QList<Format> &formats) {
+diff --git a/src/mediautils.h b/src/mediautils.h
+index d05cd51..20315fe 100644
+--- a/src/mediautils.h
++++ b/src/mediautils.h
+@@ -24,6 +24,8 @@ bool completeJpeg(const uchar *data, qsizetype size);
+ bool completeFrame(const QVideoFrame &frame);
+ // Chooses Qt's FFmpeg backend, which takes custom timestamped frames, before anything loads it.
+ void useFfmpeg();
++// Whether useFfmpeg() left the recording to the chip's encoder.
++bool chipEncoder();
+ double targetFps(double minimum, double maximum);
+ // The source to use: the remembered one while it's connected, else the default, else the first connected.
+ QString chooseSource(const QStringList &connected, const QString &preferred, const QString &remembered);
+diff --git a/src/writer.cpp b/src/writer.cpp
+index d440980..dba4863 100644
+--- a/src/writer.cpp
++++ b/src/writer.cpp
+@@ -309,6 +309,13 @@ bool Writer::start(const QString &path, const QVideoFrameFormat &format,
+     m_recorder.setVideoResolution(format.frameSize());
+     m_recorder.setVideoFrameRate(fps);
+     m_recorder.setQuality(QMediaRecorder::VeryHighQuality);
++    if (media::chipEncoder()) {
++        // Such an encoder has no quality setting, and Qt asks it for a bitrate
++        // that made 30 MB of every second. 0.3 bits a pixel: 19 Mb/s for 1080p30.
++        const QSize size = format.frameSize();
++        m_recorder.setEncodingMode(QMediaRecorder::AverageBitRateEncoding);
++        m_recorder.setVideoBitRate(qRound(size.width() * size.height() * fps * 0.3));
++    }
+     m_recorder.setAudioBitRate(192000);
+     m_recorder.setOutputLocation(QUrl::fromLocalFile(path));
+     m_recorder.record();

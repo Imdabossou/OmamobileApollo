@@ -1,0 +1,167 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 15:04:52 +0000
+Subject: [PATCH 3/3] Fit the controls on a phone held upright
+
+After a recording, "New recording" ran over the time and Save was past the
+edge of a 450 pixel wide window. Below 600 pixels the controls now move
+closer together, and the quit and shortcut dialogs use one column.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/Main.qml       | 43 ++++++++++++++++++++++++++-----------------
+ tests/ui_tests.cpp | 25 +++++++++++++++++++++++++
+ 2 files changed, 51 insertions(+), 17 deletions(-)
+
+diff --git a/src/Main.qml b/src/Main.qml
+index 00c4e8a..299e4f6 100644
+--- a/src/Main.qml
++++ b/src/Main.qml
+@@ -19,6 +19,8 @@ ApplicationWindow {
+     readonly property color accent: theme.accent
+     readonly property color accentForeground: theme.foreground
+     readonly property int cornerRadius: theme.radius
++    // A phone held upright: the controls move closer together so that all of them fit.
++    readonly property bool narrow: width < 600
+     // Right-to-left languages mirror the window; the Translator sets the application's layout direction.
+     // Popups don't inherit it, so each dialog's content and buttons opt in too.
+     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
+@@ -445,7 +447,7 @@ ApplicationWindow {
+         }
+         RowLayout {
+             Layout.fillWidth: true; Layout.preferredHeight: 104; Layout.maximumHeight: 104
+-            Layout.leftMargin: 22; Layout.rightMargin: 16; spacing: 16
++            Layout.leftMargin: win.narrow ? 16 : 22; Layout.rightMargin: 16; spacing: win.narrow ? 8 : 16
+             Item {
+                 Layout.fillWidth: true; Layout.preferredWidth: 1; implicitHeight: 64
+                 ColumnLayout {
+@@ -471,16 +473,18 @@ ApplicationWindow {
+                 }
+                 ActionButton {
+                     objectName: "newRecording"
+-                    visible: win.finished; flat: true; iconPath: win.icons.back; text: qsTr("New recording")
++                    visible: win.finished; flat: true; iconPath: win.icons.back; text: win.narrow ? qsTr("New") : qsTr("New recording")
++                    Accessible.name: qsTr("New recording")
+                     anchors.left: parent.left; anchors.leftMargin: -14; anchors.verticalCenter: parent.verticalCenter
+                     enabled: !win.busy && !backend.dialogOpen
+                     onClicked: win.leaveTake("new")
+                 }
+             }
+             RowLayout {
+-                spacing: 18
++                spacing: win.narrow ? 10 : 18
+                 Label {
+-                    Layout.preferredWidth: 90; horizontalAlignment: Text.AlignRight
++                    objectName: "elapsed"
++                    Layout.preferredWidth: win.narrow ? 64 : 90; horizontalAlignment: Text.AlignRight
+                     text: win.finished ? win.preciseTime(editBar.playheadSec) : win.time(backend.duration)
+                     font.family: "monospace"; font.pixelSize: win.finished ? 13 : 18
+                     color: win.finished ? win.dimColor : backend.state === "recording" ? win.textColor : backend.takeActive ? win.dimColor : win.faintColor
+@@ -497,7 +501,7 @@ ApplicationWindow {
+                     }
+                 }
+                 Item {
+-                    Layout.preferredWidth: 90; implicitHeight: 36
++                    Layout.preferredWidth: win.narrow ? 64 : 90; implicitHeight: 36
+                     RoundButton {
+                         id: pauseButton
+                         visible: backend.takeActive; enabled: !win.busy
+@@ -519,6 +523,7 @@ ApplicationWindow {
+                         HoverHandler { cursorShape: Qt.PointingHandCursor }
+                     }
+                     Label {
++                        objectName: "keptLength"
+                         visible: win.finished; anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
+                         text: win.preciseTime(backend.keptDuration); font.family: "monospace"; font.pixelSize: 13; color: win.dimColor
+                         ToolTip.visible: keptHover.hovered; ToolTip.text: qsTr("Length of all clips")
+@@ -562,9 +567,11 @@ ApplicationWindow {
+                     visible: win.finished; primary: true
+                     // Stays at full strength while saving: it shows the progress instead of the video.
+                     enabled: !backend.dialogOpen
+-                    Layout.minimumWidth: 116
++                    Layout.minimumWidth: win.narrow ? 76 : 116
++                    padding: win.narrow ? 6 : 14
+                     progress: saving ? backend.saveProgress : -1
+-                    text: saving ? (backend.saveProgress > 0 ? qsTr("Saving %1%").arg(Math.floor(backend.saveProgress * 100)) : qsTr("Saving…")) : qsTr("Save")
++                    text: saving && win.narrow && backend.saveProgress > 0 ? qsTr("%1%").arg(Math.floor(backend.saveProgress * 100))
++                        : saving ? (backend.saveProgress > 0 ? qsTr("Saving %1%").arg(Math.floor(backend.saveProgress * 100)) : qsTr("Saving…")) : qsTr("Save")
+                     onClicked: { if (saving) return; player.pause(); backend.save() }
+                 }
+             }
+@@ -596,18 +603,20 @@ ApplicationWindow {
+     }
+     Component { id: playbackAudio; AudioOutput {} }
+     ThemedDialog {
+-        id: closeDialog; anchors.centerIn: parent; modal: true; title: qsTr("Quit and discard this take?")
++        id: closeDialog; objectName: "closeDialog"; anchors.centerIn: parent; modal: true; title: qsTr("Quit and discard this take?")
++        width: win.narrow ? win.width - 24 : implicitWidth
+         closePolicy: Popup.CloseOnEscape
+         defaultButton: stopAndEdit
+         ColumnLayout {
+             LayoutMirroring.enabled: win.rightToLeft; LayoutMirroring.childrenInherit: true
+-            spacing: 16
+-            Label { text: qsTr("Quitting deletes the take you're recording. Stop to edit and save it first."); wrapMode: Text.WordWrap; Layout.maximumWidth: 420 }
+-            RowLayout {
+-                Layout.alignment: Qt.AlignRight
+-                ChoiceButton { markup: qsTr("<u>K</u>eep recording"); onClicked: closeDialog.close() }
+-                ChoiceButton { markup: qsTr("<u>D</u>iscard and quit"); onClicked: { closeDialog.close(); backend.discardAndClose() } }
+-                ChoiceButton { id: stopAndEdit; markup: qsTr("<u>S</u>top and edit"); primary: true; onClicked: { closeDialog.close(); backend.finish() } }
++            width: parent.width; spacing: 16
++            Label { text: qsTr("Quitting deletes the take you're recording. Stop to edit and save it first."); wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.maximumWidth: 420 }
++            GridLayout {
++                columns: win.narrow ? 1 : 3
++                Layout.alignment: Qt.AlignRight; Layout.fillWidth: win.narrow
++                ChoiceButton { Layout.fillWidth: win.narrow; markup: qsTr("<u>K</u>eep recording"); onClicked: closeDialog.close() }
++                ChoiceButton { Layout.fillWidth: win.narrow; markup: qsTr("<u>D</u>iscard and quit"); onClicked: { closeDialog.close(); backend.discardAndClose() } }
++                ChoiceButton { id: stopAndEdit; Layout.fillWidth: win.narrow; markup: qsTr("<u>S</u>top and edit"); primary: true; onClicked: { closeDialog.close(); backend.finish() } }
+             }
+         }
+     }
+@@ -675,9 +684,9 @@ ApplicationWindow {
+     }
+     ThemedDialog {
+         id: helpDialog; objectName: "helpDialog"; anchors.centerIn: parent; modal: true; title: qsTr("Keyboard shortcuts"); standardButtons: Dialog.Close
+-        RowLayout {
++        GridLayout {
++            columns: win.narrow ? 1 : 2; columnSpacing: 40; rowSpacing: 20
+             LayoutMirroring.enabled: win.rightToLeft; LayoutMirroring.childrenInherit: true
+-            spacing: 40
+             ShortcutList {
+                 Layout.alignment: Qt.AlignTop; heading: qsTr("Recording")
+                 rows: [["Space", qsTr("Record / pause / resume")], ["Enter", qsTr("Stop and edit")], ["Esc", qsTr("Discard and start over")], ["M", qsTr("Mirror the preview")], ["Q", qsTr("Quit (Ctrl+Q, Ctrl+W)")], ["?", qsTr("Show shortcuts (F1)")]]
+diff --git a/tests/ui_tests.cpp b/tests/ui_tests.cpp
+index bfab1ff..87bd44c 100644
+--- a/tests/ui_tests.cpp
++++ b/tests/ui_tests.cpp
+@@ -299,6 +299,31 @@ QtObject {
+         window->resize(640,460); QTest::qWait(100);
+         auto frame=window->grabWindow(); QVERIFY(!frame.isNull());
+         frame.save("/tmp/monologue-ui-minimum.png");
++        // A phone held upright: nothing past the edges, nothing on top of anything else.
++        window->resize(450,910); QTest::qWait(100);
++        auto place=[&](const char *name) {
++            auto *item=window->findChild<QQuickItem*>(name);
++            return item ? item->mapRectToScene(QRectF(0,0,item->width(),item->height())) : QRectF();
++        };
++        for(const char *state : {"finished","saving"}) {
++            backend->setProperty("state",state); backend->setProperty("saveProgress",.45); QTest::qWait(100);
++            window->grabWindow().save(QString("/tmp/monologue-ui-phone-%1.png").arg(state));
++            const auto left=place("newRecording"), before=place("elapsed"), after=place("keptLength"), save=place("saveButton");
++            QVERIFY(!left.isEmpty() && !before.isEmpty() && !after.isEmpty() && !save.isEmpty());
++            QVERIFY2(left.left()>=0 && left.right()<=before.left()+14,qPrintable(QString("%1 %2").arg(left.right()).arg(before.left())));
++            QVERIFY(after.right()<=save.left()); QVERIFY(save.right()<=450);
++        }
++        for(const char *name : {"helpDialog","closeDialog","unsavedDialog"}) {
++            auto *dialog=window->findChild<QObject*>(name); QVERIFY(dialog);
++            QMetaObject::invokeMethod(dialog,"open"); QTRY_VERIFY(dialog->property("opened").toBool());
++            QTest::qWait(50); window->grabWindow().save(QString("/tmp/monologue-ui-phone-%1.png").arg(name));
++            QVERIFY(dialog->property("x").toReal()>=0 && dialog->property("width").toReal()<=450);
++            auto *content=dialog->property("contentItem").value<QQuickItem*>(); QVERIFY(content);
++            for(auto *column : content->childItems()) QVERIFY2(column->childrenRect().right()<=content->width()+1,name);
++            QMetaObject::invokeMethod(dialog,"close"); QTRY_VERIFY(!dialog->property("visible").toBool());
++        }
++        backend->setProperty("state","recording"); QTest::qWait(100);
++        window->grabWindow().save("/tmp/monologue-ui-phone-recording.png");
+         window->resize(960,700); backend->setProperty("state","ready"); QTest::qWait(100);
+         window->grabWindow().save("/tmp/monologue-ui-ready.png");
+         backend->setProperty("state","paused");

@@ -651,10 +651,22 @@ loaded profiles and the active one; if Three UK's isn't active,
   (eased from 90 °C), on any pump fault, at the charge limit or on a stop
   signal; it always leaves the pump off, the PMIC on and 5 V selected. After a
   taper, fault or limit it waits for a replug. Not done: QC3 chargers (5 V
-  only), wireless (this model has none). Unknown until the phone: whether
-  the stock 33 W brick offers PPS (a PD 3.0 PPS charger of 33 W or more
-  does); the pump's die temperature scale; an SC8551 pump (some phones) would
-  fail to probe, and a NU2105 one is refused (no register map).
+  only), wireless (this model has none). Unknown: whether the stock 33 W
+  brick offers PPS (a PD 3.0 PPS charger of 33 W or more does); an SC8551
+  pump (some phones) would fail to probe, and a NU2105 one is refused (no
+  register map).
+  First run (2026-12-27, a 140 W power bank with PPS to 21 V, 70 to 75 %, the
+  policy capped at 3 A into the battery): the pump is a BQ25970 (ID 0x16), its
+  die reads 34 °C at rest and 38 °C at work, no faults. The battery went from
+  1.45 A (PMIC) to 2.75 A before its voltage stopped it. Two things changed
+  for it. The gauge reads about 50 mV above the pump's own ADC at 2.8 A (6 mV
+  at rest), so the policy now holds 4.45 V by the higher of the two; and it
+  closes the gap to the starting voltage at once, as the battery sags 0.2 V
+  when the PMIC stands aside (4 s instead of 22). A `faults=0x80` before the
+  first switch-on is the chip's power-on battery limit, lower than ours; it
+  clears when the pump goes on. This battery drops about 0.14 V per amp, so
+  above 70 % it can't take much more than 2.4 A. Still to do: the 6 A cap,
+  from about 30 %.
 - **Flat battery**: at 3 % the phone powers off cleanly
   (`UPower.conf.d/50-omamobile-critical.conf`).
 - **Wi-Fi and Bluetooth addresses** (`apollo-addr`, never run on the phone):

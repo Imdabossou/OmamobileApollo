@@ -797,6 +797,7 @@ fc '{"ticks": 700}'                                  # a whole charge
 grep -q 'PPS up to 11000 mV 3000 mA; battery 3[0-9]* mV: asking' "$t/log"
 grep -q 'pump off: tapered at 44[0-9][0-9] mV' "$t/log"
 (( $(sim max_ibus) >= 2900 && $(sim max_ibus) <= 3050 && $(sim max_vbat) <= 4480 && $(sim max_req_mv) <= 11000 ))
+(( $(sim max_gauge) <= 4470 ))   # the gauge reads higher: it counts too
 [[ $(n 'pump on') == 1 ]]
 fc '{"ticks": 160, "at": {"60": {"plug": 0}, "70": {"plug": 1}}}'   # unplugged and back
 grep -q 'pump off: unplugged' "$t/log"; [[ $(n 'pump on') == 2 ]]

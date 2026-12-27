@@ -26,7 +26,8 @@ CP=$SYS/bq2597x-standalone	# the charge pump
 CHG=$SYS/pm8150b-charger	# the PMIC charger
 BAT=$SYS/qcom-battery		# the fuel gauge
 
-VBAT_MAX=4450		# mV: stock's limit without verified fast-charge mode
+VBAT_MAX=4450		# mV: stock's limit without verified fast-charge mode,
+			# held by the higher of the pump's and the gauge's reading
 VBAT_START_MAX=4350	# VBAT_MAX less 100: higher, the PMIC alone
 VBAT_MIN=3500
 CAP_MAX=95
@@ -38,6 +39,7 @@ PPS_MIN_MV=10000	# an adapter must offer at least this much
 PPS_MIN_MA=2000
 INIT_UP=400		# mV over twice the battery to start at
 STEP=20			# mV
+TUNE_MAX=200		# mV, the longest step on the way to the starting voltage
 TAPER_MA=2200		# battery current that ends the pump's part
 TAPER_HYS=80		# mV under VBAT_MAX where tapering counts
 TAPER_MS=10000
@@ -53,7 +55,7 @@ state=idle
 jeita=0
 latched=0		# done with this cable (no PPS, tapered, a fault): wait for a new plug
 req_mv=0 req_ma=0 apdo_mv=0 apdo_ma=0 ibus_target=0 last_req=0 tune=0
-taper_ms=0 retry_at=0 last_log=0 inhibit='' period=2000 cp_vbat_mv=0
+taper_ms=0 retry_at=0 last_log=0 inhibit='' period=2000 cp_vbat_mv=0 vtop_mv=0
 
 log() { echo "fastcharge: $*"; }
 rd() { local v; read -r v 2>/dev/null <"$1" || return 1; printf '%s' "$v"; }
@@ -67,9 +69,11 @@ nap() {
 }
 pd() { local p; for p in "$SYS"/tcpm-source-psy-*; do [[ -e $p/online ]] && { printf '%s' "$p"; return 0; }; done; return 1; }
 
-# The pump's state file into cp_* variables
+# The pump's state file into cp_* variables, and vtop_mv: the battery's voltage
+# as the pump or the gauge has it, whichever is higher (the gauge read 50 mV
+# more at 2.8 A on the phone)
 cp_read() {
-	local k v
+	local k v g
 	cp_vbus_mv=0 cp_ibus_ma=0 cp_vbat_mv=0 cp_tdie_dc=0 cp_enabled=0 cp_switching=0
 	cp_bus_ovp_alarm=0 cp_bus_ocp_alarm=0 cp_vbat_reg=0 cp_faults=0x00
 	[[ -r $CP/device/state ]] || return 1
@@ -79,6 +83,9 @@ cp_read() {
 			[[ $v =~ ^-?[0-9]+$|^0x[0-9a-f]+$ ]] && printf -v "cp_$k" '%s' "$v" ;;
 		esac
 	done <"$CP/device/state" || return 1
+	vtop_mv=$cp_vbat_mv
+	g=$(num "$BAT/voltage_now") && ((g / 1000 > vtop_mv)) && vtop_mv=$((g / 1000))
+	return 0
 }
 
 plugged() { [[ $(rd "$CHG/online") == 1 ]]; }
@@ -169,7 +176,7 @@ step_idle() {
 	f=$(fcc)
 	((f >= 2000)) || return
 	cp_read || return
-	((cp_vbat_mv >= VBAT_MIN && cp_vbat_mv <= VBAT_START_MAX)) || return
+	((cp_vbat_mv >= VBAT_MIN && vtop_mv <= VBAT_START_MAX)) || return
 	cap=$(num "$BAT/capacity") || return
 	((cap < CAP_MAX)) || return
 	# PPS on: the contract starts at the present 5 V
@@ -216,14 +223,17 @@ step_pps() {
 }
 
 step_tune_vbus() {
-	local want
+	local want d
 	plugged || { leave "unplugged" 0; return; }
 	cp_read || { leave "pump unreadable" 0; return; }
 	want=$((cp_vbat_mv * 2 + INIT_UP))
-	if ((cp_vbus_mv < want - 50)); then
-		req_mv=$((req_mv + STEP))
-	elif ((cp_vbus_mv > want + 200)); then
-		req_mv=$((req_mv - STEP))
+	if ((cp_vbus_mv < want - 50 || cp_vbus_mv > want + 200)); then
+		# the battery sags once the PMIC stands aside, and adapters give
+		# a little more than asked: close the gap at once, not by STEPs
+		d=$((want + 60 - cp_vbus_mv))
+		((d > TUNE_MAX)) && d=$TUNE_MAX
+		((d < -TUNE_MAX)) && d=-$TUNE_MAX
+		req_mv=$((req_mv + d))
 	else
 		log "bus at ${cp_vbus_mv} mV after $tune steps: pump on"
 		wr "$CP/online" 1
@@ -266,15 +276,15 @@ step_charging() {
 
 	# tapered: the pump's part is done, the PMIC finishes
 	ibat=$((cp_ibus_ma * 2))
-	if ((cp_vbat_mv > VBAT_MAX - TAPER_HYS && ibat < TAPER_MA)); then
+	if ((vtop_mv > VBAT_MAX - TAPER_HYS && ibat < TAPER_MA)); then
 		taper_ms=$((taper_ms + period))
-		if ((taper_ms >= TAPER_MS)); then leave "tapered at ${cp_vbat_mv} mV, $(rd "$BAT/capacity") %" 0; return; fi
+		if ((taper_ms >= TAPER_MS)); then leave "tapered at ${vtop_mv} mV, $(rd "$BAT/capacity") %" 0; return; fi
 	else
 		taper_ms=0
 	fi
 
 	# each loop's vote, the lowest wins (stock's sw/hw control steps)
-	if ((cp_vbat_mv > VBAT_MAX)); then sv=-1; elif ((cp_vbat_mv < VBAT_MAX - 10)); then sv=1; fi
+	if ((vtop_mv > VBAT_MAX)); then sv=-1; elif ((vtop_mv < VBAT_MAX - 10)); then sv=1; fi
 	if ((cp_ibus_ma > ibus_target)); then si=-1; elif ((cp_ibus_ma < ibus_target - 50)); then si=1; fi
 	if ((cp_vbat_reg)); then sr=-3; else sr=1; fi
 	if ((cp_bus_ocp_alarm || cp_bus_ovp_alarm)); then hw=-1; else hw=1; fi
@@ -285,7 +295,7 @@ step_charging() {
 		request || { leave "the adapter refused ${req_mv} mV" 0; return; }
 	fi
 	if ((now - last_log >= 30000)); then
-		log "battery ${cp_vbat_mv} mV $(rd "$BAT/capacity") %, bus ${cp_vbus_mv} mV ${cp_ibus_ma} mA, pump $((cp_tdie_dc / 10)) degC"
+		log "battery ${vtop_mv} mV $(rd "$BAT/capacity") %, bus ${cp_vbus_mv} mV ${cp_ibus_ma} mA, pump $((cp_tdie_dc / 10)) degC"
 		last_log=$now
 	fi
 }
@@ -298,7 +308,7 @@ run() {
 		# quicker near the top, as stock
 		if [[ $state == idle ]]; then
 			period=2000
-		elif ((cp_vbat_mv >= 4380)); then
+		elif ((vtop_mv >= 4380)); then
 			period=200
 		else
 			period=500

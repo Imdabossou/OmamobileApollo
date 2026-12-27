@@ -28,14 +28,14 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Display | ✅ Works | 1080x2400 at 144 Hz (or 120, 90, 60, 50, 48 and 30), brightness, the bar laid out around the camera hole ([notes](device/apollo/NOTES.md#screen-scale)) | |
 | GPU | ✅ Works | Adreno 650, with Arch Linux ARM's Mesa | |
 | Touch | ✅ Works | Novatek chip in the panel; double tap wakes a dark screen (from sleep: not tried) ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | |
-| Buttons | ✅ Works | Power; the volume keys are set up, not checked yet | |
+| Buttons | ✅ Works | Power, volume up and volume down | |
 | USB networking | ✅ Works | SSH over the cable to a computer | |
 | Wi-Fi | ✅ Works | About 100 MB/s each way; power saving on, with the chip on the board's own sleep clock ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
 | Wi-Fi hotspot | ✅ Works | With the Wi-Fi firmware from the phone's own partition; not yet with mobile data behind it ([notes](device/apollo/NOTES.md#wi-fi-hotspot-2026-12-26)) | |
 | Bluetooth | ✅ Works | Low Energy, aptX HD sound and headset calls' LC3-SWB, mSBC and CVSD, measured against a computer; not yet with real headphones ([notes](device/apollo/NOTES.md#bluetooth-on-the-phone-2026-12-25)) | |
 | Battery | ✅ Works | Level, a charge limit in Settings; set to power off cleanly at 3 % (not reached yet) ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
 | Charging | ✅ Works | About 1 A at 5 V, under the battery's limit and stopping by itself at the charge limit. Up to 0.7.0 it went past the battery's limit ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
-| Fast charging | 🧪 Not tested | 33 W through the charge pump, with a USB-PD PPS charger; never run ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | `apollo-fastcharge enable` |
+| Fast charging | 🧪 Partly tested | Through the charge pump, with a USB-PD PPS charger. Run once, from 70 %: 2.4 A into the battery instead of 1.5 A, held at the battery's limit. The full 33 W needs an emptier battery and hasn't been tried; off until switched on ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | `apollo-fastcharge enable` |
 | Vibration | ✅ Works | AW8697, for typing and alerts ([notes](device/apollo/NOTES.md#vibration)) | `apollo-vibration enable` |
 | Torch | ✅ Works | The quick settings tile ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-camera enable` |
 | Speakers, microphones | ✅ Works | Both speakers with the phone's own calibration, and the microphones, through PipeWire | |

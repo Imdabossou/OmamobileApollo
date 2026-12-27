@@ -133,6 +133,10 @@ def step(d, ms):
         st["pump_ticks"] += 1
     st["max_ibus"] = max(st["max_ibus"], int(ibus))
     st["max_vbat"] = max(st["max_vbat"], int(vbat))
+    # the gauge reads more than the pump under load, as on the phone
+    gauge = int(vbat + max(0, ibat) * 0.018)
+    st["max_gauge"] = max(st.get("max_gauge", 0), gauge if switching else 0)
+    put(d, "qcom-battery/voltage_now", gauge * 1000)
 
     fault = ctl.get("fault", 0)
     state = {

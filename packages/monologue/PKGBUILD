@@ -6,10 +6,11 @@
 #  - 0001-*.patch: the cameras of phones and recent laptops, through PipeWire.
 #  - 0002-*.patch: the H.264 encoder on the chip instead of the processor.
 #  - 0003-*.patch: the controls fit on an upright phone screen.
-#  - pkgrel 1.2, above Omarchy's 1 and below its 2.
+#  - 0004-*.patch: the preview of a camera on the back isn't mirrored.
+#  - pkgrel 1.3, above Omarchy's 1 and below its 2.
 pkgname=monologue
 pkgver=0.4.1
-pkgrel=1.2
+pkgrel=1.3
 pkgdesc="A simple, theme-synced webcam recorder for Omarchy"
 arch=(aarch64)
 url="https://github.com/omacom/monologue"
@@ -33,11 +34,13 @@ options=('!debug')
 source=("monologue-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
         0001-Find-the-cameras-built-into-phones-and-recent-laptop.patch
         0002-Record-with-the-encoder-on-a-phone-s-own-chip.patch
-        0003-Fit-the-controls-on-a-phone-held-upright.patch)
+        0003-Fit-the-controls-on-a-phone-held-upright.patch
+        0004-Don-t-mirror-a-camera-on-the-back.patch)
 sha256sums=('c94c67125c299ccf1bfcbc4374ddbc2882b8ac117f913344ad40543bf9ce7fd1'
             '67ed8ab93aeefa12d7760b23dcf57f744506ae7aa3bd171cc878f49fee94f0e4'
             '2347d7f68fa7b95681dfa5682c43a0d076a5cdb431f34ed7fa026cf5879f17cd'
-            '11635980fbc89ae8ece922338599e228bb185c22a07d64a1181b340bdfcded9e')
+            '11635980fbc89ae8ece922338599e228bb185c22a07d64a1181b340bdfcded9e'
+            '1f9fd45a14d63f2e8a462744e4e3b579c77437392d0ea04eedbd76fa8f647ac1')
 
 prepare() {
   cd "$pkgname-$pkgver"

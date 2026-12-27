@@ -79,7 +79,7 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | | general | Exposure that knows the lens's dark corners, focus in dim light and again on a new scene, the focus motor off when idle, clean picture edges, no colour cast at the start, 30 fps |
 | [`omacam`](packages/omacam) (Camera) | device | Macro, 108 MP, the lamp, 60 fps and 4K video, video by the phone's own encoder |
 | | general | Shorter exposures against hand shake, a sharper preview, focus on what the zoom shows, no photo out of turn |
-| [`monologue`](packages/monologue) | general | Omarchy's webcam recorder finds a phone's built-in cameras, turns the picture upright, records with the chip's encoder and fits on an upright screen |
+| [`monologue`](packages/monologue) | general | Omarchy's webcam recorder finds a phone's built-in cameras, turns the picture upright, records with the chip's encoder fits on an upright screen, and mirrors only the front camera |
 | [`ffmpeg`](packages/ffmpeg) | device | Video on the chip: decoding without copying (Firefox, mpv), HDR, encoding at any size with every frame kept |
 | [`modemmanager`](packages/modemmanager), [`msm-modem-uim-selection`](packages/msm-modem-uim-selection), [`81voltd`](packages/81voltd) | device | The external modem behind PCIe: mobile data beside calls, the SIM, VoLTE |
 | [`hyprland`](packages/hyprland) | extra | A workspace that follows the finger, for switching apps |

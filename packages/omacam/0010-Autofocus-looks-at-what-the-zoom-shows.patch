@@ -1,0 +1,308 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] Autofocus looks at what the zoom shows
+
+Continuous autofocus kept the middle half of the whole frame, and a tap's
+window its size in the frame, whatever the zoom: at 5x most of what they
+measured was out of the picture, and the lens stopped beside the subject.
+Once a zoom comes to rest the window moves to the middle half of the view,
+and a tap covers as much of the picture as at 1x, down to the tenth of a side
+libcamera takes. A tapped subject keeps its window until the zoom changes.
+
+diff --git a/crates/omacam-core/src/controller.rs b/crates/omacam-core/src/controller.rs
+index cae2897..5190ae8 100644
+--- a/crates/omacam-core/src/controller.rs
++++ b/crates/omacam-core/src/controller.rs
+@@ -227,6 +227,9 @@ impl Side {
+     }
+ }
+ 
++/// How long a view has to stand still before autofocus moves to it.
++const AF_FOLLOW_DELAY: Duration = Duration::from_millis(300);
++
+ pub struct Controller {
+     table: LensTable,
+     opts: Options,
+@@ -250,6 +253,10 @@ pub struct Controller {
+     /// The highest frame rate each camera's current mode allows (from the
+     /// stream's start), by camera id.
+     max_fps: std::collections::HashMap<String, f64>,
++    /// The window continuous autofocus was last given, and its stream.
++    af_window: Option<(u64, crate::backend::Rect)>,
++    /// The window the view asks for now, and since when.
++    af_view: Option<(crate::backend::Rect, Instant)>,
+ }
+ 
+ impl Controller {
+@@ -283,6 +290,8 @@ impl Controller {
+             low_light: LowLight::default(),
+             pro: false,
+             max_fps: std::collections::HashMap::new(),
++            af_window: None,
++            af_view: None,
+         }
+     }
+ 
+@@ -531,7 +540,14 @@ impl Controller {
+             .indicator()
+             .is_some()
+             .then_some(Duration::from_millis(100));
+-        [zoom, retry, capture, focus].into_iter().flatten().min()
++        let af = self
++            .wanted_af_window()
++            .is_some()
++            .then_some(Duration::from_millis(100));
++        [zoom, retry, capture, focus, af]
++            .into_iter()
++            .flatten()
++            .min()
+     }
+ 
+     fn target(&self, purpose: Purpose) -> Option<Target> {
+@@ -907,6 +923,11 @@ impl Controller {
+         let Some(t) = self.transform(&lens.id) else {
+             return out;
+         };
++        if let Some(area) = lens.crop_maximum {
++            // Continuous autofocus stays on what is tapped until the zoom
++            // changes.
++            self.af_window = Some((generation, focus::view_window(&t, area)));
++        }
+         self.exposure.tap(luma, &lens.caps);
+         let settings = self.exposure.effective(&lens.caps);
+         // Spot metering meters the AfWindows rectangle: send it even when
+@@ -914,7 +935,7 @@ impl Controller {
+         let metering_window = match (settings.spot, lens.crop_maximum) {
+             (true, Some(area)) => {
+                 let (x, y) = focus::picture_to_frame(u, v, &t);
+-                Some(focus::window(x, y, area))
++                Some(focus::window(x, y, area, t.scale))
+             }
+             _ => None,
+         };
+@@ -929,7 +950,7 @@ impl Controller {
+         if follow {
+             let area = lens.crop_maximum.expect("checked");
+             let (x, y) = focus::picture_to_frame(u, v, &t);
+-            let window = focus::window(x, y, area);
++            let window = focus::window(x, y, area, t.scale);
+             self.focus.follow(u, v, now);
+             out.push(Output::Backend(Command::SetControls {
+                 generation,
+@@ -1266,9 +1287,62 @@ impl Controller {
+             self.retry_at = None;
+             self.request_preview(now, &mut out);
+         }
++        self.follow_view(now, &mut out);
+         out
+     }
+ 
++    /// The window the view wants continuous autofocus to look at, where it
++    /// differs from the one it has.
++    fn wanted_af_window(&self) -> Option<(u64, crate::backend::Rect)> {
++        if self.focus.is_active() || self.exposure.is_locked() || self.capture.is_busy() {
++            return None;
++        }
++        let (generation, lens) = self.preview_lens()?;
++        if !lens.autofocus
++            || !lens.af_windows
++            || !self.exposure.effective(&lens.caps).lens.is_auto()
++        {
++            return None;
++        }
++        let area = lens.crop_maximum?;
++        let want = focus::view_window(&self.transform(&lens.id)?, area);
++        let has = match self.af_window {
++            Some((g, w)) if g == generation => w,
++            // A new stream starts with libcamera's own: the middle half.
++            _ => focus::view_window(&Default::default(), area),
++        };
++        (want != has).then_some((generation, want))
++    }
++
++    /// Move continuous autofocus to what the view shows, once a zoom has
++    /// come to rest: each move is a scan.
++    fn follow_view(&mut self, now: Instant, out: &mut Vec<Output>) {
++        let Some((generation, want)) = self.wanted_af_window() else {
++            self.af_view = None;
++            return;
++        };
++        let since = match self.af_view {
++            Some((w, since)) if w == want => since,
++            _ => {
++                self.af_view = Some((want, now));
++                return;
++            }
++        };
++        if now.saturating_duration_since(since) < AF_FOLLOW_DELAY {
++            return;
++        }
++        self.af_view = None;
++        self.af_window = Some((generation, want));
++        out.push(Output::Backend(Command::SetControls {
++            generation,
++            controls: crate::backend::Controls {
++                af_continuous: true,
++                af_window: Some(want),
++                ..Default::default()
++            },
++        }));
++    }
++
+     fn picture(&self, mut frame: Frame, lens_idx: usize, purpose: Purpose) -> Output {
+         if purpose == Purpose::Still && frame.raw.as_ref().is_some_and(|r| r.blocks) {
+             self.capture.finish_full(&mut frame.meta);
+@@ -2394,4 +2468,62 @@ axis = [0.56, 0.48]
+         assert!(commands(&c.set_zoom(5.0, ZoomSource::Preset, now)).is_empty());
+         assert_eq!(c.transform("main").unwrap().scale, 5.0);
+     }
++
++    #[test]
++    fn continuous_af_looks_at_what_the_zoom_shows() {
++        let now = Instant::now();
++        let ms = Duration::from_millis;
++        let mut cams = cameras();
++        cams.retain(|c| c.id != "tele");
++        for c in cams.iter_mut() {
++            c.af_windows = true;
++            c.crop_maximum = Some(crate::backend::Rect {
++                x: 0,
++                y: 0,
++                width: 4000,
++                height: 3000,
++            });
++        }
++        let mut c = Controller::new(&spec(), &cams, Options::default());
++        open(&mut c, now);
++        // At 1x libcamera's own window will do.
++        c.tick(now + ms(100));
++        assert!(commands(&c.tick(now + ms(900))).is_empty());
++
++        // Only once the zoom has come to rest.
++        c.set_zoom(2.5, ZoomSource::Preset, now + ms(1000));
++        assert!(commands(&c.tick(now + ms(1000))).is_empty());
++        c.set_zoom(4.0, ZoomSource::Preset, now + ms(1200));
++        assert!(commands(&c.tick(now + ms(1310))).is_empty());
++        assert!(c.next_tick(now + ms(1310)).is_some());
++        let out = c.tick(now + ms(1650));
++        match commands(&out).as_slice() {
++            [Command::SetControls { controls, .. }] => {
++                assert!(controls.af_continuous && controls.focus.is_none());
++                // Half of a quarter of the frame, around its middle.
++                let w = controls.af_window.unwrap();
++                assert_eq!((w.width, w.height), (500, 375));
++                assert_eq!((w.x + 250 - 2000).abs().max((w.y + 187 - 1500).abs()), 0);
++            }
++            other => panic!("{other:?}"),
++        }
++        assert!(commands(&c.tick(now + ms(2500))).is_empty(), "once");
++
++        // A tap keeps its window after its scan, until the zoom changes.
++        let tapped = now + ms(3000);
++        c.tap(0.25, 0.25, None, tapped);
++        c.tick(tapped + focus::SCAN_TIMEOUT);
++        let resumed = tapped + focus::SCAN_TIMEOUT + focus::NOTICE;
++        assert_eq!(commands(&c.tick(resumed)).len(), 1);
++        assert!(commands(&c.tick(resumed + ms(1000))).is_empty());
++        c.set_zoom(1.0, ZoomSource::Preset, resumed + ms(2000));
++        c.tick(resumed + ms(2000));
++        let out = c.tick(resumed + ms(2400));
++        match commands(&out).as_slice() {
++            [Command::SetControls { controls, .. }] => {
++                assert_eq!(controls.af_window.unwrap().width, 2000);
++            }
++            other => panic!("{other:?}"),
++        }
++    }
+ }
+diff --git a/crates/omacam-core/src/focus.rs b/crates/omacam-core/src/focus.rs
+index fd68f04..71cc0f5 100644
+--- a/crates/omacam-core/src/focus.rs
++++ b/crates/omacam-core/src/focus.rs
+@@ -23,7 +23,8 @@ use std::time::{Duration, Instant};
+ use crate::backend::{AfState, FocusRequest, FrameMeta, Rect};
+ use crate::framing::Transform;
+ 
+-/// Side of the focus window, as a fraction of the shorter frame side.
++/// Side of the focus window, as a fraction of the shorter side of what the
++/// view shows of the frame.
+ pub const WINDOW_FRACTION: f64 = 0.15;
+ /// Longest a scan may take before it counts as failed.
+ pub const SCAN_TIMEOUT: Duration = Duration::from_millis(2500);
+@@ -60,13 +61,35 @@ pub fn frame_to_picture(x: f64, y: f64, t: &Transform) -> (f64, f64) {
+     crate::framing::upright_to_view(u, v, t)
+ }
+ 
+-/// A focus window centered on a frame point, inside `area`.
+-pub fn window(x: f64, y: f64, area: Rect) -> Rect {
++/// A focus window centered on a frame point, inside `area`, for a view
++/// zoomed in by `scale`.
++pub fn window(x: f64, y: f64, area: Rect, scale: f64) -> Rect {
+     // A square of WINDOW_FRACTION of the shorter side, but at least 10 %
+     // of each side (libcamera 4.10's minimum for AfWindows).
+-    let base = (area.width.min(area.height) as f64 * WINDOW_FRACTION).max(1.0);
+-    let w = (base.max(area.width as f64 * 0.1) as u32).min(area.width);
+-    let h = (base.max(area.height as f64 * 0.1) as u32).min(area.height);
++    let side = area.width.min(area.height) as f64;
++    let base = (side * WINDOW_FRACTION / scale.max(1.0)).max(1.0);
++    place(x, y, base, base, area)
++}
++
++/// Where continuous autofocus looks: the middle half of what the view
++/// shows, so zoomed in it doesn't go by what is out of the picture. At 1x
++/// that is libcamera's own window.
++pub fn view_window(t: &Transform, area: Rect) -> Rect {
++    let size = crate::backend::Size::new(area.width, area.height);
++    let (x, y, w, h) = crate::framing::frame_window(t, size, None);
++    place(
++        (x + w / 2.0) / area.width.max(1) as f64,
++        (y + h / 2.0) / area.height.max(1) as f64,
++        w / 2.0,
++        h / 2.0,
++        area,
++    )
++}
++
++/// A window of `w` by `h`, or the least libcamera takes, about a frame point.
++fn place(x: f64, y: f64, w: f64, h: f64, area: Rect) -> Rect {
++    let w = (w.max(area.width as f64 * 0.1) as u32).min(area.width);
++    let h = (h.max(area.height as f64 * 0.1) as u32).min(area.height);
+     let cx = area.x as f64 + x * area.width as f64;
+     let cy = area.y as f64 + y * area.height as f64;
+     let max_x = area.x + (area.width - w) as i32;
+@@ -180,7 +203,7 @@ impl FocusController {
+         let (request, (ru, rv)) = match (lens.af_windows, lens.area) {
+             (true, Some(area)) => (
+                 FocusRequest {
+-                    window: Some(window(x, y, area)),
++                    window: Some(window(x, y, area, transform.scale)),
+                 },
+                 (u, v),
+             ),
+@@ -365,11 +388,11 @@ mod tests {
+             width: 4080,
+             height: 3072,
+         };
+-        let w = window(0.5, 0.5, area);
++        let w = window(0.5, 0.5, area, 1.0);
+         assert_eq!(w.width, (3072.0 * WINDOW_FRACTION) as u32);
+         assert!((w.x + w.width as i32 / 2 - (8 + 2040)).abs() <= 1);
+         for (x, y) in [(0.0, 0.0), (1.0, 1.0), (0.0, 1.0), (1.0, 0.0)] {
+-            let w = window(x, y, area);
++            let w = window(x, y, area, 1.0);
+             assert!(w.x >= area.x && w.y >= area.y);
+             assert!(w.x + w.width as i32 <= area.x + area.width as i32);
+             assert!(w.y + w.height as i32 <= area.y + area.height as i32);
+@@ -383,7 +406,12 @@ mod tests {
+             width: 8000,
+             height: 1000,
+         };
+-        assert_eq!(window(0.5, 0.5, wide).width, 800);
++        assert_eq!(window(0.5, 0.5, wide, 1.0).width, 800);
++        // Zoomed in, a tap is on as much of the picture as before, down to
++        // the least libcamera takes.
++        assert_eq!(window(0.5, 0.5, area, 1.1).height, 418);
++        let w = window(0.5, 0.5, area, 5.0);
++        assert_eq!((w.width, w.height), (408, 307));
+     }
+ 
+     #[test]

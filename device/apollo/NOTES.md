@@ -478,9 +478,14 @@ columns of the sensor's 5184 are black.
 The preview at 5x was in blocks (2026-12-27), which looks like missed focus and
 isn't: GTK drew the frame at the screen's logical width, 450, and the app
 stretched that. omacam patch 0009 lays it out in screen pixels, so 1x is sharper
-too, for a few per cent more of a core. The lens was right: moved by hand
-through its range at a bottle 1 m away, sharpness peaks at 1000 to 1100, where
-autofocus had put it.
+too, for a few per cent more of a core.
+
+Autofocus was a second fault. It measured the middle half of the whole frame
+whatever the zoom, so at 5x mostly what was out of the picture, and a tap's
+window covered three quarters of the view. For a label 1 m away the lens is
+sharpest at about 1130, moved by hand; autofocus stopped at 1290 to 1330, or
+1064 and 1084 after a tap. omacam patch 0010 makes both windows follow the
+zoom: 1054 without a tap, 1111 and 1125 after one.
 
 ### The 108 megapixel mode (2026-12-25)
 

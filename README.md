@@ -8,13 +8,6 @@ run on a real Mi 10T Pro since 24 December 2026.
 > **Don't rely on it for emergency calls.** None has been tried. Keep another
 > phone for that.
 
-> [!CAUTION]
-> **Versions up to 0.7.0 overcharge the battery.** Their kernel sets the charge
-> limit to 4.93 V instead of 4.48 V, and their images have been removed. If you
-> run one, stop charging the phone, switch it off, and check it for swelling.
-> Don't charge it again before it runs 0.7.1 or newer, which has the fix
-> ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)).
-
 ## Where it stands
 
 **29 of 33 parts work** on the phone; the others say what is missing. Each row
@@ -34,7 +27,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Wi-Fi hotspot | ✅ Works | With the Wi-Fi firmware from the phone's own partition; not yet with mobile data behind it ([notes](device/apollo/NOTES.md#wi-fi-hotspot-2026-12-26)) | |
 | Bluetooth | ✅ Works | Low Energy, aptX HD sound and headset calls' LC3-SWB, mSBC and CVSD, measured against a computer; not yet with real headphones ([notes](device/apollo/NOTES.md#bluetooth-on-the-phone-2026-12-25)) | |
 | Battery | ✅ Works | Level, a charge limit in Settings; set to power off cleanly at 3 % (not reached yet) ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
-| Charging | ✅ Works | About 1 A at 5 V, under the battery's limit and stopping by itself at the charge limit. Up to 0.7.0 it went past the battery's limit ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
+| Charging | ✅ Works | About 1 A at 5 V, under the battery's limit and stopping by itself at the charge limit. ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
 | Fast charging | 🟡 Partly tested | Through the charge pump, with a USB-PD PPS charger. Run once, from 70 %: 2.4 A into the battery instead of 1.5 A, held at the battery's limit. The full 33 W needs an emptier battery and hasn't been tried; off until switched on ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | `apollo-fastcharge enable` |
 | Vibration | ✅ Works | AW8697, for typing and alerts ([notes](device/apollo/NOTES.md#vibration)) | `apollo-vibration enable` |
 | Torch | ✅ Works | The quick settings tile ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-camera enable` |

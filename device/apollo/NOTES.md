@@ -475,6 +475,13 @@ start from a black first frame with a red gain of 0.00001, then needed seconds
 (patch 0066). The front camera's photos are 5168x3872 since; the last four
 columns of the sensor's 5184 are black.
 
+The preview at 5x was in blocks (2026-12-27), which looks like missed focus and
+isn't: GTK drew the frame at the screen's logical width, 450, and the app
+stretched that. omacam patch 0009 lays it out in screen pixels, so 1x is sharper
+too, for a few per cent more of a core. The lens was right: moved by hand
+through its range at a bottle 1 m away, sharpness peaks at 1000 to 1100, where
+autofocus had put it.
+
 ### The 108 megapixel mode (2026-12-25)
 
 The stock full mode (12032x9024) streams: kernel patch 0040 adds it, offered

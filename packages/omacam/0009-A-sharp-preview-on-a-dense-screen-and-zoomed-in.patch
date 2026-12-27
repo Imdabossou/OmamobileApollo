@@ -1,0 +1,111 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] A sharp preview on a dense screen, and zoomed in
+
+GTK renders a scaled texture at one pixel per unit of its node, whatever is
+scaled around it, and stretches the result. The zoom and the screen's own
+scale were both around it: on a 1080 pixel screen at 2.4 the preview was 450
+pixels wide at 1x and 90 at 5x, in blocks. The node is laid out in screen
+pixels now, zoom included. Photos were never affected.
+
+diff --git a/crates/omacam/src/app.rs b/crates/omacam/src/app.rs
+index c25b316..716b353 100644
+--- a/crates/omacam/src/app.rs
++++ b/crates/omacam/src/app.rs
+@@ -2958,6 +2958,7 @@ impl App {
+             crate::viewfinder::draw(
+                 &snapshot,
+                 (w, h),
++                1.0,
+                 self.viewfinder.texture().as_ref(),
+                 self.viewfinder.placement(),
+                 &self.viewfinder.decor(),
+diff --git a/crates/omacam/src/viewfinder.rs b/crates/omacam/src/viewfinder.rs
+index 3518d83..e7e3f3c 100644
+--- a/crates/omacam/src/viewfinder.rs
++++ b/crates/omacam/src/viewfinder.rs
+@@ -145,6 +145,7 @@ mod imp {
+             draw(
+                 snapshot,
+                 (widget.width() as f32, widget.height() as f32),
++                density(&*widget),
+                 self.texture.borrow().as_ref(),
+                 self.placement.get(),
+                 &self.decor.borrow(),
+@@ -154,11 +155,26 @@ mod imp {
+     }
+ }
+ 
++/// Screen pixels per unit of `widget`'s layout: 2.4 on a phone scaled so.
++pub fn density(widget: &impl IsA<gtk::Widget>) -> f32 {
++    let scale = widget
++        .native()
++        .and_then(|n| n.surface())
++        .map_or(1.0, |s| s.scale() as f32);
++    if scale.is_finite() {
++        scale.max(1.0)
++    } else {
++        1.0
++    }
++}
++
+ /// Draw `texture` placed as `p` in a `size` area, with the old camera's
+-/// last frame (`fading`: texture, placement, opacity) over it.
++/// last frame (`fading`: texture, placement, opacity) over it, for a screen
++/// of `density`.
+ pub fn draw(
+     snapshot: &gtk::Snapshot,
+     size: (f32, f32),
++    density: f32,
+     texture: Option<&gdk::Texture>,
+     p: Placement,
+     decor: &Decor,
+@@ -177,13 +193,13 @@ pub fn draw(
+     // doesn't reach (the main camera's 16:9 near 1x), the photo still
+     // has picture.
+     snapshot.append_color(&gdk::RGBA::new(0.07, 0.07, 0.07, 1.0), &rect);
+-    draw_frame(snapshot, &rect, shown, tex, p);
++    draw_frame(snapshot, &rect, density, shown, tex, p);
+     if let Some((old, op, alpha)) = fading {
+         // The old frame in its own picture, fitted to the same rectangle.
+         let (_, old_picture) = op.sizes((old.width() as f32, old.height() as f32));
+         let old_shown = crop_to_aspect(old_picture, decor.aspect);
+         snapshot.push_opacity(alpha.clamp(0.0, 1.0) as f64);
+-        draw_frame(snapshot, &rect, old_shown, old, op);
++        draw_frame(snapshot, &rect, density, old_shown, old, op);
+         snapshot.pop();
+     }
+     if decor.grid > 1 {
+@@ -234,9 +250,15 @@ pub fn draw(
+ /// Draw one frame into `rect`, the fitted `shown` part of its picture:
+ /// zoomed about the view's center, mirrored, turned upright, at the size
+ /// its coverage of the picture gives it.
++///
++/// GTK renders a scaled texture at one pixel per unit of its node, whatever
++/// is scaled around it, and stretches that. So the node is laid out in screen
++/// pixels, zoom included; otherwise 5x on a screen of density 2.4 shows a
++/// picture 90 pixels wide.
+ fn draw_frame(
+     snapshot: &gtk::Snapshot,
+     rect: &graphene::Rect,
++    density: f32,
+     shown: (f32, f32),
+     tex: &gdk::Texture,
+     p: Placement,
+@@ -244,14 +266,14 @@ fn draw_frame(
+     let (tw, th) = (tex.width() as f32, tex.height() as f32);
+     let (_, picture) = p.sizes((tw, th));
+     // Pixels of screen per pixel of frame.
+-    let s = rect.width() / shown.0;
++    let zoom = p.scale.max(1.0) as f32;
++    let s = rect.width() / shown.0 * density * zoom;
+     snapshot.save();
+     snapshot.translate(&graphene::Point::new(
+         rect.x() + rect.width() / 2.0,
+         rect.y() + rect.height() / 2.0,
+     ));
+-    let zoom = p.scale.max(1.0) as f32;
+-    snapshot.scale(zoom, zoom);
++    snapshot.scale(1.0 / density, 1.0 / density);
+     // The view's center to the middle.
+     snapshot.translate(&graphene::Point::new(
+         -((p.center.0 - 0.5) as f32) * picture.0 * s,

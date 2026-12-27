@@ -101,6 +101,7 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | The Back swipe goes back in browsers, the Files app and the app drawer, and closes a picture, document or video | general |
 | A screenshot is felt, and one press takes one; lost pictures in recent apps come back | general |
 | The search box on the home screen opens the apps with the keyboard up in one tap, and brings it back after Back | general |
+| An app swiped away in recent apps asks "Save changes?" right there, with its own buttons | general |
 | Programs built on Electron get a scale that fits the phone | general |
 | The keyboard starts again after a crash and closes on the way home; a held key's bell doesn't pile up | general |
 | LibreOffice opens without its welcome and tips windows | general |

@@ -1,0 +1,191 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""What an app asks before it closes ("Save changes?"), for recent apps.
+
+    omamobile-app-question PID [--wait SECONDS]
+
+A window asked to close may answer with a question of its own. Recent apps
+shows that question itself, over the cards, instead of sending the user off to
+find it. The words and the buttons come over the accessibility bus, where a
+screen reader finds them, and a button is pressed the same way.
+
+Prints one JSON line when the question is there:
+
+    {"text": "Save changes to …?", "detail": "…", "buttons": ["Save", …]}
+
+or {} when none that it can show turns up in time. A dialog with anything to
+fill in (a file name, a password) isn't a question: that needs the app. After
+a question it reads one line, the number of the button (from 0), presses it
+and prints {"pressed": true}. An empty line or the end of input leaves the
+app as it is.
+"""
+import json
+import sys
+import time
+
+from gi.repository import Gio, GLib
+
+ROOT = "/org/a11y/atspi/accessible/root"
+ACCESSIBLE = "org.a11y.atspi.Accessible"
+# at-spi2-core's AtspiRole and AtspiStateType
+ALERT, DIALOG, LABEL, BUTTON, HEADING, STATIC = 2, 16, 29, 43, 83, 116
+DIALOGS = (ALERT, DIALOG)
+WORDS = (LABEL, HEADING, STATIC)
+# Something to fill in or choose from: password, spin button, text, entry, file chooser, list box, combo box
+ASKS_MORE = (11, 40, 52, 61, 79, 19, 98)
+# Never looked into: a document, a table or a tree can be endless.
+CLOSED = (55, 65, 66, 82, 92, 93, 94, 95, 96)
+SENSITIVE, SHOWING, VISIBLE, EDITABLE = 24, 25, 30, 7
+MOST_BUTTONS = 5
+MOST_NODES = 600
+
+
+class Bus:
+    def __init__(self):
+        session = Gio.bus_get_sync(Gio.BusType.SESSION)
+        address = session.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress",
+                                    None, None, 0, 1000, None).unpack()[0]
+        self.link = Gio.DBusConnection.new_for_address_sync(
+            address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
+            | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+
+    def call(self, name, path, interface, method, args=None, timeout=400):
+        try:
+            return self.link.call_sync(name, path, interface, method, args, None, 0, timeout, None).unpack()
+        except GLib.Error:
+            return None
+
+    def names_of(self, pid):
+        bus = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
+        found = []
+        for name in (self.call(*bus, "ListNames") or [[]])[0]:
+            if name.startswith(":"):
+                owner = self.call(*bus, "GetConnectionUnixProcessID", GLib.Variant("(s)", (name,)))
+                if owner and owner[0] == pid:
+                    found.append(name)
+        return found
+
+
+class Node:
+    def __init__(self, bus, name, path):
+        self.bus, self.name, self.path = bus, name, path
+        role = bus.call(name, path, ACCESSIBLE, "GetRole")
+        states = bus.call(name, path, ACCESSIBLE, "GetState")
+        self.role = role[0] if role else 0
+        low, high = (states[0] + [0, 0])[:2] if states else (0, 0)
+        self.states = low | high << 32
+
+    def has(self, state):
+        return bool(self.states >> state & 1)
+
+    def label(self):
+        got = self.bus.call(self.name, self.path, "org.freedesktop.DBus.Properties", "Get",
+                            GLib.Variant("(ss)", (ACCESSIBLE, "Name")))
+        return " ".join(str(got[0]).split()) if got else ""
+
+    def children(self):
+        got = self.bus.call(self.name, self.path, ACCESSIBLE, "GetChildren")
+        return [Node(self.bus, n, p) for n, p in (got[0] if got else []) if not p.endswith("/null")]
+
+    def press(self):
+        got = self.bus.call(self.name, self.path, "org.a11y.atspi.Action", "DoAction",
+                            GLib.Variant("(i)", (0,)), 2000)
+        return bool(got and got[0])
+
+
+def walk(top, limit=MOST_NODES):
+    """Every node on show below top, nearest first."""
+    level = [top]
+    while level and limit > 0:
+        below = []
+        for node in level:
+            limit -= 1
+            if limit < 0:
+                return
+            yield node
+            if node.role not in CLOSED:
+                below += [c for c in node.children() if c.has(SHOWING)]
+        level = below
+
+
+def in_order(top):
+    """The nodes on show below top, as they are read."""
+    for child in top.children():
+        if child.has(SHOWING):
+            yield child
+            if child.role not in CLOSED + (BUTTON,):
+                yield from in_order(child)
+
+
+def question(dialog):
+    words, buttons = [], []
+    for node in in_order(dialog):
+        if node.role in ASKS_MORE or node.has(EDITABLE):
+            return None
+        if node.role == BUTTON:
+            label = node.label()
+            # A close cross has no words, or none that answer anything.
+            if label and node.has(SENSITIVE) and label not in [b.label() for b in buttons]:
+                buttons.append(node)
+        elif node.role in WORDS:
+            text = node.label()
+            if text and text not in words:
+                words.append(text)
+    if not 1 <= len(buttons) <= MOST_BUTTONS:
+        return None
+    text = words[0] if words else dialog.label()
+    return {"text": text, "detail": " ".join(words[1:]), "buttons": [b.label() for b in buttons]}, buttons
+
+
+def find(bus, pid):
+    for name in bus.names_of(pid):
+        windows = [w for w in Node(bus, name, ROOT).children() if w.has(SHOWING) or w.has(VISIBLE)]
+        # A window of its own first, then one drawn inside the app's.
+        for window in windows:
+            if window.role in DIALOGS:
+                return question(window)
+        for window in windows:
+            for node in walk(window):
+                if node.role in DIALOGS:
+                    return question(node)
+    return None
+
+
+def say(what):
+    print(json.dumps(what, ensure_ascii=False), flush=True)
+
+
+def main():
+    args = sys.argv[1:]
+    wait = 2.0
+    if len(args) == 3 and args[1] == "--wait":
+        wait = float(args[2])
+        args = args[:1]
+    if len(args) != 1 or not args[0].isdigit():
+        print("usage: omamobile-app-question PID [--wait SECONDS]", file=sys.stderr)
+        return 2
+    try:
+        bus = Bus()
+    except GLib.Error:
+        say({})
+        return 1
+    until = time.monotonic() + wait
+    while True:
+        found = find(bus, int(args[0]))
+        if found or time.monotonic() >= until:
+            break
+        time.sleep(0.1)
+    if not found:
+        say({})
+        return 1
+    says, buttons = found
+    say(says)
+    answer = sys.stdin.readline().strip()
+    if not answer.isdigit() or int(answer) >= len(buttons):
+        return 0
+    say({"pressed": buttons[int(answer)].press()})
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

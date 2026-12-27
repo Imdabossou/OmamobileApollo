@@ -509,6 +509,7 @@ bash test/tile-scripts.sh || fail "quick-settings tile scripts"
 
 # The Bluetooth pairing helper parses, and its pure parts work without D-Bus.
 python3 -B -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' bin/omamobile-bt-agent || fail "omamobile-bt-agent parses"
+python3 -B test/app-question.py >/dev/null || fail "an app's question in recent apps (test/app-question.py)"
 python3 -B test/bt-agent.py || fail "omamobile-bt-agent helpers"
 # Its pairing window on a private bus, against a stand-in for BlueZ.
 rc=0; out=$(python3 -B test/bt-agent-bus.py 2>&1) || rc=$?

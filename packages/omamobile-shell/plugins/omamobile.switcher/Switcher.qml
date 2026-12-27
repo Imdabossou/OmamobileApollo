@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
+import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
@@ -49,7 +50,16 @@ Item {
 
   // The app used last first, the ones before it to its left, like Android's
   // recents, and like a sideways swipe on the pill (hypr/phone.lua).
-  readonly property var windows: SwitcherModel.byUse(ToplevelManager.toplevels.values, used, focusOf)
+  // The same array as long as it holds the same windows: a new one makes every
+  // card anew, and one on its way out would be back with its live copy.
+  property var windows: []
+  onWindowsNowChanged: {
+    var now = windowsNow
+    if (now.length !== windows.length || now.some(function(w, i) { return w !== root.windows[i] })) windows = now
+  }
+  readonly property var windowsNow: SwitcherModel.byUse(asking === null ? ToplevelManager.toplevels.values
+    // An app's question is a sheet here, not a card of its own.
+    : ToplevelManager.toplevels.values.filter(function(w) { return root.openBefore.indexOf(w) >= 0 }), used, focusOf)
 
   // As they were focused, latest first. Not while the cards are on screen:
   // they would change places under the finger.
@@ -86,6 +96,7 @@ Item {
     opened = false
     confirmClear = false
     closeActions()
+    leaveQuestion()
   }
 
   function dismiss() {
@@ -322,6 +333,129 @@ Item {
     onTriggered: root.confirmClear = false
   }
 
+  // ---------------------------------------------------------------- what an app asks
+
+  // A card flicked up asks its app to close, and the app may answer with a
+  // question ("Save changes?"). That used to be a window somewhere else, with
+  // a card of its own. Now it is a sheet over the cards with the app's own
+  // words and buttons (bin/omamobile-app-question reads and presses them), and
+  // only an app that needs more than an answer, a file name say, is gone to.
+  property var asking: null          // the window asked to close
+  property var askNext: []           // and the ones flicked up meanwhile
+  property var openBefore: []        // the windows there were by then
+  property var question: null        // { text, detail, buttons }
+  property bool answered: false
+  property var seen: []              // the app's windows when it was answered
+  readonly property bool askingOpen: asking !== null && ToplevelManager.toplevels.values.indexOf(asking) >= 0
+  readonly property var newcomers: asking === null ? []
+    : ToplevelManager.toplevels.values.filter(function(w) { return root.openBefore.indexOf(w) < 0 })
+
+  function askToClose(toplevel) {
+    if (asking === null) openBefore = ToplevelManager.toplevels.values.slice()
+    askNext = askNext.concat([toplevel])
+    toplevel.close()
+    if (asking === null) nextQuestion()
+  }
+  // Most windows are gone by then, and nothing has to be asked.
+  Timer { id: askSoon; interval: 250; onTriggered: root.startAsking() }
+  Timer { id: askEnd; interval: 3000; onTriggered: root.nextQuestion() }
+
+  function nextQuestion() {
+    askSoon.stop()
+    askEnd.stop()
+    follow.stop()
+    questioner.running = false
+    question = null
+    answered = false
+    var open = ToplevelManager.toplevels.values
+    var left = askNext.filter(function(w) { return open.indexOf(w) >= 0 })
+    askNext = left.slice(1)
+    asking = left.length > 0 ? left[0] : null
+    if (asking !== null) {
+      Hyprland.refreshToplevels()
+      askSoon.restart()
+    }
+  }
+  onAskingOpenChanged: if (asking !== null && !askingOpen) Qt.callLater(root.nextQuestion)
+
+  function startAsking() {
+    var hypr = hyprlandFor(asking)
+    var pid = hypr && hypr.lastIpcObject ? Number(hypr.lastIpcObject.pid) : 0
+    if (!(pid > 0)) { nextQuestion(); return }
+    questioner.command = ["omamobile-app-question", String(pid)]
+    questioner.running = true
+  }
+
+  Process {
+    id: questioner
+    stdinEnabled: true
+    stdout: SplitParser { onRead: function(line) { root.told(line) } }
+  }
+
+  function told(line) {
+    var said = ({})
+    try { said = JSON.parse(line) } catch (e) { said = ({}) }
+    if (!askingOpen) return
+    if (answered) {
+      if (said.pressed === false) goToQuestion()
+      return
+    }
+    if (said.buttons && said.buttons.length > 0) {
+      console.log("omamobile-switcher: the app asks before it closes, " + said.buttons.length + " answers")
+      question = said
+    } else if (newcomers.length > 0) goToQuestion()
+    else nextQuestion()
+  }
+
+  // The card's copy stops first, as before any close.
+  property int answer: -1
+  function answerQuestion(index) {
+    if (question === null) return
+    answer = index
+    answered = true
+    seen = newcomers.slice()
+    question = null
+    answerSend.restart()
+    askEnd.restart()
+  }
+  Timer { id: answerSend; interval: 120; onTriggered: questioner.write(root.answer + "\n") }
+
+  // The answer brought another window: where to save, most likely.
+  onNewcomersChanged: if (answered && fresh() !== null) follow.restart()
+  function fresh() {
+    var more = newcomers.filter(function(w) { return root.seen.indexOf(w) < 0 })
+    return more.length > 0 ? more[more.length - 1] : null
+  }
+  Timer { id: follow; interval: 250; onTriggered: if (root.fresh() !== null) root.goToQuestion() }
+
+  // To the app, with its question on the same screen as the app.
+  function goToQuestion() {
+    var app = asking
+    var its = fresh() || newcomers[newcomers.length - 1] || null
+    asking = null
+    askNext = []
+    nextQuestion()
+    var workspace = workspaceOf(app)
+    var address = its ? addressOf(its).replace(/^0x/, "") : ""
+    if (address && workspace !== null && workspace !== undefined) {
+      Quickshell.execDetached(["sh", "-c", 'hyprctl dispatch "$1"; hyprctl dispatch "$2"', "sh",
+        'hl.dsp.window.move({ window = "address:0x' + address + '", workspace = "' + workspace + '" })',
+        'hl.dsp.focus({ window = "address:0x' + address + '" })'])
+      dismiss()
+    } else switchTo(its || app)
+  }
+
+  // Left without an answer: the app stays, and its question goes, as with the
+  // question's own close button. One drawn inside the app's window stays there.
+  function leaveQuestion() {
+    if (asking === null) return
+    var open = question !== null ? newcomers.slice() : []
+    asking = null
+    askNext = []
+    nextQuestion()
+    for (var i = 0; i < open.length; i++) open[i].close()
+  }
+
   // ---------------------------------------------------------------- hold actions
 
   // The window whose actions are open, and which page: "menu" or "pick"
@@ -465,7 +599,8 @@ Item {
       focus: root.opened
       Keys.onEscapePressed: {
         // One level: "Show with…" back to the window's menu, as its Back row.
-        if (root.actionsOpen && root.actionPage === "pick") root.actionPage = "menu"
+        if (root.question !== null) root.leaveQuestion()
+        else if (root.actionsOpen && root.actionPage === "pick") root.actionPage = "menu"
         else if (root.actionsOpen) root.closeActions()
         else root.dismiss()
       }
@@ -637,7 +772,10 @@ Item {
             // yet to come (asking again would only put it off).
             property bool lost: false
             property bool again: false
-            onHasContentChanged: if (!hasContent) lost = true
+            onHasContentChanged: {
+              if (!hasContent) lost = true
+              else if (!card.closing) still.source = ""
+            }
             onCaptureSourceChanged: lost = false
             Timer {
               interval: copy.lost ? 50 : 600
@@ -645,6 +783,12 @@ Item {
               running: copy.captureSource !== null && !copy.hasContent
               onTriggered: { copy.again = true; copy.again = false }
             }
+          }
+
+          Image {
+            id: still
+            anchors.fill: copy
+            visible: card.closing || !copy.hasContent
           }
 
           // The keyboard, cut out of one picture of the screen, taken while
@@ -712,19 +856,34 @@ Item {
           }
 
           // The card's copy stops first and the window is asked to close after
-          // the card has flown off, 160 ms later. A window that stays (an app
-          // asking about unsaved work) gets its copy back.
+          // the card has flown off, 160 ms later. A window that stays comes
+          // back with its copy: at once when the app asks something, which is
+          // then shown over it.
           property bool closing: false
           SequentialAnimation {
             id: closeOut
             ScriptAction { script: card.closing = true }
             NumberAnimation { target: drag; property: "lift"; to: -card.height * 1.2; duration: Style.duration(160); easing.type: Easing.InCubic }
-            ScriptAction { script: { slot.modelData.close(); drag.lift = 0; stillThere.restart() } }
+            ScriptAction { script: { stillThere.restart(); root.askToClose(slot.modelData) } }
           }
           Timer {
             id: stillThere
             interval: 1500
-            onTriggered: card.closing = false
+            onTriggered: card.comeBack()
+          }
+          function comeBack() {
+            stillThere.stop()
+            closing = false
+            if (drag.lift !== 0) springBack.restart()
+          }
+          readonly property bool asks: root.question !== null && root.asking === slot.modelData
+          onAsksChanged: {
+            if (asks) comeBack()
+            else if (root.answered && root.asking === slot.modelData) {
+              // Its last picture stays while the app makes up its mind.
+              if (!copy.grabToImage(function(shot) { still.source = shot.url; card.closing = true })) closing = true
+              stillThere.restart()
+            }
           }
         }
       }
@@ -901,9 +1060,94 @@ Item {
         }
       }
     }
+
+    // What an app asks before it closes, with the app's own buttons. Tapping
+    // outside it leaves the app open.
+    Item {
+      id: questionLayer
+      objectName: "question"
+      anchors.fill: parent
+      visible: root.question !== null
+      z: 3
+
+      Rectangle {
+        anchors.fill: parent
+        color: Commons.Color.menu.background
+        opacity: 0.6
+      }
+
+      MouseArea {
+        anchors.fill: parent
+        onClicked: root.leaveQuestion()
+      }
+
+      BorderSurface {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: Style.space(16)
+        anchors.bottomMargin: Style.space(28)
+        height: questionColumn.implicitHeight + Style.space(24)
+        radius: Style.cornerRadius
+        color: Commons.Color.background
+
+        MouseArea { anchors.fill: parent }
+
+        Column {
+          id: questionColumn
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.top: parent.top
+          anchors.margins: Style.space(12)
+          spacing: Style.space(6)
+
+          Text {
+            width: parent.width
+            leftPadding: Style.space(12)
+            rightPadding: Style.space(12)
+            textFormat: Text.PlainText
+            text: root.question ? root.question.text || root.appName(root.asking) : ""
+            wrapMode: Text.Wrap
+            maximumLineCount: 4
+            elide: Text.ElideRight
+            color: root.foreground
+            font.family: Style.font.family
+            font.pixelSize: Style.font.subtitle
+            font.bold: true
+          }
+
+          Text {
+            width: parent.width
+            visible: text.length > 0
+            leftPadding: Style.space(12)
+            rightPadding: Style.space(12)
+            bottomPadding: Style.space(6)
+            textFormat: Text.PlainText
+            text: root.question ? root.question.detail || "" : ""
+            wrapMode: Text.Wrap
+            maximumLineCount: 6
+            elide: Text.ElideRight
+            color: Qt.darker(root.foreground, 1.3)
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+          }
+
+          Repeater {
+            model: root.question ? root.question.buttons : []
+
+            delegate: SheetRow {
+              required property string modelData
+              required property int index
+              text: modelData
+              onActivated: root.answerQuestion(index)
+            }
+          }
+        }
+      }
+    }
   }
 
-  // One row of the hold-actions sheet: a label over a hint.
+  // One row of a sheet: a label over a hint.
   component SheetRow: Rectangle {
     id: sheetRow
 

@@ -237,6 +237,110 @@ Item {
       tryVerify(function() { return top.copiesOf(stubborn) === 1 }, 4000, "the card of a window that stayed shows it again")
     }
 
+    // ------------------------------------------------ what an app asks
+
+    property var words: ({ text: "Save Document?", detail: "Your changes will be lost.", buttons: ["Don't Save", "Cancel", "Save"] })
+    function questioner() {
+      for (var i = 0; i < sw.data.length; i++) if (sw.data[i] && sw.data[i].stdinEnabled !== undefined) return sw.data[i]
+      return null
+    }
+    function sheetText(text) { return findText(find(overlay.contentItem, "question"), text) }
+    // Writer, flicked up: it stays, opens its dialog, and the question is read.
+    function askingApp() {
+      var writer = fakeWindow.createObject(top, { appId: "writer", honoursClose: false })
+      Hyprland.toplevels.values = [{ wayland: writer, address: "a1", workspace: { id: 5 }, lastIpcObject: { pid: 4242 } }]
+      openWith([writer])
+      questioner().written = ""
+      flickUp()
+      tryCompare(writer, "closes", 1, 2000)
+      var dialog = fakeWindow.createObject(top, { appId: "soffice", title: "Save Document?" })
+      ToplevelManager.toplevels.values = [writer, dialog]
+      compare(sw.windows.length, 1, "the dialog has no card of its own")
+      tryCompare(questioner(), "running", true, 1000)
+      compare(questioner().command, ["omamobile-app-question", "4242"])
+      questioner().stdout.read(JSON.stringify(words))
+      verify(sheetText("Save Document?") && sheetText("Your changes will be lost."), "the app's words")
+      wait(300)
+      verify(sw.opened)
+      compare(top.copiesOf(writer), 1, "the card is back, with its copy")
+      return { writer: writer, dialog: dialog }
+    }
+    function answer(text) {
+      var row = sheetText(text)
+      verify(row, "an answer reading " + text)
+      var p = row.mapToItem(overlay.contentItem, row.width / 2, row.height / 2)
+      tap(p.x, p.y)
+    }
+
+    function test_a_question_is_answered_over_the_cards() {
+      var app = askingApp()
+      answer("Don't Save")
+      tryVerify(function() { return top.copiesOf(app.writer) === 0 }, 100, "no copy while it closes")
+      tryCompare(questioner(), "written", "0\n", 1000)
+      top.drop(app.dialog)
+      compare(top.copiesOf(app.writer), 0, "nor once the dialog is gone")
+      top.drop(app.writer)
+      tryVerify(function() { return sw.asking === null }, 1000)
+      verify(sw.opened, "and recent apps are still there")
+      compare(app.writer.activations + app.dialog.activations, 0)
+    }
+
+    function test_cancel_leaves_the_app_among_the_cards() {
+      var app = askingApp()
+      answer("Cancel")
+      tryCompare(questioner(), "written", "1\n", 1000)
+      top.drop(app.dialog)
+      tryVerify(function() { return top.copiesOf(app.writer) === 1 }, 3000, "its card is back")
+      tryVerify(function() { return sw.asking === null }, 4000)
+      verify(sw.opened)
+    }
+
+    function test_an_answer_that_needs_the_app_goes_there() {
+      var app = askingApp()
+      answer("Save")
+      tryCompare(questioner(), "written", "2\n", 1000)
+      var where = fakeWindow.createObject(top, { appId: "portal", title: "Save As" })
+      Hyprland.toplevels.values = Hyprland.toplevels.values.concat([{ wayland: where, address: "0xb7", workspace: { id: 1 }, lastIpcObject: {} }])
+      ToplevelManager.toplevels.values = [app.writer, where]
+      tryVerify(function() { return !sw.opened }, 2000)
+      verify(dispatched('hl.dsp.window.move({ window = "address:0xb7", workspace = "5" })'), "to the app's own screen")
+      verify(dispatched('hl.dsp.focus({ window = "address:0xb7" })'))
+      compare(where.closes, 0)
+    }
+
+    function test_a_tap_outside_puts_the_question_away() {
+      var app = askingApp()
+      tap(20, 40)
+      verify(sw.opened && sw.question === null)
+      compare(app.dialog.closes, 1, "as its close button does")
+      compare(app.writer.closes, 1, "the app isn't asked again")
+      compare(questioner().written, "")
+    }
+
+    function test_a_window_that_cannot_be_read_is_gone_to() {
+      var app = fakeWindow.createObject(top, { honoursClose: false })
+      Hyprland.toplevels.values = [{ wayland: app, address: "a1", workspace: { id: 5 }, lastIpcObject: { pid: 7 } }]
+      openWith([app])
+      flickUp()
+      tryCompare(questioner(), "running", true, 2000)
+      var dialog = fakeWindow.createObject(top, { appId: "x" })
+      ToplevelManager.toplevels.values = [app, dialog]
+      questioner().stdout.read("{}")
+      verify(!sw.opened)
+      compare(dialog.activations, 1)
+    }
+
+    function test_an_app_that_just_stays_is_left_alone() {
+      var app = fakeWindow.createObject(top, { honoursClose: false })
+      Hyprland.toplevels.values = [{ wayland: app, address: "a1", workspace: { id: 5 }, lastIpcObject: { pid: 7 } }]
+      openWith([app])
+      flickUp()
+      tryCompare(questioner(), "running", true, 2000)
+      questioner().stdout.read("{}")
+      verify(sw.opened && sw.asking === null && sw.question === null)
+      compare(app.activations, 0)
+    }
+
     function test_a_short_quick_flick_closes() {
       var foot = fakeWindow.createObject(top)
       openWith([foot])

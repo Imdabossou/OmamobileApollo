@@ -590,6 +590,19 @@ white sheet of paper filling the frame (daylight from a window, then under
 a warm indoor bulb), a white wall filling the frame, and a colourful
 daylight scene from a fixed spot. Copy them off the phone with their EXIF.
 
+Measured on 2026-12-27, held in one hand, the stabiliser off and on in turns of
+1.5 s, 640 pixel frames, three runs (14 turns off, 13 on). Medians of the turns,
+the chance of such a difference by luck in brackets:
+
+| | off | on |
+|---|---|---|
+| movement from frame to frame | 0.71 px | 0.21 px (0.006) |
+| frames that moved under 0.3 px | 19 % | 57 % (0.006) |
+| wobble about the hand's own drift | 2.66 px | 1.19 px (0.18) |
+
+It takes out the tremor. The hand's slow drift is beyond the lens's travel, so
+some turns with it on moved as much as those without.
+
 ## Carrier: Three UK
 
 Three UK has no 2G and switched 3G off, so every call is VoLTE: no IMS, no

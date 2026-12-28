@@ -40,7 +40,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Video codec | ✅ Works | H.264, HEVC, VP8 and VP9 decoding, H.264 and HEVC encoding; 4K60 HEVC plays, and so does HDR (fitted to the screen's normal range). Firefox plays H.264 on the chip and asks sites for it ([notes](device/apollo/NOTES.md#the-video-codec-2026-12-25)) | |
 | Mobile data | ✅ Works | LTE on Three UK, set up from the SIM ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
 | Calls and texts | 🟡 Partly | Calls over VoLTE on the earpiece, with the screen off at the ear. A call rings with the screen off. One call was silent on both speakers (cause found, the fix waits for a real call). Being finished: the loudspeaker, texts, and a call while the phone sleeps ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
-| Dual SIM | 🟡 Partly | The modem works with a SIM in either slot, one at a time. Both at once, as on Android, needs work: ModemManager runs one SIM ([notes](device/apollo/NOTES.md#two-sims-2026-12-28)) | `apollo-modem enable` |
+| Dual SIM | 🟡 Partly | The modem works with a SIM in either slot, one at a time; Settings chooses it. Both at once, as on Android, needs work: ModemManager runs one SIM ([notes](device/apollo/NOTES.md#two-sims-2026-12-28)) | `apollo-modem enable` |
 | GPS | ✅ Works | In the modem, also without a SIM: outdoors a first position within about a minute, and apps get it ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | the Location tile |
 | NFC | ✅ Works | Finds cards: a contactless bank card read through the driver, beside the cameras on the back. No app uses it yet, and it can't pay ([notes](device/apollo/NOTES.md#nfc-on-the-phone-2026-12-27)) | `apollo-nfc enable` |
 | USB host, Type-C | ✅ Works | A USB drive on an adapter gets its power from the phone, opens by itself and reads and writes at 30 to 40 MB/s (the port is USB 2.0). A thick case can keep the plug from seating ([notes](device/apollo/NOTES.md#usb-host-on-the-phone-2026-12-27)) | `apollo-usbc enable` |
@@ -56,11 +56,9 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 
 In this order, as far as it is planned:
 
-- **Volumes of their own** for media, calls, ringtone and notifications, and
-  alarms, with the volume keys following what plays; later one for each app, as
-  MIUI has. Now one volume serves everything but calls.
-- **Both SIMs at once**: first choosing the SIM in Settings, then calls and
-  texts on either, with the SIM for each picked in Settings too.
+- **Both SIMs at once**: calls and texts on either, with the SIM for each
+  picked in Settings. Now Settings chooses which one slot is used.
+- **A volume for each app**, as MIUI has.
 - **The deepest sleep.** Tried next: a boot without `clk_ignore_unused`, which
   leaves the bootloader's clocks on. Then the CDSP, which may count as awake.
 - **Calls**: the loudspeaker, texts, a call waking the phone from sleep, and a
@@ -77,11 +75,6 @@ In this order, as far as it is planned:
   it. WhatsApp opens that way and used 0.3 % of a
   processor core when idle, but it can't be used yet: linking it to an account
   was tried twice, and WhatsApp signed it out within seconds.
-- **App view: tiles go black.** Open an app (Foot), open the app view and swipe
-  halfway to the one before (Firefox): both tiles are black for a second.
-- **Windows bigger than the screen**, for every app at once: the compositor
-  fits them as they open, and scales down those that refuse to be so small.
-  Seen with LibreOffice's Document Recovery, 738 points wide on a screen of 450.
 - **Settings in Omarchy's own menus.** What this build adds is in the Settings
   app for now: all in one place, easy to find and to test. Omarchy has a
   settings menu of its own, and the plan is to move it there later.
@@ -121,7 +114,8 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | [`callaudiod`](packages/callaudiod) | device | Speakerphone where the speaker and the earpiece are separate voice profiles |
 | [`omaphone`](packages/omaphone) (Phone) | general | A ringing call stays with the shell's Answer and Decline until it is answered |
 | [`omatel-agent`](packages/omatel) | general | Texts resent from Google Messages lose the tag it adds; the original is kept |
-| [`hyprland`](packages/hyprland) | extra | A workspace that follows the finger, for switching apps |
+| [`hyprland`](packages/hyprland) | general | A window that needs more than the screen, in any app, is drawn smaller so that all of it is there |
+| | extra | A workspace that follows the finger, for switching apps |
 | [`omamobile-waydroid`](packages/omamobile-waydroid) | general | Android apps through Waydroid. Tested and working on this phone, and our build keeps the cameras working beside it, but it's not in the image at the moment because it drains the battery too fast ([notes](device/apollo/NOTES.md#android-apps-with-waydroid-2026-12-26)) |
 
 ### In Omamobile's shell and Settings
@@ -136,10 +130,15 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | Settings, Display: 144 to 30 Hz, automatic brightness, backlight saving, the notification light | device |
 | Settings, Vibration: on or off, and how strong | general |
 | Settings, Sound: the stock phone's equalizer for everything that plays, with its presets | device |
+| Settings, Sound: where sound plays and which microphone records | general |
+| Settings, Sound: volumes of their own for media, ringtone and notifications, and alarms, as on Android; the volume keys change the one that sounds, and a call keeps its own | general |
+| Settings, SIM cards: which slot is used | general |
+| Settings, Display: windows that fit the screen, on or off | general |
 | Settings pages taller than the screen scroll | general |
 | Settings, Keyboard: how tall it is, upright and on its side | general |
 | The bar comes back after a full-screen video; no gap or rounded corners around a full-screen app | general |
-| Pop-ups wider than the screen are made to fit, with their buttons in reach | general |
+| Pop-ups keep their own size, centred, with their buttons in reach | general |
+| Recent apps keep their pictures while the keyboard goes away; they were black for a moment | general |
 | The Back swipe goes back in browsers, the Files app and the app drawer, and closes a picture, document or video | general |
 | A screenshot is felt, and one press takes one; lost pictures in recent apps come back | general |
 | The search box on the home screen opens the apps with the keyboard up in one tap, and brings it back after Back | general |

@@ -1243,7 +1243,9 @@ the owner reports that the second works too. Both at once isn't there yet:
 ModemManager 1.24 lists the slots and runs one SIM (multi-SIM, single standby).
 Android has both on standby on this phone, so the modem can. Steps:
 
-1. Choose the slot in Settings (`Modem.SetPrimarySimSlot`).
+1. Choose the slot in Settings (`Modem.SetPrimarySimSlot`). Built on 2026-12-28
+   (Settings, SIM cards); it lists both slots on the phone, the switch itself
+   waits for a card.
 2. Both on standby: a provisioning session for each SIM, and QMI clients bound
    to each subscription for registration, texts and calls; IMS (VoLTE) and data
    per SIM; Phone and Messages that say which one. Needs a second SIM to test.
@@ -1519,6 +1521,39 @@ schedutil needs a few busy frames, so the start of each animation is late.
 at the first touch and puts them back 0.7 s after the last: 94 % shown, 36
 frames lost over nine switches instead of 82. `/etc/omamobile/no-touch-boost`
 keeps it off.
+
+## Windows bigger than the screen (2026-12-28)
+
+LibreOffice's Document Recovery is 738 points wide at its smallest and the
+screen 450: GTK ignores the size it is sent, and the buttons were out of
+reach. No program needs a rule of its own now. A window says its smallest size
+before it is shown, and our Hyprland (patch 0005, `hl.fit_windows`) tells one
+that needs too much a larger size and draws it smaller by as much, at most 3
+times, with menus and touches where the program expects them. Settings,
+Display switches it off. Tried in a private 1080x2400 screen on x86_64 with
+GTK 3 and GTK 4 windows. A program that refuses a size without having said a
+smallest one isn't covered.
+
+## App view going black (2026-12-28)
+
+Foot open, into the app view, halfway to Firefox: both tiles were black for
+0.7 s. The keyboard leaves as the app view opens, every window is resized, and
+Hyprland ends the copies of all of them. The switcher asked again after 50 ms,
+was refused once more by the same resize, and then waited 600 ms. It now asks
+again after 50, 100, 200 and 400 ms, and shows the last picture until the new
+one is there. Filmed on the phone before and after.
+
+## Volumes (2026-12-28)
+
+One volume served media, ringtones and alarms. A WirePlumber script
+(`omamobile-volumes.lua`, omamobile-settings) goes by the stream's media role
+(feedbackd's sounds say "event"). While a ringtone sounds and no media plays,
+the output has the ringtone's volume, so the volume keys change that one, and
+media gets its own back 0.4 s after the last sound. With media playing the
+output stays and the ringtone's own stream is made quieter; never louder,
+which would distort, so a ringtone set louder than media is as loud as media
+then. A call has an output, and so a volume, of its own. Nothing changes until
+one is set. Tested with outputs that exist only in PipeWire; not yet by ear.
 
 ## Starting apps (2026-12-28)
 

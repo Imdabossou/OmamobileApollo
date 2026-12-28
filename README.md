@@ -60,7 +60,7 @@ In this order, as far as it is planned:
   alarms, with the volume keys following what plays; later one for each app, as
   MIUI has. Now one volume serves everything but calls.
 - **Both SIMs at once**: first choosing the SIM in Settings, then calls and
-  texts on either.
+  texts on either, with the SIM for each picked in Settings too.
 - **The deepest sleep.** Tried next: a boot without `clk_ignore_unused`, which
   leaves the bootloader's clocks on. Then the CDSP, which may count as awake.
 - **Calls**: the loudspeaker, texts, a call waking the phone from sleep, and a
@@ -70,7 +70,16 @@ In this order, as far as it is planned:
   the CDSP. Starting the CDSP alone changes no photo, but our camera could then
   use it, for example to join several frames in the dark. The GPU can do that
   too, so it need not wait.
-- **Android apps** without the battery use of Waydroid.
+- **Android apps** without Waydroid, which used a lot of battery. We are
+  experimenting with the
+  [Android Translation Layer](https://gitlab.com/android_translation_layer/android_translation_layer),
+  which runs an app as an ordinary Linux program, with no Android system behind
+  it. WhatsApp opens that way and used 0.3 % of a
+  processor core when idle, but it can't be used yet: linking it to an account
+  was tried twice, and WhatsApp signed it out within seconds.
+- **Settings in Omarchy's own menus.** What this build adds is in the Settings
+  app for now: all in one place, easy to find and to test. Omarchy has a
+  settings menu of its own, and the plan is to move it there later.
 
 ## Device support, and what is extra
 

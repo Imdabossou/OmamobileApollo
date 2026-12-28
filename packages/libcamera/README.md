@@ -83,6 +83,7 @@ in the table. See `device/cheetah/CAMERA-PLAN.md`, section 5.2.
 | `0066-ipa-simple-awb-Do-not-start-from-a-black-frame.patch` | The white balance leaves black frames out: the first one could set the red gain to nearly 0, for a picture without red for seconds |
 | `0067-ipa-simple-Default-to-30-fps.patch` | 30 fps when the application sets no FrameDurationLimits, not the mode's top speed |
 | `0068-ipa-simple-awb-Stay-near-the-colours-of-real-light.patch` | With a `ctCurve`, the automatic white balance stays within about 22% of a real light's colour: in a dark room with a blue keyboard the red gain went to 4, for orange keys and red grain |
+| `0069-software_isp-Fade-the-colour-of-noise-in-the-shadows.patch` | Under a luminance that grows with the gain, the GPU debayer fades the colour before it clips at black: a black armrest in the dark was red dots on a red tint |
 | `libcamera-fix-python3.14-macro-redefinition.patch` | Arch's patch, unchanged (sha512 `8b54cbdf…`) |
 | `.SRCINFO` | `makepkg --printsrcinfo` output |
 

@@ -1,0 +1,192 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 03:15:00 +0000
+Subject: [PATCH] software_isp: Fade the colour of noise in the shadows
+
+A black armrest in a dark room, at the highest gain: a picture of noise. The
+clipping at black cuts the lower half of it off, and red, with the largest
+white balance gain, keeps the most, so black came out as red dots on a red
+tint (5.8, 3.1, 3.3 of 255 on average).
+
+Under a luminance that grows with the gain, fade the colour before the
+clipping. In a simulation with the same noise, the difference between red and
+green falls from 6-9 to about 1, and the tint goes. At a gain of 128 colours
+darker than about 25 of 255 pale; at a gain of 8 nothing visible changes.
+
+---
+ include/libcamera/internal/software_isp/debayer_params.h |  5 +++++
+ src/ipa/simple/algorithms/detail.cpp                     |  9 +++++++++
+ src/libcamera/shaders/bayer_1x_packed.frag               | 14 +++++++++++++-
+ src/libcamera/shaders/bayer_unpacked.frag                | 14 +++++++++++++-
+ src/libcamera/software_isp/debayer_egl.cpp               |  6 ++++++
+ src/libcamera/software_isp/debayer_egl.h                 |  1 +
+ 6 files changed, 47 insertions(+), 2 deletions(-)
+
+diff --git a/include/libcamera/internal/software_isp/debayer_params.h b/include/libcamera/internal/software_isp/debayer_params.h
+index 7bd693a..a46ec43 100644
+--- a/include/libcamera/internal/software_isp/debayer_params.h
++++ b/include/libcamera/internal/software_isp/debayer_params.h
+@@ -48,6 +48,11 @@ struct DebayerParams {
+ 	float sharpen = 0.0f;
+ 	float denoise = 0.0f;
+ 	float chromaDenoise = 0.0f;
++	/*
++	 * The linear luminance under which the picture is mostly noise, and
++	 * its colour fades (0: none).
++	 */
++	float shadowNoise = 0.0f;
+ 	/*
+ 	 * The look, after the colour matrix: a hue shift (radians) and a
+ 	 * vibrance (the chroma gain for the dullest colours, falling to none
+diff --git a/src/ipa/simple/algorithms/detail.cpp b/src/ipa/simple/algorithms/detail.cpp
+index 7b3f5a0..9e8319f 100644
+--- a/src/ipa/simple/algorithms/detail.cpp
++++ b/src/ipa/simple/algorithms/detail.cpp
+@@ -35,6 +35,7 @@ namespace ipa::soft::algorithms {
+  *
+  *   denoise = denoise_base * sqrt(gain), at most kDenoiseMax
+  *   chroma_denoise = chroma_denoise_base * sqrt(gain), at most kChromaDenoiseMax
++ *   shadow_noise = chroma_denoise_base * gain / kShadowNoiseGain, at most kShadowNoiseMax
+  *   sharpen = sharpen_base * Sharpness / (1 + log2(gain) / 3)
+  *
+  * where gain is the analogue gain times the digital gain. The tuning file
+@@ -44,10 +45,16 @@ namespace ipa::soft::algorithms {
+  *       sharpen: 0.6
+  *       denoise: 0.015
+  *       chromaDenoise: 0.03
++ *
++ * The debayer fades the colour of what is darker than shadow_noise, a linear
++ * luminance: there, at the highest gains, the picture is mostly noise.
+  */
+ 
+ static constexpr float kDenoiseMax = 0.15f;
+ static constexpr float kChromaDenoiseMax = 0.25f;
++/* 0.032 at a gain of 128 with a chromaDenoise of 0.03: about 25 of 255 in the picture */
++static constexpr float kShadowNoiseGain = 120.0f;
++static constexpr float kShadowNoiseMax = 0.04f;
+ static constexpr float kSharpnessMax = 4.0f;
+ 
+ int Detail::init(IPAContext &context, const ValueNode &tuningData)
+@@ -85,6 +92,8 @@ void Detail::prepare(IPAContext &context,
+ 				   kDenoiseMax);
+ 	params->chromaDenoise = std::min(static_cast<float>(chromaDenoise_ * std::sqrt(gain)),
+ 					 kChromaDenoiseMax);
++	params->shadowNoise = std::min(static_cast<float>(chromaDenoise_ * gain / kShadowNoiseGain),
++				       kShadowNoiseMax);
+ 	params->sharpen = static_cast<float>(sharpen_ * sharpness_ /
+ 					     (1.0 + std::log2(gain) / 3.0));
+ }
+diff --git a/src/libcamera/shaders/bayer_1x_packed.frag b/src/libcamera/shaders/bayer_1x_packed.frag
+index d488ea7..933abee 100644
+--- a/src/libcamera/shaders/bayer_1x_packed.frag
++++ b/src/libcamera/shaders/bayer_1x_packed.frag
+@@ -75,6 +75,8 @@ uniform float swap_blue;
+ uniform vec3 lsc_k1;
+ uniform vec3 lsc_k2;
+ uniform vec2 lsc_scale;
++/* The luminance under which the picture is mostly noise: 0 for none */
++uniform float shadow_noise;
+ 
+ float apply_contrast(float value)
+ {
+@@ -333,7 +335,8 @@ void main(void)
+ 	/* Lens shading: a radial gain from the centre of the sensor */
+ 	vec2 lsc_p = (center_pixel + 0.5) / tex_size - 0.5;
+ 	float lsc_r2 = dot(lsc_p * lsc_p, lsc_scale);
+-	rgb *= 1.0 + lsc_r2 * (lsc_k1 + lsc_r2 * lsc_k2);
++	vec3 lsc = 1.0 + lsc_r2 * (lsc_k1 + lsc_r2 * lsc_k2);
++	rgb *= lsc;
+ 
+ 	/* Apply AWB gains, and saturate each channel at sensor range */
+ 	rgb *= awb;
+@@ -373,6 +376,15 @@ void main(void)
+ 	 */
+ 	float luma = clamp(dot(rgb, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+ 	vec3 chroma = rgb - vec3(luma);
++
++	/*
++	 * Shadows that are mostly noise have no colour to show: fade it before
++	 * the clipping below. That cuts the noise's lower half off, and what is
++	 * left of the channel with the largest gain is dots on a tinted black.
++	 */
++	if (shadow_noise > 0.0)
++		chroma *= smoothstep(0.0, shadow_noise * lsc.g, luma);
++
+ 	float k = 1.0;
+ 	k = chroma.r > 1e-5 ? min(k, (1.0 - luma) / chroma.r) : chroma.r < -1e-5 ? min(k, luma / -chroma.r) : k;
+ 	k = chroma.g > 1e-5 ? min(k, (1.0 - luma) / chroma.g) : chroma.g < -1e-5 ? min(k, luma / -chroma.g) : k;
+diff --git a/src/libcamera/shaders/bayer_unpacked.frag b/src/libcamera/shaders/bayer_unpacked.frag
+index f7a1d2c..89bb59d 100644
+--- a/src/libcamera/shaders/bayer_unpacked.frag
++++ b/src/libcamera/shaders/bayer_unpacked.frag
+@@ -35,6 +35,8 @@ uniform vec2            tex_bayer_first_red;
+ uniform vec3            lsc_k1;
+ uniform vec3            lsc_k2;
+ uniform vec2            lsc_scale;
++/* The luminance under which the picture is mostly noise: 0 for none */
++uniform float           shadow_noise;
+ 
+ float apply_contrast(float value)
+ {
+@@ -222,7 +224,8 @@ void main(void) {
+     /* Lens shading: a radial gain from the centre of the sensor */
+     vec2 lsc_p = (center.zw - tex_bayer_first_red + 0.5) / tex_size - 0.5;
+     float lsc_r2 = dot(lsc_p * lsc_p, lsc_scale);
+-    rgb *= 1.0 + lsc_r2 * (lsc_k1 + lsc_r2 * lsc_k2);
++    vec3 lsc = 1.0 + lsc_r2 * (lsc_k1 + lsc_r2 * lsc_k2);
++    rgb *= lsc;
+ 
+     /* Apply AWB gains, and saturate each channel at sensor range */
+     rgb *= awb;
+@@ -262,6 +265,15 @@ void main(void) {
+      */
+     float luma = clamp(dot(rgb, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+     vec3 chroma = rgb - vec3(luma);
++
++    /*
++     * Shadows that are mostly noise have no colour to show: fade it before
++     * the clipping below. That cuts the noise's lower half off, and what is
++     * left of the channel with the largest gain is dots on a tinted black.
++     */
++    if (shadow_noise > 0.0)
++        chroma *= smoothstep(0.0, shadow_noise * lsc.g, luma);
++
+     float k = 1.0;
+     k = chroma.r > 1e-5 ? min(k, (1.0 - luma) / chroma.r) : chroma.r < -1e-5 ? min(k, luma / -chroma.r) : k;
+     k = chroma.g > 1e-5 ? min(k, (1.0 - luma) / chroma.g) : chroma.g < -1e-5 ? min(k, luma / -chroma.g) : k;
+diff --git a/src/libcamera/software_isp/debayer_egl.cpp b/src/libcamera/software_isp/debayer_egl.cpp
+index 2b54958..258a3a1 100644
+--- a/src/libcamera/software_isp/debayer_egl.cpp
++++ b/src/libcamera/software_isp/debayer_egl.cpp
+@@ -125,6 +125,7 @@ int DebayerEGL::getShaderVariableLocations(void)
+ 	hueShiftUniformDataIn_ = glGetUniformLocation(programId_, "hue_shift");
+ 	vibranceUniformDataIn_ = glGetUniformLocation(programId_, "vibrance");
+ 	vibranceLimitUniformDataIn_ = glGetUniformLocation(programId_, "vibrance_limit");
++	shadowNoiseUniformDataIn_ = glGetUniformLocation(programId_, "shadow_noise");
+ 	toneLiftUniformDataIn_ = glGetUniformLocation(programId_, "tone_lift");
+ 	lscK1UniformDataIn_ = glGetUniformLocation(programId_, "lsc_k1");
+ 	lscK2UniformDataIn_ = glGetUniformLocation(programId_, "lsc_k2");
+@@ -545,6 +546,11 @@ void DebayerEGL::setShaderVariableValues(eGLImage &eglImageIn, const DebayerPara
+ 	glUniform1f(vibranceLimitUniformDataIn_, std::max(params.vibranceLimit, 0.01f));
+ 	glUniform1f(toneLiftUniformDataIn_, params.toneLift);
+ 
++	/*
++	 * The shadows' colour noise
++	 */
++	glUniform1f(shadowNoiseUniformDataIn_, params.shadowNoise);
++
+ 	return;
+ }
+ 
+diff --git a/src/libcamera/software_isp/debayer_egl.h b/src/libcamera/software_isp/debayer_egl.h
+index edd5a94..0af7449 100644
+--- a/src/libcamera/software_isp/debayer_egl.h
++++ b/src/libcamera/software_isp/debayer_egl.h
+@@ -150,6 +150,7 @@ private:
+ 	GLint hueShiftUniformDataIn_;
+ 	GLint vibranceUniformDataIn_;
+ 	GLint vibranceLimitUniformDataIn_;
++	GLint shadowNoiseUniformDataIn_;
+ 	GLint toneLiftUniformDataIn_;
+ 
+ 	/* Lens shading */

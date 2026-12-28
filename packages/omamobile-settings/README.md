@@ -61,7 +61,9 @@ A fifth page, Vibration, sets how strong the motor plays, from off to 100 % (`ba
 cap `max-haptic-strength`), and plays a tick at the new strength. Its row shows only where feedbackd has that key and
 the phone has a vibration motor. How finely the steps feel is up to the motor's kernel driver.
 
-A sixth page, Sound, chooses where sound plays and which microphone records (`backends/audio.sh`, PipeWire's defaults), and
+A sixth page, Sound, has a volume for media, one for ringtones and notifications, and one for alarms, as on Android
+(`backends/volume.sh`; WirePlumber's `omamobile-volumes.lua` gives the output the volume of what rings, and media its own
+back afterwards; with media playing the ringtone itself is made quieter instead; a call's output is left alone). It chooses where sound plays and which microphone records (`backends/audio.sh`, PipeWire's defaults), and
 is an equalizer for everything the phone plays: seven levels and eleven presets, those of the
 equalizer in Xiaomi's MIUI, along the curve its screen draws (MIUI makes the sound itself in a closed module, so it can
 differ a little). `backends/equalizer.sh` runs it as a PipeWire filter in front of the output in use, by
@@ -71,6 +73,9 @@ line (the Mi 10T Pro's is; the Pixel 7 Pro's isn't yet, so there it only works o
 Omarchy's existing tools continue to provide the other settings changes. Network, wallpaper, app management and
 recording controls are separate future contributions with their own runtime
 contracts and tests; this catalog does not offer those routes.
+
+SIM cards chooses the slot of a phone that has two (`backends/sim.sh`, ModemManager's primary SIM slot); one SIM works at a
+time. The row is there only when the modem has more than one slot.
 
 Back (Escape, which the phone shell's edge swipe sends, and the Back button)
 leaves a search, then goes up one page. At the top level Escape shows the home

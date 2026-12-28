@@ -28,10 +28,18 @@
       {
         "id": "sound",
         "title": "Sound",
-        "detail": "Output, microphone, equalizer",
+        "detail": "Volumes, output, microphone, equalizer",
         "icon": "sound",
         "page": "sound",
         "requires": "equalizer"
+      },
+      {
+        "id": "sim",
+        "title": "SIM cards",
+        "detail": "Which SIM the phone uses",
+        "icon": "sim",
+        "page": "sim",
+        "requires": "sim"
       },
       {
         "id": "vibration",
@@ -98,6 +106,10 @@
   },
   "sound": {
     "title": "Sound",
+    "rows": []
+  },
+  "sim": {
+    "title": "SIM cards",
     "rows": []
   },
   "vibration": {

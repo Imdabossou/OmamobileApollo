@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Templates as T
 import "."
-// Where sound plays and which microphone records (backends/audio.sh); devices that come and go are followed while the
+// The volumes (backends/volume.sh), where a slider applies while it moves. Where sound plays and which microphone records (backends/audio.sh); devices that come and go are followed while the
 // page is up. Then the equalizer for all sound (backends/equalizer.sh): seven levels, and presets under them where the thumb is. A slider
 // applies when it is let go (or moved with the keys) and makes the preset "Custom", which keeps the levels set by hand.
 ColumnLayout {
@@ -24,6 +24,33 @@ ColumnLayout {
     property bool deviceBusy: false
     property int deviceReq: -1
     signal levelsRead()
+    property var volumes: ({}) // per cent, by kind
+    property bool volumesRead: false
+    property bool volumeBusy: false
+    property bool volumeReading: false
+    property int volumeReq: -1
+    property var volumeNext: null // let go while another was on its way
+    property string volumeStatus: ""
+    signal volumesCame()
+    function applyVolumes(r) {
+        volumeBusy = false
+        volumesRead = true
+        if (volumeNext) { const n = volumeNext; volumeNext = null; setVolume(n.kind, n.value, true); return }
+        if (r.available === true) volumes = r
+        volumeStatus = r.error ? r.error : ""
+        volumesCame()
+    }
+    function setVolume(kind, value, last) {
+        const v = Math.min(100, Math.max(0, Math.round(value)))
+        if (volumeBusy && !volumeReading) { if (last) volumeNext = { kind: kind, value: v }; return }
+        volumeBusy = true; volumeReading = false
+        volumeReq = actions.run("volume", ["set", kind, String(v)])
+    }
+    function refreshVolumes() {
+        if (volumeBusy) return
+        volumeBusy = true; volumeReading = true
+        volumeReq = actions.run("volume", ["get"])
+    }
     function applyDevices(r) {
         deviceBusy = false
         // only on a change, or the buttons are made anew under a finger
@@ -44,7 +71,7 @@ ColumnLayout {
         deviceBusy = true; refreshing = false
         deviceReq = actions.run("audio", ["set", kind, id])
     }
-    Timer { interval: 3000; repeat: true; running: page.visible && Qt.application.state === Qt.ApplicationActive; onTriggered: page.refresh() }
+    Timer { interval: 3000; repeat: true; running: page.visible && Qt.application.state === Qt.ApplicationActive; onTriggered: { page.refresh(); page.refreshVolumes() } }
     function apply(r) {
         busy = false
         if (r.available !== undefined) available = r.available === true
@@ -67,8 +94,8 @@ ColumnLayout {
         for (let i = 0; i < 7; i++) word += String(Math.round((i === band ? v : levels[i]) * 2 + 20)).padStart(2, "0")
         reqId = actions.run("equalizer", ["set", "levels", word])
     }
-    Connections { target: actions; function onFinished(tool, r, id) { if (tool === "equalizer" && id === page.reqId) page.apply(r); if (tool === "audio" && id === page.deviceReq) page.applyDevices(r) } }
-    Component.onCompleted: { refresh(); reqId = actions.run("equalizer", ["get"]) }
+    Connections { target: actions; function onFinished(tool, r, id) { if (tool === "equalizer" && id === page.reqId) page.apply(r); if (tool === "audio" && id === page.deviceReq) page.applyDevices(r); if (tool === "volume" && id === page.volumeReq) page.applyVolumes(r) } }
+    Component.onCompleted: { refresh(); refreshVolumes(); reqId = actions.run("equalizer", ["get"]) }
     component Devices: ColumnLayout {
         id: group
         property string title
@@ -95,6 +122,40 @@ ColumnLayout {
             Item { visible: group.devices.length === 1; Layout.fillWidth: true } // one device: half the width, as with two
         }
     }
+    SettingsLabel { text: qsTr("Volume"); font.weight: Font.DemiBold; color: backend.foreground; Layout.fillWidth: true }
+    Repeater {
+        model: [{ kind: "media", name: qsTr("Media") }, { kind: "ring", name: qsTr("Ringtone and notifications") }, { kind: "alarm", name: qsTr("Alarms") }]
+        RowLayout {
+            id: volumeRow
+            required property var modelData
+            readonly property bool known: page.volumes[modelData.kind] !== undefined
+            visible: known || !page.volumesRead // there from the start, so that nothing moves
+            Layout.fillWidth: true; spacing: 10
+            SettingsLabel { text: volumeRow.modelData.name; color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.preferredWidth: SettingsStyle.fontPx(92) }
+            SettingsSlider {
+                id: volumeSlider
+                objectName: "volumeSlider-" + volumeRow.modelData.kind
+                Layout.fillWidth: true
+                Accessible.name: volumeRow.modelData.name
+                from: 0; to: 100; stepSize: 1; snapMode: T.Slider.SnapAlways
+                enabled: volumeRow.known
+                onPressedChanged: if (!pressed) page.setVolume(volumeRow.modelData.kind, value, true)
+                onMoved: page.setVolume(volumeRow.modelData.kind, value, !pressed)
+                Connections { target: page; function onVolumesCame() { if (!volumeSlider.pressed && volumeRow.known) volumeSlider.value = page.volumes[volumeRow.modelData.kind] } }
+            }
+            SettingsLabel {
+                text: volumeRow.known ? qsTr("%1 %").arg(Math.round(volumeSlider.value)) : ""
+                color: backend.foreground; horizontalAlignment: Text.AlignRight
+                font.pixelSize: SettingsStyle.fontPx(13); Layout.preferredWidth: SettingsStyle.fontPx(38)
+            }
+        }
+    }
+    SettingsLabel {
+        visible: page.volumes.ring !== undefined || !page.volumesRead
+        text: qsTr("The volume keys change what is sounding: media, or the ringtone or alarm while it rings. A call has its own volume, which they change during the call.")
+        color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
+    SettingsLabel { visible: page.volumeStatus !== ""; text: page.volumeStatus; color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.fillWidth: true }
     Devices { title: qsTr("Play on"); kind: "output"; devices: page.outputs }
     Devices { title: qsTr("Microphone"); kind: "input"; devices: page.inputs }
     SettingsLabel {

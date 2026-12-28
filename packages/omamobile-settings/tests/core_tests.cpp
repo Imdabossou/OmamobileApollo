@@ -72,6 +72,24 @@ private slots:
         QFile noAu(stubs("off") + "/audio.sh");
         QVERIFY(noAu.open(QIODevice::WriteOnly));
         noAu.write("printf '%s\\n' '{\"available\":false}'\n");
+        // Volumes: what was set last, slowly; and an output only
+        QFile vol(stubs("on") + "/volume.sh");
+        QVERIFY(vol.open(QIODevice::WriteOnly));
+        vol.write("printf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/volume-calls\"\n"
+                  "m=68 r=40; case \"$1 $2\" in 'set media') m=$3 ;; 'set ring') r=$3 ;; esac; sleep 0.1\n"
+                  "printf '{\"available\":true,\"media\":%s,\"ring\":%s,\"alarm\":90}\\n' $m $r\n");
+        QFile oneVol(stubs("off") + "/volume.sh");
+        QVERIFY(oneVol.open(QIODevice::WriteOnly));
+        oneVol.write("printf '%s\\n' '{\"available\":true,\"media\":68}'\n");
+        // Two slots: the second takes but its modem is away for one read, a third is refused
+        QFile sim(stubs("on") + "/sim.sh");
+        QVERIFY(sim.open(QIODevice::WriteOnly));
+        sim.write("d=$(dirname \"$0\"); echo \"$*\" >> $d/sim-calls; s() { printf '{\"available\":true,\"slots\":[{\"id\":\"1\",\"card\":\"Three\",\"on\":%s},{\"id\":\"2\",\"card\":\"\",\"on\":%s}]%s}\\n' $1 $2 \"$3\"; }\n"
+                  "case \"$*\" in 'set 2') echo x > $d/sim-away; echo 2 > $d/sim-on; s false true ;; 'set 3') s false true ',\"error\":\"no such slot\"' ;;\n"
+                  "get) if [ -e $d/sim-away ]; then rm $d/sim-away; echo '{\"available\":false}'; elif [ -e $d/sim-on ]; then s false true; else s true false; fi ;; esac\n");
+        QFile noSim(stubs("off") + "/sim.sh");
+        QVERIFY(noSim.open(QIODevice::WriteOnly));
+        noSim.write("printf '%s\\n' '{\"available\":false}'\n");
         QFile noEq(stubs("off") + "/equalizer.sh");
         QVERIFY(noEq.open(QIODevice::WriteOnly));
         noEq.write("printf '%s\\n' '{\"available\":false}'\n");
@@ -90,13 +108,14 @@ private slots:
         Backend on;
         on.setBackendDir(stubs("on"));
         QCOMPARE(on.rows().size(), 3);
-        QTRY_COMPARE(on.rows().size(), 7); // Battery, Keyboard, Vibration and Sound
+        QTRY_COMPARE(on.rows().size(), 8); // Battery, Keyboard, Vibration, Sound and SIM cards
         Backend off;
         off.setBackendDir(stubs("off"));
         off.setToolAvailable("charge", true);
         off.setToolAvailable("keyboard", true);
         off.setToolAvailable("vibration", true);
         off.setToolAvailable("equalizer", true);
+        off.setToolAvailable("sim", true);
         QTRY_COMPARE(off.rows().size(), 3); // the probe's answer clears it
     }
     void navigationRejectsUnknownAndHiddenActions() {
@@ -355,6 +374,79 @@ private slots:
         QVERIFY(calls.open(QIODevice::ReadOnly));
         QVERIFY(calls.readAll().startsWith("get\nset output 99\nset output 7\n"));
     }
+    void soundPageSetsTheVolumes() {
+        ActionRunner runner;
+        runner.setBackendDir(stubs("on"));
+        Backend backend;
+        backend.setBackendDir(stubs("off"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("actions", &runner);
+        QQmlComponent component(&engine, QUrl("qrc:/SoundPage.qml"));
+        QFile::remove(stubs("on") + "/volume-calls");
+        std::unique_ptr<QObject> page(component.create());
+        QVERIFY2(page, qPrintable(component.errorString()));
+        const auto idle = [&page] { return !page->property("volumeBusy").toBool(); };
+        const auto volume = [&page](const char *kind) { return page->property("volumes").toMap().value(kind).toInt(); };
+        const auto set = [&page](const char *kind, double v, bool last) {
+            return QMetaObject::invokeMethod(page.get(), "setVolume", Q_ARG(QVariant, QString(kind)), Q_ARG(QVariant, v), Q_ARG(QVariant, last));
+        };
+        QTRY_VERIFY(idle());
+        QCOMPARE(volume("media"), 68);
+        QCOMPARE(volume("alarm"), 90);
+        QVERIFY(set("ring", 30.4, false)); // moving: the first goes out,
+        QVERIFY(set("ring", 28, false));   // one on the way is skipped,
+        QVERIFY(set("ring", 25, true));    // where it is let go is not
+        QTRY_VERIFY(idle());
+        QCOMPARE(volume("ring"), 25);
+        QFile calls(stubs("on") + "/volume-calls");
+        QVERIFY(calls.open(QIODevice::ReadOnly));
+        QCOMPARE(calls.readAll(), QByteArray("get\nset ring 30\nset ring 25\n"));
+        // without the script in WirePlumber: media only
+        runner.setBackendDir(stubs("off"));
+        std::unique_ptr<QObject> plain(component.create());
+        QTRY_VERIFY(plain->property("volumesRead").toBool());
+        QCOMPARE(plain->property("volumes").toMap().value("media").toInt(), 68);
+        QVERIFY(!plain->property("volumes").toMap().contains("ring"));
+    }
+    void simPageWaitsForTheModem() {
+        ActionRunner runner;
+        runner.setBackendDir(stubs("on"));
+        Backend backend;
+        backend.setBackendDir(stubs("off"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("actions", &runner);
+        QQmlComponent component(&engine, QUrl("qrc:/SimPage.qml"));
+        for (const char *f : {"/sim-calls", "/sim-on", "/sim-away"}) QFile::remove(stubs("on") + f);
+        std::unique_ptr<QObject> page(component.create());
+        QVERIFY2(page, qPrintable(component.errorString()));
+        const auto idle = [&page] { return !page->property("busy").toBool(); };
+        const auto on = [&page](int i) { return page->property("slots").toList().at(i).toMap().value("on").toBool(); };
+        const auto call = [&page](const char *id) { return QMetaObject::invokeMethod(page.get(), "use", Q_ARG(QVariant, QString(id))); };
+        const auto refresh = [&page] { return QMetaObject::invokeMethod(page.get(), "refresh"); };
+        QTRY_VERIFY(idle());
+        QCOMPARE(page->property("status").toString(), QString());
+        QVERIFY(on(0));
+        QVERIFY(call("2"));
+        QTRY_VERIFY(idle());
+        QVERIFY(page->property("switching").toBool()); // taken, but the modem starts anew
+        QVERIFY(refresh()); // and is away
+        QTRY_VERIFY(idle());
+        QVERIFY(page->property("switching").toBool());
+        QVERIFY(on(1)); // the buttons stay
+        QVERIFY(refresh());
+        QTRY_VERIFY(idle());
+        QVERIFY(!page->property("switching").toBool());
+        QCOMPARE(page->property("status").toString(), QString());
+        QVERIFY(call("3"));
+        QTRY_VERIFY(idle());
+        QVERIFY(!page->property("switching").toBool());
+        QCOMPARE(page->property("status").toString(), QString("no such slot"));
+        QFile calls(stubs("on") + "/sim-calls");
+        QVERIFY(calls.open(QIODevice::ReadOnly));
+        QVERIFY(calls.readAll().startsWith("get\nset 2\nget\n"));
+    }
     void soundPageSaysWhenThereIsNoEqualizer() {
         ActionRunner runner;
         runner.setBackendDir(stubs("off"));
@@ -387,7 +479,7 @@ private slots:
         window->resize(360, 700);
         auto *view = window->findChild<QQuickItem *>("pageView");
         QVERIFY(view);
-        for (const char *name : {"display", "sound", "keyboard", "battery", "accessibility", "vibration"}) {
+        for (const char *name : {"display", "sound", "sim", "keyboard", "battery", "accessibility", "vibration"}) {
             QVERIFY(backend.navigate(name));
             QTRY_VERIFY(view->property("contentHeight").toDouble() >= view->height() && view->height() > 100);
             if (qstrcmp(name, "display") == 0) {

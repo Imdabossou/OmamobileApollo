@@ -1,0 +1,93 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# vendor/wireplumber/scripts/omamobile-volumes.lua in a WirePlumber and PipeWire of its own, with outputs that exist
+# only there: nothing is heard. Exits 77 without them.
+set -euo pipefail
+src=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+for c in pipewire wireplumber pw-cat pw-cli pw-metadata wpctl; do
+  command -v "$c" >/dev/null || { echo "volumes: no $c" >&2; exit 77; }
+done
+tmp=$(mktemp -d); pids=()
+trap 'kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf -- "$tmp"' EXIT
+mkdir -p "$tmp"/{run,config/wireplumber/wireplumber.conf.d,data/wireplumber/scripts,state,home}; chmod 700 "$tmp/run"
+export XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" XDG_STATE_HOME="$tmp/state" HOME="$tmp/home"
+export DBUS_SESSION_BUS_ADDRESS=disabled: LC_ALL=C PIPEWIRE_DEBUG=0 WIREPLUMBER_DEBUG=2
+unset PIPEWIRE_REMOTE PIPEWIRE_RUNTIME_DIR
+cp "$src"/vendor/wireplumber/50-omamobile-volumes.conf "$tmp/config/wireplumber/wireplumber.conf.d/"
+cp "$src"/vendor/wireplumber/scripts/omamobile-volumes.lua "$tmp/data/wireplumber/scripts/"
+cat > "$tmp/config/wireplumber/wireplumber.conf.d/90-test.conf" <<'C'
+wireplumber.profiles = { main = {
+  monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled, monitor.bluez-midi = disabled
+  monitor.v4l2 = disabled, monitor.libcamera = disabled, support.dbus = disabled, support.reserve-device = disabled
+  support.portal-permissionstore = disabled, support.logind = disabled
+  custom.omamobile-volumes = required
+} }
+C
+exec 3>&2 2>"$tmp/err" # the tools miss a session bus, at length
+fail() { echo "FAIL: $*" >&3; tail -20 "$tmp/wp.log" >&3; exit 1; }
+wp() { wireplumber >>"$tmp/wp.log" 2>&1 & pids+=($!); wp=$!; }
+pipewire >"$tmp/pw.log" 2>&1 & pids+=($!)
+for _ in {1..50}; do [[ -S $tmp/run/pipewire-0 ]] && break; sleep 0.1; done
+wp
+output() { # NAME PRIORITY
+  pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=$1 media.class=Audio/Sink object.linger=true priority.session=$2 audio.position=[FL FR] monitor.channel-volumes=true }" >/dev/null
+}
+node() { pw-cli ls Node | awk -v n="\"$1\"" '/^\tid/ { sub(",", "", $2); id = $2 } $1 == "node.name" && $3 == n { print id; exit }'; }
+vol() { wpctl get-volume "$(node "$1")" | awk '{ print $2 }'; }
+is() { # NAME VOLUME WHAT
+  for _ in {1..30}; do [[ $(vol "$1") == "$2" ]] && return 0; sleep 0.1; done
+  fail "$3: $1 is at $(vol "$1"), not $2"
+}
+own() { pw-metadata -n omamobile-volumes 0 "$1" 2>/dev/null | sed -n "s/.*value:'\([^']*\)'.*/\1/p"; }
+head -c 3840000 /dev/zero > "$tmp/quiet.raw" # 20 s
+sound() { pw-cat -p --raw --format s16 --rate 48000 --channels 2 --media-role "$1" -P "{ node.name=$2 }" "$tmp/quiet.raw" >/dev/null 2>&1 & pids+=($!); last=$!; }
+stop() { kill "$1" 2>/dev/null || true; wait "$1" 2>/dev/null || true; }
+
+for _ in {1..50}; do wpctl status >/dev/null 2>&1 && break; sleep 0.1; done
+output phone 1000
+for _ in {1..50}; do [[ -n $(node phone) ]] && break; sleep 0.1; done
+[[ -n $(node phone) ]] || fail "no output"
+sleep 0.5
+wpctl set-volume "$(node phone)" 0.40
+
+# Never set: what the output is at, so nothing changes by itself.
+sound Notification ding; is phone 0.40 "a first ding"
+sleep 0.3; [[ $(own ring) == 0.4* ]] || fail "ring is '$(own ring)' after a first ding"
+# The volume keys while it sounds change the ringtone's volume, not the media's.
+wpctl set-volume "$(node phone)" 0.70; sleep 0.3
+[[ $(own ring) == 0.7* ]] || fail "ring is '$(own ring)' after the keys"
+stop $last; is phone 0.40 "after the ding"
+# Settings; and the next one has it, twice in a row without going back between them.
+pw-metadata -n omamobile-volumes 0 ring 0.25 Spa:Float >/dev/null; sleep 0.2
+sound event a; a=$last; is phone 0.25 "a ringtone"
+sound event b; stop "$a"; sleep 0.8; is phone 0.25 "its second sound"; stop $last; is phone 0.40 "after both"
+# An alarm goes before a ringtone.
+pw-metadata -n omamobile-volumes 0 alarm 0.90 Spa:Float >/dev/null; sleep 0.2
+sound event a; a=$last; is phone 0.25 "a ringtone"; sound Alarm b; is phone 0.90 "an alarm over it"
+stop "$a"; stop $last; is phone 0.40 "after the alarm"
+# With media playing the output stays, and the sound is quieter, or as it is.
+sound Music song; song=$last; sleep 1
+sound event a; a=$last; is a 0.62 "a ringtone over music"; is phone 0.40 "music under it"; stop "$a"
+sound Alarm b; sleep 0.5; is b 1.00 "an alarm over music isn't boosted"; is phone 0.40 "music under it"; stop $last; stop "$song"
+sleep 0.6; is phone 0.40 "after the music"
+sound event a; is phone 0.25 "a ringtone after the music"; is a 1.00 "it is whole again"; stop $last; is phone 0.40 "after it"
+# What Settings asks and sets.
+volume() { bash "$src/backends/volume.sh" "$@"; }
+[[ $(volume get) == '{"available":true,"media":40,"ring":25,"alarm":90}' ]] || fail "Settings reads $(volume get)"
+[[ $(volume set ring 30) == *'"media":40,"ring":30,'* ]] || fail "Settings sets the ringtone: $(volume get)"
+[[ $(volume set media 45) == *'"media":45,"ring":30,'* ]] || fail "Settings sets media: $(volume get)"
+sound event a; is phone 0.30 "a ringtone from Settings"; stop $last; is phone 0.45 "after it"
+volume set ring 25 >/dev/null; volume set media 40 >/dev/null
+# WirePlumber goes while it sounds: media still gets its own back.
+sound event a; is phone 0.25 "a ringtone"; sleep 1.2
+kill "$wp"; wait "$wp" 2>/dev/null || true; stop $last; wp; is phone 0.40 "after a restart"
+sleep 0.3; [[ $(own alarm) == 0.9* ]] || fail "alarm is '$(own alarm)' after a restart"
+# A call's output is left alone.
+output phone.Voice_Call 3000; sleep 0.6; wpctl set-volume "$(node phone.Voice_Call)" 0.55
+sound event a; sleep 0.8; is phone.Voice_Call 0.55 "in a call"; stop $last
+# Without the script Settings has media only.
+kill "$wp"; wait "$wp" 2>/dev/null || true; rm "$tmp"/config/wireplumber/wireplumber.conf.d/50-omamobile-volumes.conf
+sed -i '/omamobile-volumes/d' "$tmp"/config/wireplumber/wireplumber.conf.d/90-test.conf; wp
+for _ in {1..50}; do [[ $(volume get) == *media* ]] && break; sleep 0.1; done
+[[ $(volume get) =~ ^\{\"available\":true,\"media\":[0-9]+\}$ ]] || fail "without the script: $(volume get)"
+echo "ok - volumes"

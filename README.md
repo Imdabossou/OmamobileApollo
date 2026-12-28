@@ -80,6 +80,8 @@ In this order, as far as it is planned:
   it. WhatsApp opens that way and used 0.3 % of a
   processor core when idle, but it can't be used yet: linking it to an account
   was tried twice, and WhatsApp signed it out within seconds.
+- **App view: tiles go black.** Open an app (Foot), open the app view and swipe
+  halfway to the one before (Firefox): both tiles are black for a second.
 - **Windows wider than the screen.** LibreOffice's Document Recovery is an
   X11 window 738 points wide on a screen of 450, so its sides are cut off.
 - **Settings in Omarchy's own menus.** What this build adds is in the Settings

@@ -52,10 +52,27 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Camera stabiliser | ✅ Works | Held in one hand, the picture moves about a third as much from frame to frame with it on (0.21 against 0.71 pixels of 640; [notes](device/apollo/NOTES.md#the-wide-cameras-stabiliser-2026-12-25)) | |
 | Notification light | ✅ Works | Pulses for what arrived while the screen was off ([notes](device/apollo/NOTES.md#the-notification-light-2026-12-25)) | |
 
+## Known issues
+
+Seen on the phone and not fixed yet:
+
+- **Holding a volume key** makes the level jump about (up, 0 %, 50, 0, 60). Single
+  presses are the way round it for now.
+- **Opening search from the home screen's bar** smears the app icons as they come
+  up. Opening the app drawer with a swipe doesn't.
+- **"No modem"** shows for about a minute after a restart, while the modem starts.
+- **The speakers** are loud but have no bass.
+- **The sound's switch to a call** was once reported 37 s late. The call itself
+  was fine, and nothing waits for it any more; the cause isn't known.
+- **A speaker amp that fails to start** stays silent until a restart.
+- **The shell** crashed once, on an error from the sound server during a call.
+- **LibreOffice's start window** is cut off at the edge.
+
 ## What is next
 
 In this order, as far as it is planned:
 
+- **The [known issues](#known-issues)** above, the volume keys first.
 - **A Settings page for the hotspot**: its name and password, and a QR code to
   join it.
 - **Tuning the phone's speakers**: they play much louder than under Xiaomi's

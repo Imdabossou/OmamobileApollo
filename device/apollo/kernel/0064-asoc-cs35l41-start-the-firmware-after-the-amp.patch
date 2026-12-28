@@ -1,0 +1,199 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 03:00:00 +0000
+Subject: [PATCH] ASoC: cs35l41: start the firmware after the amp, silently
+
+Many starts of the speaker were a loud buzz: the protection firmware ran
+before the amp did, and got its first sample in the middle of a block.
+
+---
+--- a/sound/soc/codecs/cs35l41.c
++++ b/sound/soc/codecs/cs35l41.c
+@@ -210,12 +210,115 @@
+ 	}
+ }
+ 
++/*
++ * The protection firmware takes its input in blocks, and the input only flows
++ * with the amp on. Started before the amp, as DAPM orders the two, it gets its
++ * first sample in the middle of a block and cuts every block in two until the
++ * stream ends: a loud buzz. So the amp's event starts it, with the amp on. The
++ * amp's input is cut meanwhile (source 0 plays zeros), and only connected once
++ * the firmware is seen to run on a block; if it never does, the speaker stays
++ * silent for this stream. It is cut before a pause too, which thumps.
++ */
++#define CS35L41_SRC_DSP		0x32
++#define CS35L41_START_TRIES	5
++
++/* Where firmware 400a4 v0.13.0 keeps its input positions, in 0x4000 blocks */
++#define CS35L41_POS_FW		0x400a4
++#define CS35L41_POS_FW_VER	0x000d00
++#define CS35L41_POS		0x024005d0
++#define CS35L41_POS_MASK	0x3fff
++
++static int cs35l41_silence(struct cs35l41_private *cs35l41)
++{
++	unsigned int src;
++	int ret;
++
++	ret = regmap_read(cs35l41->regmap, CS35L41_DAC_PCM1_SRC, &src);
++	if (ret)
++		return ret;
++
++	src &= CS35L41_ASP_SOURCE_MASK;
++	if (src || !cs35l41->silent)
++		cs35l41->pcm_src = src;
++	cs35l41->silent = true;
++
++	return regmap_update_bits(cs35l41->regmap, CS35L41_DAC_PCM1_SRC,
++				  CS35L41_ASP_SOURCE_MASK, 0);
++}
++
++static void cs35l41_connect(struct cs35l41_private *cs35l41)
++{
++	if (!cs35l41->silent)
++		return;
++
++	cs35l41->silent = false;
++	regmap_update_bits(cs35l41->regmap, CS35L41_DAC_PCM1_SRC,
++			   CS35L41_ASP_SOURCE_MASK, cs35l41->pcm_src);
++}
++
++static bool cs35l41_dsp_in_step(struct cs35l41_private *cs35l41)
++{
++	struct cs_dsp *dsp = &cs35l41->dsp.cs_dsp;
++	unsigned int val;
++	int i;
++
++	if (regmap_read(cs35l41->regmap, CS35L41_DSP_MBOX_2, &val) ||
++	    val != CSPL_MBOX_STS_RUNNING)
++		return false;
++
++	if (dsp->fw_id != CS35L41_POS_FW ||
++	    dsp->fw_id_version != CS35L41_POS_FW_VER)
++		return true;
++
++	for (i = 0; i < 3; i++) {
++		if (regmap_read(cs35l41->regmap, CS35L41_POS + i * 4, &val) ||
++		    (val & CS35L41_POS_MASK))
++			return false;
++	}
++
++	return true;
++}
++
++/* With the amp on and its input cut */
++static int cs35l41_dsp_start(struct cs35l41_private *cs35l41)
++{
++	unsigned int sts;
++	int i;
++
++	if (!cs35l41->dsp.cs_dsp.running)
++		return -ENODEV;
++
++	for (i = 0; i < CS35L41_START_TRIES; i++) {
++		/* the input is steady a little after power-up is reported */
++		usleep_range(10000, 11000);
++
++		/* its very first start, or another try */
++		if (!regmap_read(cs35l41->regmap, CS35L41_DSP_MBOX_2, &sts) &&
++		    sts != CSPL_MBOX_STS_PAUSED) {
++			cs35l41_set_cspl_mbox_cmd(cs35l41->dev, cs35l41->regmap,
++						  CSPL_MBOX_CMD_PAUSE);
++			/* resumed within 2 ms it is off 1 time in 500 */
++			usleep_range(6000, 7000);
++		}
++
++		if (cs35l41_set_cspl_mbox_cmd(cs35l41->dev, cs35l41->regmap,
++					      CSPL_MBOX_CMD_RESUME))
++			continue;
++
++		usleep_range(15000, 16000);
++		if (cs35l41_dsp_in_step(cs35l41))
++			return 0;
++	}
++
++	return -EIO;
++}
++
+ static int cs35l41_dsp_audio_ev(struct snd_soc_dapm_widget *w,
+ 				struct snd_kcontrol *kcontrol, int event)
+ {
+ 	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
+ 	struct cs35l41_private *cs35l41 = snd_soc_component_get_drvdata(component);
+-	unsigned int fw_status;
++	unsigned int fw_status, src;
+ 	int ret;
+ 
+ 	switch (event) {
+@@ -223,6 +326,13 @@
+ 		if (!cs35l41->dsp.cs_dsp.running)
+ 			return wm_adsp_event(w, kcontrol, event);
+ 
++		/* feeding the amp: cs35l41_main_amp_event() starts it */
++		ret = regmap_read(cs35l41->regmap, CS35L41_DAC_PCM1_SRC, &src);
++		if (ret)
++			return ret;
++		if ((src & CS35L41_ASP_SOURCE_MASK) == CS35L41_SRC_DSP)
++			return 0;
++
+ 		ret = regmap_read(cs35l41->regmap, CS35L41_DSP_MBOX_2, &fw_status);
+ 		if (ret < 0) {
+ 			dev_err(cs35l41->dev,
+@@ -243,6 +353,10 @@
+ 		return cs35l41_set_cspl_mbox_cmd(cs35l41->dev, cs35l41->regmap,
+ 						 CSPL_MBOX_CMD_RESUME);
+ 	case SND_SOC_DAPM_PRE_PMD:
++		/* no pause unless the input is cut: the next start copes */
++		ret = cs35l41_silence(cs35l41);
++		if (ret)
++			return ret;
+ 		return cs35l41_set_cspl_mbox_cmd(cs35l41->dev, cs35l41->regmap,
+ 						 CSPL_MBOX_CMD_PAUSE);
+ 	default:
+@@ -514,16 +628,34 @@
+ 
+ 	switch (event) {
+ 	case SND_SOC_DAPM_PRE_PMU:
++		ret = cs35l41_silence(cs35l41);
++		if (ret)
++			return ret;
++
+ 		regmap_multi_reg_write_bypassed(cs35l41->regmap,
+ 						cs35l41_pup_patch,
+ 						ARRAY_SIZE(cs35l41_pup_patch));
+ 
+ 		ret = cs35l41_global_enable(cs35l41->dev, cs35l41->regmap, cs35l41->hw_cfg.bst_type,
+ 					    1, &cs35l41->dsp.cs_dsp);
++		if (ret)
++			break;
++
++		if (cs35l41->pcm_src == CS35L41_SRC_DSP) {
++			ret = cs35l41_dsp_start(cs35l41);
++			if (ret) {
++				dev_err(cs35l41->dev,
++					"Firmware not in step, kept silent: %d\n", ret);
++				break;
++			}
++		}
++		cs35l41_connect(cs35l41);
+ 		break;
+ 	case SND_SOC_DAPM_POST_PMD:
+ 		ret = cs35l41_global_enable(cs35l41->dev, cs35l41->regmap, cs35l41->hw_cfg.bst_type,
+ 					    0, &cs35l41->dsp.cs_dsp);
++		/* the mixer shows this register: hand it back with the amp off */
++		cs35l41_connect(cs35l41);
+ 
+ 		regmap_multi_reg_write_bypassed(cs35l41->regmap,
+ 						cs35l41_pdn_patch,
+--- a/sound/soc/codecs/cs35l41.h
++++ b/sound/soc/codecs/cs35l41.h
+@@ -33,6 +33,9 @@
+ 	int irq;
+ 	/* GPIO for /RST */
+ 	struct gpio_desc *reset_gpio;
++	/* amp input cut while its firmware is started or stopped */
++	unsigned int pcm_src;
++	bool silent;
+ };
+ 
+ int cs35l41_probe(struct cs35l41_private *cs35l41, const struct cs35l41_hw_cfg *hw_cfg);

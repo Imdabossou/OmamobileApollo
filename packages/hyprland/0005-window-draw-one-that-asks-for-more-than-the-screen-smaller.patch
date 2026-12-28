@@ -1,0 +1,847 @@
+Subject: [PATCH] window: draw one that asks for more than the screen smaller
+
+Against Hyprland v0.57.0 with the patches before this one.
+
+On a phone many a window can't get as narrow as the screen: LibreOffice's
+document recovery is 738 wide, the screen 450. Such a client is sent the size
+it has to fit in, ignores it, and its right side, with the buttons, is off the
+screen.
+
+An xdg toplevel says its smallest size before it is shown. With
+hl.fit_windows(true) (off otherwise), a window whose smallest size is more than
+its monitor has is told a size larger by as much, and is drawn smaller by as
+much: at 1.64 the client gets 738x1640 for a 450x1000 window. At most 3 times.
+The client doesn't know; it draws at the monitor's scale, so the text stays
+sharp. The width it has to fit is the one between the bars. For the height it is
+0.9 of the monitor, whatever an on-screen keyboard takes, as otherwise the
+keyboard would change the size of everything in the window.
+
+IView::clientScale() is that factor for a window, its popups and its
+subsurfaces. An X11 window has the scale it always had (force_zero_scaling).
+Positions and sizes from the client are divided by it (geometry, size hints,
+popups, subsurfaces, damage), and what the client is told is multiplied by it:
+the size, the box popups must stay in, and where a pointer, a finger, a pen or a
+drag is.
+
+A client that ignores its size without having said a smallest one is not
+covered.
+
+Tested on x86_64 on a 1080x2400 output at 2.4 with GTK 3 and GTK 4 windows of at
+least 738x600: all of it on the screen, clicks and touches in the corners at the
+client's pixel, menus under their button and their items chosen, a dialog over
+its parent; and hyprtester.
+---
+diff --git a/src/config/lua/bindings/LuaBindingsQuery.cpp b/src/config/lua/bindings/LuaBindingsQuery.cpp
+index 71f2822..21f6486 100644
+--- a/src/config/lua/bindings/LuaBindingsQuery.cpp
++++ b/src/config/lua/bindings/LuaBindingsQuery.cpp
+@@ -13,6 +13,7 @@
+ #include "../../../desktop/rule/windowRule/WindowRuleEffectContainer.hpp"
+ #include "../../../desktop/view/LayerSurface.hpp"
+ #include "../../../desktop/view/window/Window.hpp"
++#include "../../../desktop/view/window/WaylandBackend.hpp"
+ #include "../../../managers/input/InputManager.hpp"
+ #include "../../../pointer/PointerManager.hpp"
+ #include "../../../state/MonitorState.hpp"
+@@ -196,6 +197,12 @@ static int hlFollowTouch(lua_State* L) {
+     return 1;
+ }
+ 
++// hl.fit_windows(fit): draw a window that asks for more than the screen has smaller, so that it fits.
++static int hlFitWindows(lua_State* L) {
++    Desktop::View::CWaylandBackend::setFitToScreen(lua_toboolean(L, 1));
++    return 0;
++}
++
+ static int hlGetActiveWorkspace(lua_State* L) {
+     const auto PMONITOR = monitorFromOptionalArg(L, 1, "hl.get_active_workspace");
+     if (!PMONITOR || !PMONITOR->m_activeWorkspace) {
+@@ -470,6 +477,7 @@ void Internal::registerQueryBindings(lua_State* L) {
+     Internal::setFn(L, "get_workspace", hlGetWorkspace);
+     Internal::setFn(L, "get_active_workspace", hlGetActiveWorkspace);
+     Internal::setFn(L, "follow_touch", hlFollowTouch);
++    Internal::setFn(L, "fit_windows", hlFitWindows);
+     Internal::setFn(L, "get_active_special_workspace", hlGetActiveSpecialWorkspace);
+     Internal::setFn(L, "get_monitors", hlGetMonitors);
+     Internal::setFn(L, "get_monitor", hlGetMonitor);
+diff --git a/src/desktop/state/ViewHitTester.cpp b/src/desktop/state/ViewHitTester.cpp
+index 8c60528..ff29421 100644
+--- a/src/desktop/state/ViewHitTester.cpp
++++ b/src/desktop/state/ViewHitTester.cpp
+@@ -277,11 +277,11 @@ SP<CWLSurfaceResource> CViewHitTester::windowSurfaceAt(const Vector2D& pos, PHLW
+ 
+     if (PPOPUP) {
+         const auto OFF = PPOPUP->coordsRelativeToParent();
+-        surfaceLocal   = pos - window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL) - OFF;
++        surfaceLocal   = (pos - window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL) - OFF) * window->clientScale();
+         return PPOPUP->wlSurface()->resource();
+     }
+ 
+-    auto [surf, local] = window->wlSurface()->resource()->at(pos - window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL), true);
++    auto [surf, local] = window->wlSurface()->resource()->at((pos - window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL)) * window->clientScale(), true);
+     if (surf) {
+         surfaceLocal = local;
+         return surf;
+@@ -299,7 +299,7 @@ Vector2D CViewHitTester::surfaceLocalAt(const Vector2D& pos, PHLWINDOW window, S
+ 
+     const auto PPOPUP = window->popupHead()->at(pos);
+     if (PPOPUP)
+-        return pos - PPOPUP->coordsGlobal();
++        return (pos - PPOPUP->coordsGlobal()) * window->clientScale();
+ 
+     std::tuple<SP<CWLSurfaceResource>, Vector2D> iterData = {surface, {-1337, -1337}};
+ 
+@@ -313,10 +313,12 @@ Vector2D CViewHitTester::surfaceLocalAt(const Vector2D& pos, PHLWINDOW window, S
+ 
+     const CBox GEOMETRY = window->backend().geometry().box;
+ 
++    const auto LOCAL = (pos - window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL)) * window->clientScale();
++
+     if (std::get<1>(iterData) == Vector2D{-1337, -1337})
+-        return pos - window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL);
++        return LOCAL;
+ 
+-    return pos - window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL) - std::get<1>(iterData) + GEOMETRY.pos();
++    return LOCAL - std::get<1>(iterData) + GEOMETRY.pos() * window->clientScale();
+ }
+ 
+ SP<CWLSurfaceResource> CViewHitTester::layerPopupSurfaceAt(const Vector2D& pos, PHLMONITOR monitor, Vector2D* surfaceCoords, PHLLS* layerFound) const {
+diff --git a/src/desktop/view/Popup.cpp b/src/desktop/view/Popup.cpp
+index f41f5eb..c8cf2c3 100644
+--- a/src/desktop/view/Popup.cpp
++++ b/src/desktop/view/Popup.cpp
+@@ -201,12 +201,13 @@ void CPopup::onMap() {
+         return;
+ 
+     m_mapped   = true;
+-    m_lastSize = m_backend->surfaceSize();
++    m_lastSize = surfaceSize();
+ 
+     const auto COORDS   = coordsGlobal();
+     const auto PMONITOR = State::monitorState()->query().vec(COORDS).run();
+ 
+     CBox       box = m_wlSurface->resource()->extends();
++    box.scale(1.0 / clientScale());
+     box.translate(COORDS).expand(4);
+     g_pHyprRenderer->damageBox(box);
+ 
+@@ -247,7 +248,7 @@ void CPopup::onUnmap() {
+     LOG(Log::DEBUG, "popup {:x}: unmapped", rc<uintptr_t>(this));
+ 
+     // if the popup committed a different size right now, we also need to damage the old size.
+-    const auto     SURFACE_SIZE    = m_backend->surfaceSize();
++    const auto     SURFACE_SIZE    = surfaceSize();
+     const Vector2D MAX_DAMAGE_SIZE = {std::max(m_lastSize.x, SURFACE_SIZE.x), std::max(m_lastSize.y, SURFACE_SIZE.y)};
+ 
+     m_lastSize = SURFACE_SIZE;
+@@ -258,6 +259,7 @@ void CPopup::onUnmap() {
+     const auto COORDS = coordsGlobal();
+ 
+     CBox       box = m_wlSurface->resource()->extends();
++    box.scale(1.0 / clientScale());
+     box.translate(COORDS).expand(4);
+     g_pHyprRenderer->damageBox(box);
+ 
+@@ -318,7 +320,7 @@ void CPopup::onCommit(bool ignoreSiblings) {
+ 
+     if (!m_windowOwner.expired() && (!m_windowOwner->mapped() || !m_windowOwner->m_workspace->visible())) {
+         const auto PREV_SIZE = m_lastSize;
+-        m_lastSize           = m_backend->surfaceSize();
++        m_lastSize           = surfaceSize();
+ 
+         if (PREV_SIZE != m_lastSize)
+             invalidateTreeExtentsCache();
+@@ -335,11 +337,11 @@ void CPopup::onCommit(bool ignoreSiblings) {
+     const auto COORDS      = coordsGlobal();
+     const auto COORDSLOCAL = coordsRelativeToParent();
+ 
+-    if (m_lastSize != m_backend->surfaceSize() || m_requestedReposition || m_lastPos != COORDSLOCAL) {
++    if (m_lastSize != surfaceSize() || m_requestedReposition || m_lastPos != COORDSLOCAL) {
+         CBox box = {localToGlobal(m_lastPos), m_lastSize};
+         box.expand(4);
+         g_pHyprRenderer->damageBox(box);
+-        m_lastSize = m_backend->surfaceSize();
++        m_lastSize = surfaceSize();
+         box        = {COORDS, m_lastSize};
+         g_pHyprRenderer->damageBox(box);
+ 
+@@ -351,7 +353,7 @@ void CPopup::onCommit(bool ignoreSiblings) {
+     if (!ignoreSiblings && subsurfaceHead())
+         subsurfaceHead()->recheckDamageForSubsurfaces();
+ 
+-    g_pHyprRenderer->damageSurface(m_wlSurface->resource(), COORDS.x, COORDS.y);
++    g_pHyprRenderer->damageSurface(m_wlSurface->resource(), COORDS.x, COORDS.y, 1.0 / clientScale());
+ 
+     m_requestedReposition = false;
+ 
+@@ -378,7 +380,10 @@ void CPopup::reposition() {
+     if (!PMONITOR)
+         return;
+ 
+-    m_backend->applyPositioning(m_windowOwner ? PMONITOR->logicalBoxMinusReserved() : PMONITOR->logicalBox(), COORDS);
++    // The client places it in its own units.
++    const auto SCALE = clientScale();
++    const auto BOX   = m_windowOwner ? PMONITOR->logicalBoxMinusReserved() : PMONITOR->logicalBox();
++    m_backend->applyPositioning({BOX.pos() * SCALE, BOX.size() * SCALE}, COORDS * SCALE);
+ }
+ 
+ SP<Desktop::View::CWLSurface> CPopup::getT1Owner() const {
+@@ -416,7 +421,7 @@ Vector2D CPopup::coordsRelativeToParent() const {
+         current = current->m_parent;
+     }
+ 
+-    return offset;
++    return offset / clientScale();
+ }
+ 
+ Vector2D CPopup::coordsGlobal() const {
+@@ -479,6 +484,14 @@ Vector2D CPopup::size() const {
+     return m_lastSize;
+ }
+ 
++Vector2D CPopup::surfaceSize() const {
++    return m_backend->surfaceSize() / clientScale();
++}
++
++double CPopup::clientScale() const {
++    return m_windowOwner.expired() ? 1.0 : m_windowOwner->clientScale();
++}
++
+ void CPopup::sendScale() {
+     const auto PMONITOR = getMonitor();
+ 
+@@ -677,8 +690,8 @@ SP<CPopup> CPopup::at(const Vector2D& globalCoords, bool allowsInput) {
+         if (!allowsInput) {
+             const bool HASSURFACE = p->m_backend->valid();
+ 
+-            Vector2D   offset = HASSURFACE ? p->m_backend->surfaceGeometry().pos() : Vector2D{};
+-            Vector2D   size   = HASSURFACE ? p->m_backend->surfaceGeometry().size() : p->size();
++            Vector2D   offset = HASSURFACE ? p->m_backend->surfaceGeometry().pos() / p->clientScale() : Vector2D{};
++            Vector2D   size   = HASSURFACE ? p->m_backend->surfaceGeometry().size() / p->clientScale() : p->size();
+ 
+             if (size == Vector2D{})
+                 size = p->size();
+@@ -689,8 +702,8 @@ SP<CPopup> CPopup::at(const Vector2D& globalCoords, bool allowsInput) {
+                 return p;
+             }
+         } else {
+-            const auto REGION = p->wlSurface()->resource()->m_current.effectiveInputRegion().translate(p->coordsGlobal());
+-            if (REGION.containsPoint(globalCoords)) {
++            const auto REGION = p->wlSurface()->resource()->m_current.effectiveInputRegion();
++            if (REGION.containsPoint((globalCoords - p->coordsGlobal()) * p->clientScale())) {
+                 popups.clear();
+                 return p;
+             }
+diff --git a/src/desktop/view/Popup.hpp b/src/desktop/view/Popup.hpp
+index 7a0645b..8addb2e 100644
+--- a/src/desktop/view/Popup.hpp
++++ b/src/desktop/view/Popup.hpp
+@@ -45,6 +45,7 @@ namespace Desktop::View {
+         virtual Vector2D                                          position(eGeometricValueType) const override;
+         virtual Vector2D                                          size(eGeometricValueType) const override;
+         virtual CBox                                              geometricBox(eGeometricValueType) const override;
++        virtual double                                            clientScale() const override;
+         virtual Types::CMultiAVarContainer<float, uint8_t>&       alpha() override;
+         virtual const Types::CMultiAVarContainer<float, uint8_t>& alpha() const override;
+         virtual std::optional<uint8_t>                            alphaGenericToKey(eAlphaModifiableProp p) override;
+@@ -58,6 +59,7 @@ namespace Desktop::View {
+         PHLMONITOR                                                getMonitor() const;
+ 
+         Vector2D                                                  size() const;
++        Vector2D                                                  surfaceSize() const;
+         size_t                                                    allChildrenCount() const;
+         size_t                                                    allMappedChildrenCount() const;
+         const CBox&                                               popupTreeExtents() const;
+diff --git a/src/desktop/view/Subsurface.cpp b/src/desktop/view/Subsurface.cpp
+index 649b0ac..f1bf194 100644
+--- a/src/desktop/view/Subsurface.cpp
++++ b/src/desktop/view/Subsurface.cpp
+@@ -138,9 +138,17 @@ Vector2D CSubsurface::position(eGeometricValueType) const {
+ 
+ Vector2D CSubsurface::size(eGeometricValueType) const {
+     if (m_wlSurface && m_wlSurface->resource())
+-        return m_wlSurface->resource()->m_current.size;
++        return m_wlSurface->resource()->m_current.size / clientScale();
+ 
+-    return m_lastSize;
++    return m_lastSize / clientScale();
++}
++
++double CSubsurface::clientScale() const {
++    if (!m_windowParent.expired())
++        return m_windowParent->clientScale();
++    if (m_popupParent)
++        return m_popupParent->clientScale();
++    return 1.0;
+ }
+ 
+ CBox CSubsurface::geometricBox(eGeometricValueType t) const {
+@@ -170,8 +178,7 @@ void CSubsurface::checkSiblingDamage() {
+     if (!m_parent)
+         return; // ??????????
+ 
+-    const auto   WINDOW = m_windowParent.lock();
+-    const double SCALE  = WINDOW && WINDOW->backend().isX11() ? 1.0 / WINDOW->backend().surfaceScale() : 1.0;
++    const double SCALE = 1.0 / clientScale();
+ 
+     for (auto const& n : m_parent->m_children) {
+         if (n.get() == this)
+@@ -224,7 +231,7 @@ void CSubsurface::onCommit() {
+ 
+     const auto COORDS = coordsGlobal();
+ 
+-    g_pHyprRenderer->damageSurface(m_wlSurface->resource(), COORDS.x, COORDS.y);
++    g_pHyprRenderer->damageSurface(m_wlSurface->resource(), COORDS.x, COORDS.y, 1.0 / clientScale());
+ 
+     if (m_popupParent && !m_popupParent->inert() && m_popupParent->wlSurface())
+         m_popupParent->recheckTree();
+@@ -277,7 +284,7 @@ void CSubsurface::onMap() {
+     m_hasLastRecheckGeometry = false;
+ 
+     const auto COORDS = coordsGlobal();
+-    CBox       box{COORDS, m_lastSize};
++    CBox       box{COORDS, m_lastSize / clientScale()};
+     box.expand(4);
+     g_pHyprRenderer->damageBox(box);
+ 
+@@ -301,7 +308,7 @@ void CSubsurface::onUnmap() {
+ }
+ 
+ void CSubsurface::damageLastArea() {
+-    const auto     COORDS = coordsGlobal() + m_lastPosition - m_subsurface->m_position;
++    const auto     COORDS = coordsGlobal() + (m_lastPosition - m_subsurface->m_position) / clientScale();
+ 
+     const Vector2D MAX_DAMAGE_SIZE = m_wlSurface && m_wlSurface->resource() ?
+         Vector2D{
+@@ -310,7 +317,7 @@ void CSubsurface::damageLastArea() {
+         } :
+         m_lastSize;
+ 
+-    CBox           box{COORDS, m_lastSize};
++    CBox           box{COORDS, m_lastSize / clientScale()};
+     box.expand(4);
+     g_pHyprRenderer->damageBox(box);
+ }
+@@ -318,7 +325,7 @@ void CSubsurface::damageLastArea() {
+ Vector2D CSubsurface::coordsRelativeToParent() const {
+     if (!m_subsurface)
+         return {};
+-    return m_subsurface->posRelativeToParent();
++    return m_subsurface->posRelativeToParent() / clientScale();
+ }
+ 
+ Vector2D CSubsurface::coordsGlobal() const {
+diff --git a/src/desktop/view/Subsurface.hpp b/src/desktop/view/Subsurface.hpp
+index 6940696..e68ea70 100644
+--- a/src/desktop/view/Subsurface.hpp
++++ b/src/desktop/view/Subsurface.hpp
+@@ -36,6 +36,7 @@ namespace Desktop::View {
+         virtual Vector2D               position(eGeometricValueType) const override;
+         virtual Vector2D               size(eGeometricValueType) const override;
+         virtual CBox                   geometricBox(eGeometricValueType) const override;
++        virtual double                 clientScale() const override;
+         virtual bool                   cantLockCursor() const override;
+ 
+         Vector2D                       coordsRelativeToParent() const;
+diff --git a/src/desktop/view/View.cpp b/src/desktop/view/View.cpp
+index a0c0080..accc56a 100644
+--- a/src/desktop/view/View.cpp
++++ b/src/desktop/view/View.cpp
+@@ -37,3 +37,7 @@ void IView::initView(WP<IView> self, eViewType type) {
+ SP<CWLSurfaceResource> IView::resource() const {
+     return m_wlSurface ? m_wlSurface->resource() : nullptr;
+ }
++
++double IView::clientScale() const {
++    return 1.0;
++}
+diff --git a/src/desktop/view/View.hpp b/src/desktop/view/View.hpp
+index 9af14eb..66f4450 100644
+--- a/src/desktop/view/View.hpp
++++ b/src/desktop/view/View.hpp
+@@ -28,6 +28,10 @@ namespace Desktop::View {
+         virtual std::optional<CBox>           surfaceLogicalBox() const = 0;
+         virtual bool                          cantLockCursor() const    = 0;
+ 
++        // How many of the client's own units one logical unit on the screen is. More than 1 for a window
++        // that is drawn smaller than the client thinks, and for all that belongs to it.
++        virtual double                        clientScale() const;
++
+       protected:
+         IView(SP<Desktop::View::CWLSurface> pWlSurface);
+ 
+diff --git a/src/desktop/view/WLSurface.cpp b/src/desktop/view/WLSurface.cpp
+index f9d51ca..941118b 100644
+--- a/src/desktop/view/WLSurface.cpp
++++ b/src/desktop/view/WLSurface.cpp
+@@ -103,15 +103,10 @@ CRegion CWLSurface::computeDamage(const std::optional<CBox>& box) const {
+ 
+     std::optional<Vector2D> boxSize;
+     if (box.has_value()) {
+-        boxSize = box->size();
+-
+-        if (m_view->type() == VIEW_TYPE_WINDOW) {
+-            const auto WINDOW = dynamicPointerCast<CWindow>(m_view.lock());
+-            if (!WINDOW)
+-                return {};
++        if (!m_view)
++            return {};
+ 
+-            boxSize = WINDOW->backend().surfaceLocalToBuffer(boxSize.value());
+-        }
++        boxSize = box->size() * m_view->clientScale();
+ 
+         if (boxSize->x <= 0 || boxSize->y <= 0)
+             return {};
+@@ -171,6 +166,12 @@ void CWLSurface::init() {
+     LOG(Log::DEBUG, "CWLSurface {:x} called init()", rc<uintptr_t>(this));
+ }
+ 
++double CWLSurface::clientScale(SP<CWLSurfaceResource> surface) {
++    const auto HLSURFACE = fromResource(surface);
++    const auto VIEW      = HLSURFACE ? HLSURFACE->view() : nullptr;
++    return VIEW ? VIEW->clientScale() : 1.0;
++}
++
+ SP<IView> CWLSurface::view() const {
+     return m_view.lock();
+ }
+diff --git a/src/desktop/view/WLSurface.hpp b/src/desktop/view/WLSurface.hpp
+index 9243913..0e384d4 100644
+--- a/src/desktop/view/WLSurface.hpp
++++ b/src/desktop/view/WLSurface.hpp
+@@ -74,6 +74,7 @@ namespace Desktop::View {
+         }
+ 
+         static SP<Desktop::View::CWLSurface> fromResource(SP<CWLSurfaceResource> pSurface);
++        static double                        clientScale(SP<CWLSurfaceResource> surface); // IView::clientScale() of its view
+ 
+         // used by the alpha-modifier protocol
+         float m_alphaModifier = 1.F;
+diff --git a/src/desktop/view/window/WaylandBackend.cpp b/src/desktop/view/window/WaylandBackend.cpp
+index ab58a48..674e53d 100644
+--- a/src/desktop/view/window/WaylandBackend.cpp
++++ b/src/desktop/view/window/WaylandBackend.cpp
+@@ -4,6 +4,10 @@
+ 
+ #include "Window.hpp"
+ #include "../popup/WaylandPopupBackend.hpp"
++#include "../../state/FocusState.hpp"
++#include "../../state/WindowState.hpp"
++#include "../../../output/Monitor.hpp"
++#include "../../../render/Renderer.hpp"
+ #include "../../../protocols/XDGDialog.hpp"
+ #include "../../../protocols/XDGShell.hpp"
+ #include "../../../protocols/core/Compositor.hpp"
+@@ -12,6 +16,8 @@
+ 
+ using namespace Desktop::View;
+ 
++static bool fitToScreen = false;
++
+ static SBackendMetadata metadataFrom(const SP<CXDGToplevelResource>& toplevel) {
+     if (!toplevel)
+         return {};
+@@ -251,15 +257,24 @@ bool CWaylandBackend::initialCommit() const {
+ }
+ 
+ SClientGeometry CWaylandBackend::geometry() const {
+-    return m_geometry;
++    return {
++        .box                   = {m_geometry.box.pos() / m_fitScale, m_geometry.box.size() / m_fitScale},
++        .positionAuthoritative = m_geometry.positionAuthoritative,
++    };
+ }
+ 
+ SGeometryHints CWaylandBackend::geometryHints(eBackendState state) const {
+     const auto RESOURCE = m_resource.lock();
+-    if (RESOURCE && RESOURCE->m_toplevel)
+-        return geometryHintsFrom(RESOURCE, state);
++    auto       hints    = RESOURCE && RESOURCE->m_toplevel ? geometryHintsFrom(RESOURCE, state) :
++                                 state == eBackendState::BACKEND_STATE_PENDING    ? m_pendingGeometryHints :
++                                                                                    m_currentGeometryHints;
+ 
+-    return state == eBackendState::BACKEND_STATE_PENDING ? m_pendingGeometryHints : m_currentGeometryHints;
++    if (hints.minSize)
++        hints.minSize = *hints.minSize / m_fitScale;
++    if (hints.maxSize)
++        hints.maxSize = *hints.maxSize / m_fitScale;
++
++    return hints;
+ }
+ 
+ SBackendMetadata CWaylandBackend::metadata() const {
+@@ -275,7 +290,7 @@ SBackendTraits CWaylandBackend::traits() const {
+ }
+ 
+ double CWaylandBackend::surfaceScale() const {
+-    return 1.0;
++    return m_fitScale;
+ }
+ 
+ Vector2D CWaylandBackend::reportedSize() const {
+@@ -286,19 +301,22 @@ Vector2D CWaylandBackend::reportedSize() const {
+ }
+ 
+ CBox CWaylandBackend::clientToLogical(const CBox& box, PHLMONITOR) const {
+-    return box;
++    return {box.pos(), box.size() / m_fitScale};
+ }
+ 
+ CBox CWaylandBackend::logicalToClient(const CBox& box, PHLMONITOR) const {
+-    return box;
++    if (m_fitScale == 1.0)
++        return box;
++
++    return {box.pos(), (box.size() * m_fitScale).round()};
+ }
+ 
+ Vector2D CWaylandBackend::surfaceLocalToBuffer(const Vector2D& local) const {
+-    return local;
++    return local * m_fitScale;
+ }
+ 
+ Vector2D CWaylandBackend::bufferToSurfaceLocal(const Vector2D& buffer) const {
+-    return buffer;
++    return buffer / m_fitScale;
+ }
+ 
+ void CWaylandBackend::configure(const CBox& logicalBox, PHLMONITOR preferredMonitor, bool force) {
+@@ -307,6 +325,8 @@ void CWaylandBackend::configure(const CBox& logicalBox, PHLMONITOR preferredMoni
+     if (!TOPLEVEL)
+         return;
+ 
++    updateFitScale(preferredMonitor);
++
+     const auto CLIENT_BOX = logicalToClient(logicalBox, preferredMonitor);
+     if (!force && m_pendingReportedSize == CLIENT_BOX.size())
+         return;
+@@ -397,7 +417,7 @@ void CWaylandBackend::updateGeometry(bool emitEvent) {
+ 
+     m_geometry = GEOMETRY;
+     if (emitEvent)
+-        m_events.geometryChanged.emit(m_geometry.box);
++        m_events.geometryChanged.emit(geometry().box);
+ }
+ 
+ void CWaylandBackend::updateGeometryHints() {
+@@ -407,6 +427,56 @@ void CWaylandBackend::updateGeometryHints() {
+ 
+     m_currentGeometryHints = geometryHintsFrom(RESOURCE, eBackendState::BACKEND_STATE_CURRENT);
+     m_pendingGeometryHints = geometryHintsFrom(RESOURCE, eBackendState::BACKEND_STATE_PENDING);
++
++    const auto OLD = m_fitScale;
++    updateFitScale(nullptr);
++
++    // Not before it is mapped: it gets its size then anyway.
++    if (const auto WINDOW = m_window.lock(); OLD != m_fitScale && WINDOW && WINDOW->mapped()) {
++        g_pHyprRenderer->damageWindow(WINDOW);
++        WINDOW->sendWindowSize(true);
++    }
++}
++
++void CWaylandBackend::setFitToScreen(bool fit) {
++    if (fitToScreen == fit)
++        return;
++
++    fitToScreen = fit;
++
++    for (const auto& w : windowState()->windows()) {
++        if (!w->mapped() || w->backend().isX11())
++            continue;
++
++        g_pHyprRenderer->damageWindow(w);
++        w->sendWindowSize(true);
++        g_pHyprRenderer->damageWindow(w);
++    }
++}
++
++// From the smallest size the client says it takes, which it says before its window is shown.
++void CWaylandBackend::updateFitScale(PHLMONITOR preferredMonitor) {
++    m_fitScale = 1.0;
++
++    if (!fitToScreen)
++        return;
++
++    const auto RESOURCE = m_resource.lock();
++    const auto TOPLEVEL = RESOURCE ? RESOURCE->m_toplevel.lock() : nullptr;
++    const auto WINDOW   = m_window.lock();
++    const auto MONITOR  = preferredMonitor ? preferredMonitor : WINDOW && WINDOW->m_monitor ? WINDOW->m_monitor.lock() : focusState()->monitor();
++    if (!TOPLEVEL || !MONITOR)
++        return;
++
++    // The width between the bars, but not the height: an on-screen keyboard takes some of it, and must not
++    // change how big things are drawn. A bar or two do fit in a tenth.
++    const auto MIN  = (m_mapped ? TOPLEVEL->m_current : TOPLEVEL->m_pending).minSize;
++    const auto ROOM = Vector2D{MONITOR->logicalBoxMinusReserved().w, MONITOR->m_size.y * 0.9};
++    if (ROOM.x < 1 || ROOM.y < 1)
++        return;
++
++    // Smaller than a third could not be read or touched.
++    m_fitScale = std::clamp(std::max(MIN.x / ROOM.x, MIN.y / ROOM.y), 1.0, 3.0);
+ }
+ 
+ void CWaylandBackend::updateMetadata(bool emitEvent) {
+diff --git a/src/desktop/view/window/WaylandBackend.hpp b/src/desktop/view/window/WaylandBackend.hpp
+index ee0c966..339407f 100644
+--- a/src/desktop/view/window/WaylandBackend.hpp
++++ b/src/desktop/view/window/WaylandBackend.hpp
+@@ -43,7 +43,11 @@ namespace Desktop::View {
+         void                   close() override;
+         void                   ping() override;
+ 
++        // Windows that ask for more than the screen has are drawn smaller, so that all of them is there.
++        static void                   setFitToScreen(bool fit);
++
+       private:
++        void                       updateFitScale(PHLMONITOR preferredMonitor);
+         void                       attach(PHLWINDOWREF window) override;
+         void                       updateGeometry(bool emitEvent);
+         void                       updateGeometryHints();
+@@ -67,6 +71,7 @@ namespace Desktop::View {
+         SBackendMetadata           m_metadata;
+         SBackendTraits             m_traits;
+         Vector2D                   m_reportedSize;
++        double                     m_fitScale = 1.0;
+         std::optional<Vector2D>    m_pendingReportedSize;
+ 
+         CWindowConfigureAckTracker m_configureAcks;
+diff --git a/src/desktop/view/window/Window.cpp b/src/desktop/view/window/Window.cpp
+index 14bf65a..9346263 100644
+--- a/src/desktop/view/window/Window.cpp
++++ b/src/desktop/view/window/Window.cpp
+@@ -1044,6 +1044,10 @@ void CWindow::acknowledgeClientGeometry(const CBox& logicalBox) {
+     m_backend->acknowledgeConfigure(m_backend->logicalToClient(logicalBox, m_monitor.lock()));
+ }
+ 
++double CWindow::clientScale() const {
++    return m_backend->surfaceScale();
++}
++
+ void CWindow::sendWindowSize(bool force) {
+     m_target->sendWindowSize(force);
+ }
+diff --git a/src/desktop/view/window/Window.hpp b/src/desktop/view/window/Window.hpp
+index 561d21c..4c82b88 100644
+--- a/src/desktop/view/window/Window.hpp
++++ b/src/desktop/view/window/Window.hpp
+@@ -158,6 +158,7 @@ namespace Desktop::View {
+         virtual const Types::CMultiAVarContainer<float, uint8_t>& alpha() const override;
+         virtual std::optional<uint8_t>                            alphaGenericToKey(eAlphaModifiableProp p) override;
+         virtual bool                                              cantLockCursor() const override;
++        virtual double                                            clientScale() const override;
+ 
+         struct {
+             CSignalT<> destroy;
+diff --git a/src/managers/input/InputManager.cpp b/src/managers/input/InputManager.cpp
+index b39f439..6f86734 100644
+--- a/src/managers/input/InputManager.cpp
++++ b/src/managers/input/InputManager.cpp
+@@ -234,7 +234,7 @@ void CInputManager::sendMotionEventsToFocused() {
+     m_emptyFocusCursorSet = false;
+ 
+     auto surface = SURF;
+-    auto local   = getMouseCoordsInternal().floor() - BOX->pos();
++    auto local   = (getMouseCoordsInternal().floor() - BOX->pos()) * VIEW->clientScale();
+     if (const auto WINDOW = Desktop::View::CWindow::fromView(VIEW); WINDOW && !WINDOW->backend().isX11()) {
+         Vector2D childLocal;
+         if (const auto CHILD = Desktop::viewState()->hitTest().windowSurfaceAt(getMouseCoordsInternal().floor(), WINDOW, childLocal)) {
+@@ -598,6 +598,8 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
+ 
+     if (pFoundWindow && pFoundWindow->backend().isX11()) // for x11 force scale zero
+         surfaceLocal = pFoundWindow->backend().surfaceLocalToBuffer(surfaceLocal);
++    else if (surfacePos != Vector2D(-1337, -1337)) // surfaceCoords are the client's already
++        surfaceLocal = surfaceLocal * Desktop::View::CWLSurface::clientScale(foundSurface);
+ 
+     if (pointerOnly) {
+         g_pSeatManager->setPointerFocus(foundSurface, surfaceLocal);
+diff --git a/src/managers/input/PointerConstraintController.cpp b/src/managers/input/PointerConstraintController.cpp
+index f81235f..22d0385 100644
+--- a/src/managers/input/PointerConstraintController.cpp
++++ b/src/managers/input/PointerConstraintController.cpp
+@@ -219,9 +219,7 @@ bool CPointerConstraintController::apply(uint32_t time, const Vector2D& position
+         }
+     }
+ 
+-    const auto WINDOW      = Desktop::View::CWindow::fromView(SURFACE->view());
+-    const auto LOCAL       = CLOSEST - BOX->pos();
+-    const auto BUFFERLOCAL = WINDOW ? WINDOW->backend().surfaceLocalToBuffer(LOCAL) : LOCAL;
++    const auto BUFFERLOCAL = (CLOSEST - BOX->pos()) * SURFACE->view()->clientScale();
+ 
+     Pointer::pointerController()->warpTo(CLOSEST, true);
+     g_pSeatManager->sendPointerMotion(time, BUFFERLOCAL);
+diff --git a/src/managers/input/Tablets.cpp b/src/managers/input/Tablets.cpp
+index 4fac0fe..442c59e 100644
+--- a/src/managers/input/Tablets.cpp
++++ b/src/managers/input/Tablets.cpp
+@@ -77,8 +77,7 @@ static void refocusTablet(SP<CTablet> tab, SP<CTabletTool> tool, bool motion = f
+         else
+             local = tool->m_absolutePos * BOX->size();
+ 
+-        if (WINDOW && WINDOW->backend().isX11())
+-            local = WINDOW->backend().surfaceLocalToBuffer(local);
++        local = local * LASTHLSURFACE->view()->clientScale();
+ 
+         PROTO::tablet->motion(tool, local);
+         return;
+@@ -86,8 +85,7 @@ static void refocusTablet(SP<CTablet> tab, SP<CTabletTool> tool, bool motion = f
+ 
+     auto local = CURSORPOS - BOX->pos();
+ 
+-    if (WINDOW && WINDOW->backend().isX11())
+-        local = WINDOW->backend().surfaceLocalToBuffer(local);
++    local = local * LASTHLSURFACE->view()->clientScale();
+ 
+     PROTO::tablet->motion(tool, local);
+ }
+diff --git a/src/managers/input/Touch.cpp b/src/managers/input/Touch.cpp
+index ed1130b..08813ed 100644
+--- a/src/managers/input/Touch.cpp
++++ b/src/managers/input/Touch.cpp
+@@ -139,7 +139,7 @@ void CInputManager::onTouchDown(ITouch::SDownEvent e) {
+             m_touchData.touchSurfaceOrigin = m_touchData.touchFocusWindow->position(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+         } else {
+             Desktop::viewState()->hitTest().windowSurfaceAt(TOUCH_COORDS, m_touchData.touchFocusWindow.lock(), local);
+-            m_touchData.touchSurfaceOrigin = TOUCH_COORDS - local;
++            m_touchData.touchSurfaceOrigin = TOUCH_COORDS - m_touchData.touchFocusWindow->backend().bufferToSurfaceLocal(local);
+         }
+     } else if (!m_touchData.touchFocusLS.expired()) {
+         PHLLS    foundSurf;
+@@ -306,9 +306,7 @@ void CInputManager::onTouchMove(ITouch::SMotionEvent e, SP<ITouch> device) {
+     } else if (validMapped(m_touchData.touchFocusWindow)) {
+         const auto PMONITOR     = m_touchData.touchFocusWindow->m_monitor.lock();
+         const auto TOUCH_COORDS = PMONITOR->m_position + (e.pos * PMONITOR->m_size);
+-        auto       local        = TOUCH_COORDS - m_touchData.touchSurfaceOrigin;
+-        if (m_touchData.touchFocusWindow->backend().isX11())
+-            local = m_touchData.touchFocusWindow->backend().surfaceLocalToBuffer(local);
++        const auto local        = m_touchData.touchFocusWindow->backend().surfaceLocalToBuffer(TOUCH_COORDS - m_touchData.touchSurfaceOrigin);
+ 
+         g_pSeatManager->sendTouchMotion(e.timeMs, e.touchID, local);
+     } else if (validMapped(m_touchData.touchFocusLS)) {
+diff --git a/src/managers/screenshare/ScreenshareFrame.cpp b/src/managers/screenshare/ScreenshareFrame.cpp
+index 67e3381..22552db 100644
+--- a/src/managers/screenshare/ScreenshareFrame.cpp
++++ b/src/managers/screenshare/ScreenshareFrame.cpp
+@@ -248,9 +248,10 @@ void CScreenshareFrame::renderMonitor(Render::CRenderContext& ctx) {
+             const auto popRel = popup->coordsRelativeToParent();
+             popup->wlSurface()->resource()->breadthfirst(
+                 [&](SP<CWLSurfaceResource> surf, const Vector2D& localOff, void*) {
+-                    const auto size = surf->m_current.size;
++                    const auto scale = popup->clientScale();
++                    const auto size  = surf->m_current.size / scale;
+                     const auto surfBox =
+-                        CBox{popupBaseOffset + popRel + localOff, size}.translate(PMONITOR->m_position).scale(PMONITOR->m_scale).translate(-m_session->m_captureBox.pos());
++                        CBox{popupBaseOffset + popRel + localOff / scale, size}.translate(PMONITOR->m_position).scale(PMONITOR->m_scale).translate(-m_session->m_captureBox.pos());
+ 
+                     if LIKELY (surfBox.w > 0 && surfBox.h > 0)
+                         g_pHyprRenderer->draw(ctx, CRectPassElement::SRectData{.box = surfBox, .color = Colors::BLACK}, surfBox);
+diff --git a/src/protocols/PointerConstraints.cpp b/src/protocols/PointerConstraints.cpp
+index a003ee9..7569db0 100644
+--- a/src/protocols/PointerConstraints.cpp
++++ b/src/protocols/PointerConstraints.cpp
+@@ -31,7 +31,7 @@ CPointerConstraint::CPointerConstraint(SP<CZwpLockedPointerV1> resource_, SP<CWL
+ 
+         m_positionHint     = {wl_fixed_to_double(x), wl_fixed_to_double(y)};
+         const auto PWINDOW = Desktop::View::CWindow::fromView(m_hlSurface->view());
+-        if (PWINDOW && PWINDOW->backend().isX11())
++        if (PWINDOW)
+             m_positionHint = PWINDOW->backend().bufferToSurfaceLocal(m_positionHint);
+ 
+         if (isActive())
+diff --git a/src/protocols/core/DataDevice.cpp b/src/protocols/core/DataDevice.cpp
+index 499cf8f..1fcdbb1 100644
+--- a/src/protocols/core/DataDevice.cpp
++++ b/src/protocols/core/DataDevice.cpp
+@@ -624,7 +624,7 @@ void CWLDataDeviceProtocol::initiateDrag(WP<CWLDataSourceResource> currentSource
+             if (!box.has_value())
+                 return;
+ 
+-            m_dnd.focusedDevice->sendMotion(Time::millis(Time::steadyNow()), pos - box->pos());
++            m_dnd.focusedDevice->sendMotion(Time::millis(Time::steadyNow()), (pos - box->pos()) * surf->view()->clientScale());
+             LOG(Log::DEBUG, "Drag motion {}", pos - box->pos());
+         }
+     });
+@@ -648,7 +648,7 @@ void CWLDataDeviceProtocol::initiateDrag(WP<CWLDataSourceResource> currentSource
+ 
+             m_dnd.touchPos = POS;
+ 
+-            m_dnd.focusedDevice->sendMotion(e.timeMs, POS - box->pos());
++            m_dnd.focusedDevice->sendMotion(e.timeMs, (POS - box->pos()) * surf->view()->clientScale());
+             LOG(Log::DEBUG, "Drag motion {}", POS - box->pos());
+         }
+     });
+diff --git a/src/render/ElementRenderer.cpp b/src/render/ElementRenderer.cpp
+index e6ffe0f..e3c639f 100644
+--- a/src/render/ElementRenderer.cpp
++++ b/src/render/ElementRenderer.cpp
+@@ -40,20 +40,21 @@ void IElementRenderer::drawElement(CRenderContext& ctx, WP<IPassElement> element
+ }
+ 
+ static std::optional<Vector2D> getSurfaceExpectedSize(PHLWINDOW pWindow, SP<CWLSurfaceResource> pSurface, PHLMONITOR pMonitor, bool main) {
++    const auto SCALE                = pMonitor->m_scale / Desktop::View::CWLSurface::clientScale(pSurface);
+     const auto CAN_USE_WINDOW       = pWindow && main;
+     const auto WINDOW_SIZE_MISALIGN = CAN_USE_WINDOW && pWindow->backend().reportedSize() != pWindow->wlSurface()->resource()->m_current.size;
+ 
+     if (pSurface->m_current.viewport.hasDestination)
+-        return (pSurface->m_current.viewport.destination * pMonitor->m_scale).round();
++        return (pSurface->m_current.viewport.destination * SCALE).round();
+ 
+     if (pSurface->m_current.viewport.hasSource)
+-        return (pSurface->m_current.viewport.source.size() * pMonitor->m_scale).round();
++        return (pSurface->m_current.viewport.source.size() * SCALE).round();
+ 
+     if (WINDOW_SIZE_MISALIGN)
+-        return (pSurface->m_current.size * pMonitor->m_scale).round();
++        return (pSurface->m_current.size * SCALE).round();
+ 
+     if (CAN_USE_WINDOW)
+-        return (pWindow->backend().reportedSize() * pMonitor->m_scale).round();
++        return (pWindow->backend().reportedSize() * SCALE).round();
+ 
+     return std::nullopt;
+ }
+diff --git a/src/render/Renderer.cpp b/src/render/Renderer.cpp
+index 027af41..06a5274 100644
+--- a/src/render/Renderer.cpp
++++ b/src/render/Renderer.cpp
+@@ -980,7 +980,7 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
+                 if (s->m_current.size.x < 1 || s->m_current.size.y < 1)
+                     return;
+ 
+-                renderdata.localPos    = offset;
++                renderdata.localPos    = offset / pWindow->clientScale();
+                 renderdata.texture     = s->m_current.texture;
+                 renderdata.surface     = s;
+                 renderdata.mainSurface = s == pWindow->wlSurface()->resource();
+@@ -1084,7 +1084,7 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
+                             if (s->m_current.size.x < 1 || s->m_current.size.y < 1)
+                                 return;
+ 
+-                            renderdata.localPos    = offset;
++                            renderdata.localPos    = offset / Desktop::View::CWLSurface::clientScale(s);
+                             renderdata.texture     = s->m_current.texture;
+                             renderdata.surface     = s;
+                             renderdata.mainSurface = false;
+@@ -3817,7 +3817,7 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(WP<Desktop::View::CPopup> popup,
+             if (s->m_current.size.x < 1 || s->m_current.size.y < 1)
+                 return;
+ 
+-            renderdata.localPos    = offset;
++            renderdata.localPos    = offset / Desktop::View::CWLSurface::clientScale(s);
+             renderdata.texture     = s->m_current.texture;
+             renderdata.surface     = s;
+             renderdata.mainSurface = false;
+diff --git a/src/render/pass/SurfacePassElement.cpp b/src/render/pass/SurfacePassElement.cpp
+index a0ca594..c5cc29d 100644
+--- a/src/render/pass/SurfacePassElement.cpp
++++ b/src/render/pass/SurfacePassElement.cpp
+@@ -64,6 +64,9 @@ CBox CSurfacePassElement::getTexBox() {
+                 windowBox.width     = (windowBox.width / REPORTED.x) * REALSIZE.x;
+                 windowBox.height    = (windowBox.height / REPORTED.y) * REALSIZE.y;
+             }
++        } else if (const auto SCALE = Desktop::View::CWLSurface::clientScale(m_data.surface); SCALE != 1.0) {
++            windowBox.width /= SCALE;
++            windowBox.height /= SCALE;
+         }
+     }
+ 

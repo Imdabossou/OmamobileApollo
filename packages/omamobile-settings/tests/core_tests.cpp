@@ -95,7 +95,7 @@ private slots:
         noEq.write("printf '%s\\n' '{\"available\":false}'\n");
         QFile display(stubs("on") + "/display.sh");
         QVERIFY(display.open(QIODevice::WriteOnly));
-        display.write("printf '%s\\n' '{\"brightness\":50,\"refresh\":144,\"rates\":[30,48,50,60,90,120,144],\"doubletap\":true,\"auto\":true,\"light\":true,\"saver\":true}'\n");
+        display.write("printf '%s\\n' '{\"brightness\":50,\"refresh\":144,\"rates\":[30,48,50,60,90,120,144],\"doubletap\":true,\"auto\":true,\"light\":true,\"saver\":true,\"fit\":true}'\n");
         // "rec": a charger that starts with no limit, takes every set, and logs each call's arguments
         QVERIFY(QDir(m_stubs.path()).mkpath("rec"));
         QFile rec(stubs("rec") + "/charge.sh");

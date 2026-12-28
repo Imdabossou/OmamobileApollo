@@ -70,7 +70,16 @@ hl.window_rule({
   center = true,
   max_size = { "(monitor_w)", "(monitor_h)" },
 })
--- A pop-up that can't get as narrow as the screen (LibreOffice's Tip of the
+-- A window that can't get as narrow as the screen is drawn smaller, so that all
+-- of it is there (hl.fit_windows is our Hyprland's, packages/hyprland). Off with
+-- ~/.local/state/omarchy/toggles/omamobile-no-fit-windows, which Settings >
+-- Display makes.
+if hl.fit_windows then
+  local off = io.open((os.getenv("HOME") or "") .. "/.local/state/omarchy/toggles/omamobile-no-fit-windows")
+  if off then off:close() end
+  hl.fit_windows(off == nil)
+end
+-- Without that: a pop-up that can't get as narrow as the screen (LibreOffice's Tip of the
 -- Day is 634 px on a 450 px wide one) lost both its ends when centred: put
 -- its right end on the screen, where the X and the OK button are.
 if hl.on and hl.timer then

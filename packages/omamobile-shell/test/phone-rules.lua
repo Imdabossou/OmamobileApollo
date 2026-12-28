@@ -19,12 +19,14 @@ local noop = function() end
 local binds, devices = {}, {}
 local events, timers, dispatched = {}, {}, {}
 local windows, active = {}, 1
+fitted = nil
 local function dsp(name) return function(arg) return { dsp = name, arg = arg } end end
 hl = {
   config = function(t) merge(config, t) end,
   get_config = function(name) return name == "misc.bell_sound" and config.misc and config.misc.bell_sound or "default" end,
   window_rule = function(t) rules[#rules + 1] = t end,
   layer_rule = noop,
+  fit_windows = function(on) fitted = on end,
   -- FADE_CASE=refused: a Hyprland that raises an error on both calls
   animation = function(t)
     if os.getenv("FADE_CASE") == "refused" then error("no such animation") end
@@ -77,7 +79,14 @@ if hook_source[hook_case] then
   local f = assert(real_open(hook_tmp, "w"))
   f:write(hook_source[hook_case]); f:close()
 end
-io.open = function(path, ...) return real_open(path == hook_path and hook_tmp or path, ...) end
+-- FIT_CASE=off: the owner switched it off in Settings
+local fit_off = "/toggles/omamobile-no-fit-windows"
+io.open = function(path, ...)
+  if path:sub(-#fit_off) == fit_off then
+    return os.getenv("FIT_CASE") == "off" and real_open("/dev/null") or nil
+  end
+  return real_open(path == hook_path and hook_tmp or path, ...)
+end
 dofile = function(path) return real_dofile(path == hook_path and hook_tmp or path) end
 dofile("hypr/phone.lua")
 io.open, dofile = real_open, real_dofile
@@ -352,6 +361,7 @@ do
   timers = kept
 end
 
+check(fitted == (os.getenv("FIT_CASE") ~= "off"), "windows that need more than the screen are fitted to it, unless switched off")
 check(omamobile_hook_ran == (hook_case == "valid" or nil),
   "device hook (" .. hook_case .. "): runs only when valid, and the shared rules stand")
 

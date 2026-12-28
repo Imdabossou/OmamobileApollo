@@ -12,6 +12,7 @@ ColumnLayout {
     property string auto: ""          // the same, for automatic brightness
     property string light: ""         // and for the notification light
     property string saver: ""         // and for the backlight saving
+    property string fit: ""           // and for windows that need more than the screen
     property string status: qsTr("Reading the display...")
     property bool busy: true
     property int reqId: -1
@@ -25,6 +26,7 @@ ColumnLayout {
         auto = typeof r.auto === "boolean" ? (r.auto ? "on" : "off") : ""
         light = typeof r.light === "boolean" ? (r.light ? "on" : "off") : ""
         saver = typeof r.saver === "boolean" ? (r.saver ? "on" : "off") : ""
+        fit = typeof r.fit === "boolean" ? (r.fit ? "on" : "off") : ""
         status = rates.length > 1 ? qsTr("Tap a value; it applies at once. The refresh rate lasts until the phone is turned or the session restarts.")
                                   : qsTr("Tap a value; it applies at once.")
     }
@@ -126,6 +128,27 @@ ColumnLayout {
                 onClicked: if (page.light !== modelData.v) { page.busy = true; page.reqId = actions.run("display", ["set", "light", modelData.v]) }
             }
         }
+    }
+    SettingsLabel {
+        visible: page.fit !== ""
+        text: qsTr("Fit windows to the screen"); font.weight: Font.DemiBold; color: backend.foreground; Layout.fillWidth: true; Layout.topMargin: 8
+    }
+    Flow {
+        visible: page.fit !== ""
+        Layout.fillWidth: true; spacing: 8
+        Repeater {
+            model: [{ v: "on", t: qsTr("On") }, { v: "off", t: qsTr("Off") }]
+            delegate: SettingsButton {
+                required property var modelData
+                text: modelData.t; highlighted: page.fit === modelData.v; enabled: !page.busy
+                onClicked: if (page.fit !== modelData.v) { page.busy = true; page.reqId = actions.run("display", ["set", "fit", modelData.v]) }
+            }
+        }
+    }
+    SettingsLabel {
+        visible: page.fit !== ""
+        text: qsTr("A desktop app that needs more than the screen is drawn smaller, so that all of it is there.")
+        color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.fillWidth: true
     }
     SettingsLabel { text: page.status; color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.fillWidth: true }
     Item { Layout.fillHeight: true }

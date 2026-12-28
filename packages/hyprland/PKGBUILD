@@ -46,6 +46,10 @@
 #    swipe along the bottom bar: the workspace moves with the finger, the next
 #    app beside it, instead of switching once the finger has left. Does nothing
 #    until it is called. pkgrel 3.8.
+#  - 0005-window-draw-one-that-asks-for-more-than-the-screen-smaller.patch:
+#    hl.fit_windows, for windows that can't get as narrow as a phone: they are
+#    drawn smaller, so that all of them is on the screen. Off until it is
+#    called. pkgrel 3.9.
 #  - arch=(aarch64) only.
 #  - build() runs the two cmake steps of `make release` itself, with
 #    CMAKE_SKIP_RPATH (Arch's Makefile sed) and the job count from MAKEFLAGS
@@ -56,8 +60,8 @@
 
 pkgname=(hyprland hyprpm)
 pkgver=0.57.0
-pkgrel=3.8
-pkgdesc='a highly customizable dynamic tiling Wayland compositor (Omamobile: DPMS retry, rotation hold, lock surface follows a turn, a finger carries the workspace)'
+pkgrel=3.9
+pkgdesc='a highly customizable dynamic tiling Wayland compositor (Omamobile: DPMS retry, rotation hold, lock surface follows a turn, a finger carries the workspace, windows fit the screen)'
 arch=(aarch64)
 url="https://github.com/hyprwm/Hyprland"
 license=(BSD-3-Clause)
@@ -126,7 +130,8 @@ source=("$_archive.tar.gz::$url/releases/download/v$pkgver/source-v$pkgver.tar.g
         0001-dpms-keep-retrying-a-refused-dpms-commit.patch
         0002-render-hold-the-last-frame-across-a-rotation.patch
         0003-session-lock-configure-the-lock-surface-on-a-turn.patch
-        0004-input-let-a-finger-carry-the-workspace.patch)
+        0004-input-let-a-finger-carry-the-workspace.patch
+        0005-window-draw-one-that-asks-for-more-than-the-screen-smaller.patch)
 sha256sums=('82d006ba9264fe67266c7d583c16f1a6c64d51424dbdc472c3e9c9d5ddfcd559'
             '26d62139b8ae55e286bcdff1838a6bc01a021d8f1039b40b8fa523df83f61610'
             '8fa0f57dc1b3246ab4e30ae81419150f4af7767fb31e739e36c824c6d99fab73'
@@ -134,7 +139,8 @@ sha256sums=('82d006ba9264fe67266c7d583c16f1a6c64d51424dbdc472c3e9c9d5ddfcd559'
             'a5670d9a6cdee3f3990a81cdecfd5e1f95771ebd1d7b1e2622ac7187684b8836'
             'c69e64fe55a25a7baa2751ff795ae1f8a1ddfc1d162b9b35f9d821675be02bb7'
             '3849c832de8fbbacf344bcb1601f2d25789c2f4e87e44f12a6f88f74dafd482b'
-            '12725bf150c818250d78789a402fc38c942a2b16768b0cf091ad584ceab7a6f1')
+            '12725bf150c818250d78789a402fc38c942a2b16768b0cf091ad584ceab7a6f1'
+            '662a4aa9b9b8e2d33b1a2fa540cde45a679b9d0e1723950eff55dd91333f2e15')
 
 prepare() {
 	ln -sf hyprland-source "$_archive"
@@ -153,6 +159,8 @@ prepare() {
 	patch -Np1 --fuzz=0 -i "$srcdir/0003-session-lock-configure-the-lock-surface-on-a-turn.patch"
 	# Omamobile: hl.follow_touch, a finger that is down carries the workspace to the next app
 	patch -Np1 --fuzz=0 -i "$srcdir/0004-input-let-a-finger-carry-the-workspace.patch"
+	# Omamobile: hl.fit_windows, a window that needs more than the screen is drawn smaller
+	patch -Np1 --fuzz=0 -i "$srcdir/0005-window-draw-one-that-asks-for-more-than-the-screen-smaller.patch"
 	sed -i -e '/find_package.glaze/s/7...<8 //' {.,hyprpm,start}/CMakeLists.txt
 }
 

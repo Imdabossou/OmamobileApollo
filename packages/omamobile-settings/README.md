@@ -14,7 +14,8 @@ reload of Hyprland's config does too), and Double tap to wake (on by default;
 shown where omamobile-shell's `omamobile-doubletap` runs). Automatic brightness (off by
 default) is there where the phone's own package runs an
 `omamobile-autobrightness.service`, as omamobile-device-apollo does. So is the switch for the notification light (on by
-default), with an `omamobile-notification-light.service` of the system. The page runs
+default), with an `omamobile-notification-light.service` of the system. Fit windows to the screen (on by default) is there where Hyprland
+has `hl.fit_windows`: a window that needs more than the screen is drawn smaller. The page runs
 `backends/display.sh` through a fixed-argument runner, with no shell string.
 A second page, Battery, sets the charge limit: a "Limit charging" switch turns
 it on or off (off is 100 %), and a slider picks where charging stops, from 50

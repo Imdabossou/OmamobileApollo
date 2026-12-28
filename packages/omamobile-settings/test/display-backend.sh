@@ -84,4 +84,13 @@ eq "$(run set saver on)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":t
 eq "$(run set saver maybe)" '{"error":"bad value"}'
 eq "$(run set saver off)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":true,"auto":false,"light":true,"saver":false}'
 [[ ! -e $v ]] || { echo "FAIL: the toggle file is still there" >&2; exit 1; }
+# windows that fit: shown only where Hyprland can, on until the toggle file is made
+eq "$(run set fit off)" '{"error":"this Hyprland cannot do that"}'
+echo fit >> "$fake"
+w=$HOME/.local/state/omarchy/toggles/omamobile-no-fit-windows
+eq "$(run set fit off)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":true,"auto":false,"light":true,"saver":false,"fit":false}'
+[[ -e $w ]] || { echo "FAIL: no toggle file" >&2; exit 1; }
+eq "$(run set fit maybe)" '{"error":"bad value"}'
+eq "$(run set fit on)" '{"brightness":50,"refresh":-1,"rates":[],"doubletap":true,"auto":false,"light":true,"saver":false,"fit":true}'
+[[ ! -e $w ]] || { echo "FAIL: the toggle file is still there" >&2; exit 1; }
 echo "display backend: ok"

@@ -16,6 +16,7 @@ reported the screen off, but the CRTC never turned off. See
 | `0002-render-hold-the-last-frame-across-a-rotation.patch` | The Omamobile change to `src/render/Renderer.cpp` and `src/render/OpenGL.cpp` (the rotation hold, below) |
 | `0003-session-lock-configure-the-lock-surface-on-a-turn.patch` | The Omamobile change to `src/protocols/SessionLock.cpp` and `SessionLock.hpp` (a turned monitor configures its lock surface, below) |
 | `0004-input-let-a-finger-carry-the-workspace.patch` | The Omamobile change to `src/managers/input/` and one Lua function (a finger carries the workspace, below) |
+| `0005-window-draw-one-that-asks-for-more-than-the-screen-smaller.patch` | The Omamobile change to `src/desktop/`, and to where input, popups and drawing use a window's size, with one Lua function (windows that fit, below) |
 
 ## What differs from Omarchy's `hyprland` 0.57.0-2
 
@@ -57,6 +58,15 @@ reported the screen off, but the CRTC never turned off. See
   shell, so Hyprland's own touch swipe never sees it. Nothing changes for a
   phone whose shell doesn't call it. The numbers and the tests are in the
   patch's header.
+- Windows that fit (0005). With `hl.fit_windows(true)` a window whose smallest
+  size (as the client itself says, before it is shown) is more than the
+  monitor has is told a size larger by as much and drawn smaller by as much,
+  with its menus and with every touch where the client expects it. So
+  LibreOffice's document recovery, 738 px at its smallest, is all there on a
+  450 px wide phone, and no app needs a rule of its own. At most 3 times
+  smaller; the height counts 0.9 of the screen whatever the keyboard takes,
+  so typing doesn't change the size of anything. A client that refuses a size
+  without having said a smallest one isn't covered. Off until it is called.
 - `pkgrel=3.4`: the higher of Omarchy's (0.57.0-2) and Arch Linux ARM's
   (`extra/hyprland` 0.57.0-3, a rebuild for aquamarine 0.16.0 and
   hyprgraphics 0.6.0) release, plus `.1`, so it sorts above both; `.2` for

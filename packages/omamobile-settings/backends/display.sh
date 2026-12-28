@@ -17,6 +17,8 @@
 #                                  omamobile-notification-light.service (system) runs
 #   display.sh set saver on|off    the panel's own backlight saving, off by default; left out where the panel has
 #                                  no "cabc" attribute. omamobile-autobrightness.service applies it
+#   display.sh set fit on|off      a window that can't get as narrow as the screen is drawn smaller, on by default
+#                                  (omamobile-shell's hypr/phone.lua); left out where Hyprland has no hl.fit_windows
 # The rates are the monitor's own availableModes at its current width and height. The change is live only: turning the phone
 # (omamobile-sensors' auto-rotate applies the monitor's preferred mode again each time), a restart of the
 # session or a reload of Hyprland's config sets the configured mode again. The monitor is the
@@ -86,6 +88,7 @@ read_all() {
 }
 svfile=$HOME/.local/state/omarchy/toggles/omamobile-backlight-saver
 nlfile=$HOME/.local/state/omarchy/toggles/omamobile-no-notification-light
+ftfile=$HOME/.local/state/omarchy/toggles/omamobile-no-fit-windows
 abfile=$HOME/.local/state/omarchy/toggles/omamobile-auto-brightness
 dtfile=$HOME/.local/state/omarchy/toggles/omamobile-no-double-tap
 dt_available() {
@@ -104,13 +107,22 @@ sv_available() {
   if [[ -n $fake ]]; then [[ $(sed -n 6p "$fake") == saver ]]
   else compgen -G '/sys/bus/mipi-dsi/devices/*/cabc' >/dev/null && ab_available; fi
 }
+fit_windows() { # LUA: says ok, or what is wrong
+  local res
+  res=$(timeout 3 hyprctl eval "$1" 2>/dev/null) && [[ $res == ok* ]]
+}
+ft_available() {
+  if [[ -n $fake ]]; then [[ $(sed -n 7p "$fake") == fit ]]
+  else fit_windows 'if not hl.fit_windows then error("none") end'; fi
+}
 out() {
-  local dt='' ab='' nl='' sv=''
+  local dt='' ab='' nl='' sv='' ft=''
+  if ft_available; then if [[ -e $ftfile ]]; then ft=',"fit":false'; else ft=',"fit":true'; fi; fi
   if sv_available; then if [[ -e $svfile ]]; then sv=',"saver":true'; else sv=',"saver":false'; fi; fi
   if nl_available; then if [[ -e $nlfile ]]; then nl=',"light":false'; else nl=',"light":true'; fi; fi
   if ab_available; then if [[ -e $abfile ]]; then ab=',"auto":true'; else ab=',"auto":false'; fi; fi
   if dt_available; then if [[ -e $dtfile ]]; then dt=',"doubletap":false'; else dt=',"doubletap":true'; fi; fi
-  printf '{"brightness":%s,"refresh":%s,"rates":[%s]%s%s%s%s}\n' "$bright" "$refresh" "$rates" "$dt" "$ab" "$nl" "$sv"
+  printf '{"brightness":%s,"refresh":%s,"rates":[%s]%s%s%s%s%s}\n' "$bright" "$refresh" "$rates" "$dt" "$ab" "$nl" "$sv" "$ft"
 }
 
 case $verb in
@@ -163,6 +175,17 @@ set)
         off) mkdir -p "${nlfile%/*}" && : > "$nlfile" || fail "the setting could not be saved" ;;
         *) fail "bad value" ;;
       esac ;;
+    fit)
+      ft_available || fail "this Hyprland cannot do that"
+      case $value in
+        on) rm -f "$ftfile" || fail "the setting could not be saved" ;;
+        off) mkdir -p "${ftfile%/*}" && : > "$ftfile" || fail "the setting could not be saved" ;;
+        *) fail "bad value" ;;
+      esac
+      if [[ -z $fake ]]; then
+        if [[ $value == on ]]; then fit_windows 'hl.fit_windows(true)'; else fit_windows 'hl.fit_windows(false)'; fi \
+          || fail "the setting could not be applied"
+      fi ;;
     doubletap)
       dt_available || fail "double tap to wake is not running"
       case $value in

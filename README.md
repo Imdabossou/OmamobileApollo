@@ -39,12 +39,12 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Cameras | ✅ Works | Wide (autofocus), ultrawide, macro and front, processed on the GPU with colour from the stock tuning. The wide takes 27 MP photos, or 108 MP with a button; the lamp lights photos in the dark, and the chip encodes the video, 1080p at up to 60 fps or 4K at 30. They are below stock's ([notes](device/apollo/NOTES.md#cameras-four-sensors-through-camss)) | `apollo-camera enable` |
 | Video codec | ✅ Works | H.264, HEVC, VP8 and VP9 decoding, H.264 and HEVC encoding; 4K60 HEVC plays, and so does HDR (fitted to the screen's normal range). Firefox plays H.264 on the chip and asks sites for it ([notes](device/apollo/NOTES.md#the-video-codec-2026-12-25)) | |
 | Mobile data | ✅ Works | LTE on Three UK, set up from the SIM ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
-| Calls and texts | 🟡 Partly | A call to voicemail over VoLTE works on the earpiece. Still to test: a call with a person, calls in, the loudspeaker and texts ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
+| Calls and texts | 🟡 Partly | Calls over VoLTE on the earpiece, with the screen off at the ear. Being finished: the loudspeaker, texts, and a call while the phone sleeps ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
 | GPS | ✅ Works | In the modem, also without a SIM: outdoors a first position within about a minute, and apps get it ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | the Location tile |
 | NFC | ✅ Works | Finds cards: a contactless bank card read through the driver, beside the cameras on the back. No app uses it yet, and it can't pay ([notes](device/apollo/NOTES.md#nfc-on-the-phone-2026-12-27)) | `apollo-nfc enable` |
 | USB host, Type-C | ✅ Works | A USB drive on an adapter gets its power from the phone, opens by itself and reads and writes at 30 to 40 MB/s (the port is USB 2.0). A thick case can keep the plug from seating ([notes](device/apollo/NOTES.md#usb-host-on-the-phone-2026-12-27)) | `apollo-usbc enable` |
 | IR blaster | ✅ Works | A TV switched on and off and its menu opened and closed from the Remote app ([Omaremote](https://github.com/Imdabossou/Omaremote)) | |
-| Sleep | 🟡 Partly | Sleeps and wakes, also with the modem on and data back after it. The battery's use asleep isn't measured, the chip's deepest states are never reached, and a call waking it isn't tested ([notes](device/apollo/NOTES.md#sleep-on-the-phone-2026-12-24)) | `omarchy-toggle omamobile-sleep on` |
+| Sleep | 🟡 Partly | Sleeps and wakes, also with the modem on and data back after it. The chip's deepest states are still never reached, the modem is away for some seconds after waking, the battery's use asleep isn't measured, and a call waking it isn't tested ([notes](device/apollo/NOTES.md#what-kept-it-out-of-its-deepest-sleep-2026-12-2728)) | `omarchy-toggle omamobile-sleep on` |
 | Clock | ✅ Works | Kept across restarts | |
 | Restart on a hang | ✅ Works | The hardware watchdog, with the crash log kept ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-watchdog enable` |
 | Camera stabiliser | ✅ Works | Held in one hand, the picture moves about a third as much from frame to frame with it on (0.21 against 0.71 pixels of 640; [notes](device/apollo/NOTES.md#the-wide-cameras-stabiliser-2026-12-25)) | |
@@ -82,6 +82,9 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | [`monologue`](packages/monologue) | general | Omarchy's webcam recorder finds a phone's built-in cameras, turns the picture upright, records with the chip's encoder fits on an upright screen, and mirrors only the front camera |
 | [`ffmpeg`](packages/ffmpeg) | device | Video on the chip: decoding without copying (Firefox, mpv), HDR, encoding at any size with every frame kept |
 | [`modemmanager`](packages/modemmanager), [`msm-modem-uim-selection`](packages/msm-modem-uim-selection), [`81voltd`](packages/81voltd) | device | The external modem behind PCIe: mobile data beside calls, the SIM, VoLTE |
+| [`callaudiod`](packages/callaudiod) | device | Speakerphone where the speaker and the earpiece are separate voice profiles |
+| [`omaphone`](packages/omaphone) (Phone) | general | A ringing call stays with the shell's Answer and Decline until it is answered |
+| [`omatel-agent`](packages/omatel) | general | Texts resent from Google Messages lose the tag it adds; the original is kept |
 | [`hyprland`](packages/hyprland) | extra | A workspace that follows the finger, for switching apps |
 | [`omamobile-waydroid`](packages/omamobile-waydroid) | general | The cameras keep working with Waydroid installed |
 
@@ -90,6 +93,7 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | What | For |
 | --- | --- |
 | Mobile data set up from the SIM, through NetworkManager | device |
+| A SIM put in while the phone is on works without a restart | device |
 | Torch on a flash LED | device |
 | Double tap to wake | device |
 | The bar and the quick settings clock laid out around a camera hole in the corner | device |
@@ -106,6 +110,9 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | The keyboard starts again after a crash and closes on the way home; a held key's bell doesn't pile up | general |
 | LibreOffice opens without its welcome and tips windows | general |
 | Up from the edge closes the quick settings, also with many notifications | general |
+| A pull down anywhere on the open quick settings shows every tile | general |
+| The call chip in the bar brings the Phone app to the front | general |
+| A short vibration when a fingerprint unlocks the phone | general |
 | App switching after Android's: the app follows the finger on the home pill, sideways and up into recent apps, with a tick of the motor; the pill is on every screen | extra |
 | The watts beside the battery, off by default | extra |
 

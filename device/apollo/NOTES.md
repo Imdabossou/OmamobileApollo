@@ -161,6 +161,23 @@ than a second old; after that only changes. Settings Android sends in some
 paths (custom settings, mode, "Ultrasound Event" at screen on) weren't
 needed for that.
 
+First real calls (2026-12-27); it never came on, for three reasons:
+1. the daemon waited for the voice PCM to read RUNNING. q6voiced only prepares
+   it, so in a call it reads PREPARED;
+2. "ADC3 Switch" was set by the Voice Call verb's Mic only, and a call's audio
+   starts before the switch to that verb. HiFi's Mic sets it too now;
+3. with the call volume at 100 % (+12 dB) the earpiece amp's digital volume
+   raised the ultrasound into a light buzz. The daemon holds it at 0 dB.
+After that: near and far ten times in one 40 second call, each within a second,
+and touch is off at the ear, so an ear no longer pulls the menu down.
+The daemon's wait is `read -t` on a pipe that never has data: starting `sleep`
+and `grep` four times a second took 4 % of a core all day, this 0.2 %.
+
+Speakerphone never left the earpiece: callaudiod asks the sink for another
+port, and here the speaker is another profile. `packages/callaudiod` selects
+the profile. The call's speaker is "Speaker2" in the UCM, so that it has a
+volume of its own and not the music's.
+
 To check by hand: `apollo-proximity test`, cover the top of the phone and
 uncover it. In a call: the screen goes off at the ear and back away from
 it; on speakerphone it stays on with a hand over the top; back on the
@@ -719,16 +736,14 @@ loaded profiles and the active one; if Three UK's isn't active,
   and on again 5 below, by the fuel gauge's capacity (on each of its change
   reports, at plug-in, and every minute while awake on the cable); the phone
   runs from the charger meanwhile, and the status reads "not charging".
-  Asleep on the cable it can overshoot until something wakes it. The saved
+  Asleep on the cable the gauge wakes it at every percent (0061). The saved
   limit is applied at boot (`charge-limit.conf`, udev rule 75,
   `omamobile-charge-limit-apply.service`, as on the Pixel 8 Pro).
 - **Sleep** is Omamobile's (`omamobile-sleepd`, off until
   `omarchy-toggle omamobile-sleep on`), suspend-to-idle only
-  (`sleep.conf.d/10-omamobile-apollo.conf`). The modem would be lost across
-  a normal MHI suspend (M3: QMI over QRTR doesn't come back, the reason
-  runtime PM is off) and deaf with its link down, so kernel patch 0011
-  keeps it in M0 with the PCIe link up for s2idle and makes its data a
-  system wakeup: a call or a text should wake the phone. ModemManager runs
+  (`sleep.conf.d/10-omamobile-apollo.conf`). The modem goes to M3 with
+  its link off and wakes the phone through WAKE# (patch 0056); where that
+  can't be, 0011 keeps it in M0 with the link up. ModemManager runs
   with `--test-quick-suspend-resume` (`ModemManager.service.d/10-apollo.conf`):
   by default it drops every modem before sleep and probes again after, which
   would leave nothing to wake the phone; quick mode keeps the modem and puts
@@ -1008,6 +1023,16 @@ Also:
   input: feedbackd stopped the motor 0.3 to 6 ms after starting it. The shell
   holds the input open now. feedbackd's own tap is 7 ms, of which the motor runs
   3 (it starts 4 ms late): `feedbackd/qcom,kona-mtp.json` makes it 20.
+- An incoming call now and then went BZZZT beside the ringtone (2026-12-27).
+  Its vibration (feedbackd's periodic effect) fades in over half a second, a
+  new level every 50 ms, and the driver stopped and started the motor for each.
+  Patch 0048 writes the new gain only: one start a second in a trace of the
+  chip's registers, where it was ten.
+- Safety for every source of vibration (patch 0049): off and on within 30 ms,
+  twice in a row, and the motor runs on through the gaps (16 starts became 3);
+  10 s at most at a time; and before each start the driver checks that the
+  chip still has its settings and loads them when it lost them (tried with a
+  reset of the chip behind the driver's back: the next tap was right).
 - Strength (kernel patch 0046, 2026-12-27): the driver knew only on and off. It
   now scales the waveform by the chip's data gain (register 0x39), full from
   the ordinary rumble's level up. Measured with feedbackd's
@@ -1027,6 +1052,47 @@ Also:
   0), as on r8q. The draw asleep isn't measured yet.
 - `ak7375_vcm_resume I2C failure: -6` on each wake: the main camera's lens has
   no power then. Harmless: the lens wakes with the camera (see patch 0032).
+
+## What kept it out of its deepest sleep (2026-12-27/28)
+
+`/sys/kernel/debug/qcom_stats/{aosd,cxsd,ddr}` stayed at 0: the phone froze,
+but the crystal, CX and the DDR never went off. Each of these alone was enough,
+and all of them were found on the phone. The patches run on it since
+2026-12-28, and it still doesn't get there (see the first run below).
+
+| Held by | Why | Fix |
+|---|---|---|
+| Every bus and the DDR at full speed, awake too | the crypto engine has no driver, and the interconnect core keeps the boot's maximum votes until every consumer has probed (`state_synced` = 0 for `163d000` and `1700000`) | `&crypto` disabled in the DTS |
+| UFS clocks | taken again on every resume, 3,459 votes deep | 0050 |
+| UFS PHY: crystal, two supplies, awake too | its power count went between 1 and 2, never 0 | 0058 |
+| ADSP | hardware votes never given back: the handle in the reply was thrown away, and the LPASS macros held theirs while suspended | 0051, 0052 |
+| CPU to DDR bandwidth | voted for sleep as well | 0053 |
+| Wi-Fi and modem links | the root ports advertise hot-plug, so the PCI core kept them in D0 | 0054, 0055 |
+| Modem | kept in M0 with its link up | 0056: M3, link off, wakes through WAKE# |
+| Camera clock controller | a critical clock with the crystal as parent | 0059 |
+| DSI PHY's bus clock | only when it freezes with the screen on | 0060 |
+
+- **M3 does keep QMI.** The earlier note that it is lost was wrong: six rounds
+  in s2idle, same ModemManager modem after each. With the link off, a network
+  scan started before the sleep woke the phone after 25 s through GPIO 87.
+- `rtcwake -m freeze` skips systemd's sleep hooks, and without
+  `10-apollo-sensors` the SLPI crashes on waking. Call the hook around it.
+- Which clocks are on at the freeze: the `clk_enable`/`clk_disable` trace events
+  applied to a snapshot of `clk_enable_count`.
+- 0057 adds the gauge's own coulomb counter as `charge_counter`, which
+  `power-ab s2idle` needs.
+- **First run on the phone (2026-12-28, 7.2.0-omamobile-apollo3):** the UFS
+  clocks and its PHY reach 0 when idle, and 166 reads and writes after idle
+  gaps came back right. `aosd`/`cxsd`/`ddr` are still 0. Found on the way:
+  `mhi_hwip0` came up with IPv6 and queued six router solicitations the modem
+  never takes; with those pending, M3 is refused (-16). `apollo-modem` now
+  turns IPv6 off on it, and the modem reaches M3 in each sleep. Setting the
+  link down does not clear the queue. ModemManager drops the modem and finds
+  it again after each sleep (not so in the six rounds before; no SIM in).
+  Next suspect: with DPMS off, `mmcx`, `disp_cc_pll0` and
+  `disp_cc_mdss_mdp_clk` stay on; state during the freeze not traced.
+- Left for after the first measurement: the regulators stay in high-power mode
+  in sleep, and `clk_ignore_unused` leaves the bootloader's clocks on.
 
 ## Camera start-up and the way up (2026-12-24)
 
@@ -1326,7 +1392,8 @@ compressed NTFS and ISO files were in the project's other kernels but not
 here. BBR paced by fq (Omarchy sets both at boot; the kernel
 refused them), IPsec and L2TP for VPNs, USB webcams and a few more USB devices
 weren't built either. `LRU_GEN` changes kernel structures, so older modules don't fit: the
-release is `-omamobile-apollo2`, and its folder goes on the phone before the
+release changed to `-omamobile-apollo2` then (`-apollo3` since the sound drivers
+are modules, 2026-12-28), and its folder goes on the phone before the
 image is flashed (`DEVICE=apollo bin/omamobile modules-push`). The clean-up
 timer keeps both. It starts in QEMU with the root image; not on the phone yet.
 
@@ -1337,8 +1404,7 @@ stay read-only; the modem booted from its copies the first time and again by
 itself after a restart. Three's own carrier profile was active, with LTE,
 then LTE with 5G NR. The first call out (voicemail) connected in a second
 over VoLTE, on the earpiece, and the sound went back to normal after it.
-Not tried yet: whether the other side hears us, the loudspeaker in a call, a
-call in, texts, and the modem across a sleep. No emergency call has been
+Real calls came on 2026-12-27 ("First real calls" above). No emergency call has been
 tried: don't rely on this phone for one.
 
 - **Mobile data by itself.** NetworkManager's own APN look-up takes the first
@@ -1347,6 +1413,10 @@ tried: don't rely on this phone for one.
   taking the network's own operator and its handset setting (here
   `three.co.uk`). It only rewrites it for another network's SIM, and it
   doesn't roam unless told to. 10 MB came at about 0.7 MB/s.
+- **A SIM put in later** (2026-12-27). The modem saw the card ("present") but
+  nobody started its application: `msm-modem-uim-selection` runs once, at
+  boot, so ModemManager said `sim-missing` until a restart. `apollo-sim-watch`
+  listens to the modem's slot status and does the same for a new card.
 - **Leaving Wi-Fi.** The USB network keeps its default route with no cable
   in, ahead of mobile data; `sysctl/60-apollo-linkdown.conf` skips it.
 - **Call volume.** The DSP refused the volume step ("command 0x112c2 failed

@@ -7,7 +7,8 @@ the calls; this prints its whole state as one JSON line whenever anything
 changes, which the plugin reads:
 
     {"agent": true, "calls": [{"id": ..., "number": ..., "name": ...,
-     "direction": ..., "state": ..., "startedMs": ..., "answeredMs": ...}],
+     "direction": ..., "state": ..., "startedMs": ..., "answeredMs": ...,
+     "line": "SIM 2 · Network", or "" on a phone with one SIM}],
      "muted": false, "route": "earpiece", "audioRouting": false,
      "replies": ["I'll call you back.", ...]}
 
@@ -70,21 +71,22 @@ def quick_replies(path=None):
     return [r for r in value if isinstance(r, str) and r.strip()][:6]
 
 
-def call_dict(c, silenced=()):
+def call_dict(c, silenced=(), line=""):
     """One (sssssxx) CallInfo from the agent as the plugin reads it.
     `silenced`: the agent's SilencedCalls (not rung: Do Not Disturb, or an
-    unknown caller when the user asked)."""
+    unknown caller when the user asked). `line`: the SIM the call is on, ""
+    on a phone with one."""
     id_, number, name, direction, state, started, answered = c
     return {"id": str(id_), "number": str(number), "name": str(name),
             "direction": str(direction), "state": str(state),
             "startedMs": int(started), "answeredMs": int(answered),
-            "silenced": str(id_) in silenced}
+            "silenced": str(id_) in silenced, "line": str(line)}
 
 
-def state_line(agent, calls, props, replies):
+def state_line(agent, calls, props, replies, lines=None):
     return json.dumps({
         "agent": bool(agent),
-        "calls": [call_dict(c, [str(s) for s in props.get("SilencedCalls", [])]) for c in calls] if agent else [],
+        "calls": [call_dict(c, [str(s) for s in props.get("SilencedCalls", [])], (lines or {}).get(str(c[0]), "")) for c in calls] if agent else [],
         "muted": bool(props.get("Muted", False)),
         "route": str(props.get("Route", "earpiece") or "earpiece"),
         "audioRouting": bool(props.get("AudioRouting", False)),
@@ -238,7 +240,7 @@ def main(argv):
     def report():
         """Report the agent's state; returns it, written or not."""
         agent = bus.name_has_owner(PHONE)
-        calls, props = [], {}
+        calls, props, lines = [], {}, {}
         if agent:
             try:
                 obj = bus.get_object(PHONE, PHONE_PATH, introspect=False)
@@ -246,7 +248,13 @@ def main(argv):
                 props = obj.GetAll(PHONE, dbus_interface=PROPS, timeout=5)
             except dbus.DBusException:
                 agent, calls, props = False, [], {}
-        line = state_line(agent, calls, props, quick_replies())
+            if len(props.get("Lines", [])) > 1:
+                for c in calls:
+                    try:
+                        lines[str(c[0])] = str(obj.LineOfCall(c[0], dbus_interface=PHONE, timeout=2))
+                    except dbus.DBusException:
+                        pass
+        line = state_line(agent, calls, props, quick_replies(), lines)
         if hold is not None:
             hold.update(bool(agent and calls))
         if line == last[0]:

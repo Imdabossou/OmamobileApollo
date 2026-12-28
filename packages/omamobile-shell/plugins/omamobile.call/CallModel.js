@@ -45,7 +45,8 @@ function parseLine(line) {
         state: typeof c.state === "string" ? c.state : "unknown",
         startedMs: Number(c.startedMs) || 0,
         answeredMs: Number(c.answeredMs) || 0,
-        silenced: c.silenced === true
+        silenced: c.silenced === true,
+        line: typeof c.line === "string" ? c.line : ""
       }
     })
   }
@@ -134,8 +135,14 @@ function initials(call) {
 }
 
 // The state line: "Incoming call", "Call waiting", "Calling…", "On hold",
-// or the elapsed time of an answered call.
+// or the elapsed time of an answered call; with two SIMs also which one.
 function stateLabel(call, nowMs) {
+  var state = stateWords(call, nowMs)
+  var sim = call && call.line ? call.line.split(" · ")[0] : ""
+  return state && sim ? state + " · " + sim : state
+}
+
+function stateWords(call, nowMs) {
   if (!call) return ""
   switch (call.state) {
   case "ringing-in": return "Incoming call"

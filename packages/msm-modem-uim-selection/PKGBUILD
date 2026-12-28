@@ -5,11 +5,13 @@
 # (github.com/Clap404/pmos-xiaomi-apollo): find the modem on whichever QRTR
 # node publishes the UIM service (an external SDX55M is node 3, not 0),
 # retry while the card initialises, and only want rmtfs, not require it.
+# On a modem that runs two SIMs at once, 0002 starts the second one's line too,
+# and /etc/omamobile/sim.conf (SIM_SLOT=2) says whose is first, with mobile data.
 # Only the UIM selection and its systemd unit; no OpenRC files.
 
 pkgname=msm-modem-uim-selection
 pkgver=13
-pkgrel=1
+pkgrel=2
 pkgdesc="Select the SIM application on Qualcomm modems before ModemManager starts"
 arch=(any)
 url="https://gitlab.postmarketos.org/postmarketOS/msm-modem"
@@ -17,13 +19,18 @@ license=(GPL-3.0-or-later)
 depends=(sh libqmi qrtr systemd)
 makedepends=(meson)
 source=("msm-modem-$pkgver.tar.gz::https://gitlab.postmarketos.org/postmarketOS/msm-modem/-/archive/$pkgver/msm-modem-$pkgver.tar.gz"
-        0001-uim-selection-find-the-modem-on-any-QRTR-node.patch)
+        0001-uim-selection-find-the-modem-on-any-QRTR-node.patch
+        0002-uim-selection-start-the-second-line.patch)
 sha256sums=('1718fb1d9888e99f8e3ddff5a549076b3f74d9efbb47d7700b6afa4238c77f7f'
-            'adda2c8839153894b0f8bafb9268cebd9fab4909beb2ea9230835da45bdafa2a')
+            'adda2c8839153894b0f8bafb9268cebd9fab4909beb2ea9230835da45bdafa2a'
+            '4cf0a7113d1ff7f36b784587972ffe7f263d09245f73bf96b20ae59520975845')
 
 prepare() {
   cd msm-modem-$pkgver
-  patch -p1 --fuzz=0 < "$srcdir/0001-uim-selection-find-the-modem-on-any-QRTR-node.patch"
+  local p
+  for p in "$srcdir"/000*.patch; do
+    patch -p1 --fuzz=0 < "$p"
+  done
 }
 
 build() {

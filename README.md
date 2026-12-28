@@ -40,7 +40,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Video codec | ✅ Works | H.264, HEVC, VP8 and VP9 decoding, H.264 and HEVC encoding; 4K60 HEVC plays, and so does HDR (fitted to the screen's normal range). Firefox plays H.264 on the chip and asks sites for it ([notes](device/apollo/NOTES.md#the-video-codec-2026-12-25)) | |
 | Mobile data | ✅ Works | LTE on Three UK, set up from the SIM ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
 | Calls and texts | 🟡 Partly | Calls over VoLTE on the earpiece, with the screen off at the ear. A call rings with the screen off and wakes the phone from sleep. The ringtone, the loudspeaker, the mute button and texts both ways work. Being tested: calls through a headset ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
-| Dual SIM | 🟡 Partly | The modem works with a SIM in either slot, one at a time; Settings chooses it. Both at once, as on Android, needs work: ModemManager runs one SIM ([notes](device/apollo/NOTES.md#two-sims-2026-12-28)) | `apollo-modem enable` |
+| Dual SIM | 🟡 Partly | Either slot works. Both at once is built and waits for its test with two SIMs in: calls and texts on each, either one with mobile data. No VoLTE on the second yet, so its calls need 2G or 3G ([notes](device/apollo/NOTES.md#two-sims-2026-12-28)) | `apollo-modem enable` |
 | GPS | ✅ Works | In the modem, also without a SIM: outdoors a first position within about a minute, and apps get it ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | the Location tile |
 | NFC | ✅ Works | Finds cards: a contactless bank card read through the driver, beside the cameras on the back. No app uses it yet, and it can't pay ([notes](device/apollo/NOTES.md#nfc-on-the-phone-2026-12-27)) | `apollo-nfc enable` |
 | USB host, Type-C | ✅ Works | A USB drive on an adapter gets its power from the phone, opens by itself and reads and writes at 30 to 40 MB/s (the port is USB 2.0). A thick case can keep the plug from seating ([notes](device/apollo/NOTES.md#usb-host-on-the-phone-2026-12-27)) | `apollo-usbc enable` |
@@ -57,7 +57,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 In this order, as far as it is planned:
 
 - **Both SIMs at once**: calls and texts on either, with the SIM for each
-  picked in Settings. Now Settings chooses which one slot is used.
+  picked in Settings. Built, to be tried with two SIMs; then VoLTE on the second.
 - **A volume for each app**, as MIUI has.
 - **The deepest sleep.** Tried next: a boot without `clk_ignore_unused`, which
   leaves the bootloader's clocks on. Then the CDSP, which may count as awake.
@@ -110,10 +110,10 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | | general | Shorter exposures against hand shake, a sharper preview, focus on what the zoom shows, no photo out of turn |
 | [`monologue`](packages/monologue) | general | Omarchy's webcam recorder finds a phone's built-in cameras, turns the picture upright, records with the chip's encoder fits on an upright screen, and mirrors only the front camera |
 | [`ffmpeg`](packages/ffmpeg) | device | Video on the chip: decoding without copying (Firefox, mpv), HDR, encoding at any size with every frame kept |
-| [`modemmanager`](packages/modemmanager), [`msm-modem-uim-selection`](packages/msm-modem-uim-selection), [`81voltd`](packages/81voltd) | device | The external modem behind PCIe: mobile data beside calls, the SIM, VoLTE; the call connection stays up in sleep, and the modem no longer wakes the phone every few seconds |
+| [`modemmanager`](packages/modemmanager), [`msm-modem-uim-selection`](packages/msm-modem-uim-selection), [`81voltd`](packages/81voltd) | device | The external modem behind PCIe: mobile data beside calls, both SIMs, VoLTE; the call connection stays up in sleep, and the modem no longer wakes the phone every few seconds |
 | [`callaudiod`](packages/callaudiod) | device | Speakerphone where the speaker and the earpiece are separate voice profiles |
 | [`omaphone`](packages/omaphone) (Phone) | general | A ringing call stays with the shell's Answer and Decline until it is answered |
-| [`omatel-agent`](packages/omatel) | general | Texts resent from Google Messages lose the tag it adds; the original is kept |
+| [`omatel-agent`](packages/omatel) | general | Texts resent from Google Messages lose the tag it adds; the original is kept. Both SIMs of a dual SIM phone: calls and texts on each, answered on the one they came to |
 | [`hyprland`](packages/hyprland) | general | A window that needs more than the screen, in any app, is drawn smaller so that all of it is there |
 | | extra | A workspace that follows the finger, for switching apps |
 | [`omamobile-waydroid`](packages/omamobile-waydroid) | general | Android apps through Waydroid. Tested and working on this phone, and our build keeps the cameras working beside it, but it's not in the image at the moment because it drains the battery too fast ([notes](device/apollo/NOTES.md#android-apps-with-waydroid-2026-12-26)) |
@@ -132,7 +132,8 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | Settings, Sound: the stock phone's equalizer for everything that plays, with its presets | device |
 | Settings, Sound: where sound plays and which microphone records | general |
 | Settings, Sound: volumes of their own for media, ringtone and notifications, and alarms, as on Android; the volume keys change the one that sounds, and a call keeps its own | general |
-| Settings, SIM cards: which slot is used | general |
+| Settings, SIM cards: which slot is used; with two SIMs, the one for mobile data and the one for new calls and texts | general |
+| The call card says which of two SIMs rings | general |
 | Settings, Display: windows that fit the screen, on or off | general |
 | Settings pages taller than the screen scroll | general |
 | Settings, Keyboard: how tall it is, upright and on its side | general |

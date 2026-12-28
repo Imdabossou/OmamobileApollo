@@ -1,0 +1,87 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The SIM selection against a pretend modem: one card in either slot, both,
+# a second card that shows up late, a slot chosen for the first line, a modem with one active slot, and a second
+# line that refuses. SELECTION is the patched script; without it, it's made
+# from the package's source tarball if that is here, or else this is skipped.
+set -euo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd)
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+script=${SELECTION:-}
+if [[ -z $script ]]; then
+  tar=$(printf '%s\n' "$here"/msm-modem-*.tar.gz | sed 1q)
+  [[ -f $tar ]] || { echo "skipped: no SELECTION and no source tarball"; exit 0; }
+  mkdir "$t/src"; tar xzf "$tar" -C "$t/src" --strip-components=1
+  for p in "$here"/0*.patch; do patch -s -d "$t/src" -p1 --fuzz=0 < "$p"; done
+  script=$t/src/msm-modem-uim-selection
+fi
+
+mkdir "$t/bin"
+sed 's#/sys/devices/soc0/machine#/dev/null#' "$script" > "$t/selection"
+cat > "$t/bin/qrtr-lookup" <<'S'
+#!/bin/sh
+echo '  Service Version Instance Node  Port'
+echo '       11       1        0    3    51 User Identity Module service'
+S
+printf '#!/bin/sh\n' | tee "$t/bin/sleep" "$t/bin/systemd-notify" > /dev/null
+cat > "$t/bin/qmicli" <<'S'
+#!/bin/bash
+# $T/1 and $T/2: a card is in that slot; $T/late: the second card is only
+# ready from the third question on; $T/single: one active slot
+card() {
+  echo "Slot [$1]:"
+  if [[ ! -e $T/$1 ]]; then printf "\tCard state: 'error: no-atr-received (3)'\n"; return; fi
+  if [[ $1 == 2 && -e $T/late && $n -lt 3 ]]; then printf "\tCard state: 'present'\n"; return; fi
+  printf "\tCard state: 'present'\n\tApplication [1]:\n\t\tApplication type:  'usim (2)'\n"
+  printf "\t\tApplication state: 'detected'\n\t\tApplication ID:\n\t\t\tA0:00:0%s\n" "$1"
+  printf "\t\tPIN1 state: 'disabled'\n"
+}
+for a; do case $a in
+  --uim-get-card-status)
+    n=$(($(cat "$T/n" 2>/dev/null || echo 0) + 1)); echo $n > "$T/n"
+    printf "Provisioning applications:\n\tPrimary GW:   session doesn't exist\n\tPrimary 1X:   session doesn't exist\n"
+    [[ -e $T/had && $n == 1 ]] && printf "\tSecondary GW: slot '2', application '1'\n" ||
+      printf "\tSecondary GW: session doesn't exist\n"
+    card 1; card 2 ;;
+  --uim-get-slot-status)
+    for s in 1 2; do
+      echo "  Physical slot $s:"
+      [[ -e $T/$s ]] && echo "     Card status: present" || echo "     Card status: absent"
+      [[ $s == 2 && -e $T/single ]] && echo "     Slot status: inactive" || echo "     Slot status: active"
+    done ;;
+  --uim-change-provisioning-session=*)
+    echo "${a#*=}" >> "$T/log"
+    [[ $a == *secondary* && -e $T/refuse ]] && exit 1 ;;
+esac; done
+exit 0
+S
+chmod +x "$t"/bin/*
+
+run() { # name, files, expected requests
+  rm -rf "$t/state"; mkdir "$t/state"; : > "$t/state/log"
+  local f; for f in $2; do : > "$t/state/$f"; done
+  T=$t/state SIM_SLOT=${slot:-} PATH=$t/bin:$PATH sh "$t/selection" > "$t/out" || { echo "FAIL $1: exit $?"; cat "$t/out"; exit 1; }
+  if [[ $(cat "$t/state/log") != "$3" ]]; then
+    echo "FAIL $1"; cat "$t/out"; echo "asked:"; cat "$t/state/log"; exit 1
+  fi
+  echo "ok $1"
+}
+p1='slot=1,activate=yes,session-type=primary-gw-provisioning,aid=A0:00:01'
+p2='slot=2,activate=yes,session-type=primary-gw-provisioning,aid=A0:00:02'
+s2='slot=2,activate=yes,session-type=secondary-gw-provisioning,aid=A0:00:02'
+run "no card" "" ""
+run "one card in slot 1" "1" "$p1"
+run "one card in slot 2" "2" "$p2"
+run "two cards, two lines" "1 2" "$p1"$'\n'"$s2"
+run "a late second card" "1 2 late" "$p1"$'\n'"$s2"
+run "one active slot, two cards" "1 2 single" "$p1"
+run "a second line that refuses keeps the first" "1 2 refuse" "$p1"$'\n'"$s2"$'\n'"$s2"$'\n'"$s2"
+s1='slot=1,activate=yes,session-type=secondary-gw-provisioning,aid=A0:00:01'
+slot=2
+run "slot 2 chosen, two cards" "1 2" "$p2"$'\n'"$s1"
+run "slot 2 chosen, its card late" "1 2 late" "$p2"$'\n'"$s1"
+run "slot 2 chosen, but only slot 1 has a card" "1" "$p1"
+run "slot 2 chosen, had the second line: let go first" "1 2 had" \
+  "activate=no,session-type=secondary-gw-provisioning"$'\n'"$p2"$'\n'"$s1"
+slot=1
+run "slot 1 chosen, two cards" "1 2" "$p1"$'\n'"$s2"

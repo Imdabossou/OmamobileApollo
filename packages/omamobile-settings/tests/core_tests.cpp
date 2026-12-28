@@ -447,6 +447,32 @@ private slots:
         QVERIFY(calls.open(QIODevice::ReadOnly));
         QVERIFY(calls.readAll().startsWith("get\nset 2\nget\n"));
     }
+    void simPageWithBothSims() {
+        ActionRunner runner;
+        runner.setBackendDir(stubs("off")); // no SIM there: the answers are given by hand
+        Backend backend;
+        backend.setBackendDir(stubs("off"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("actions", &runner);
+        QQmlComponent component(&engine, QUrl("qrc:/SimPage.qml"));
+        std::unique_ptr<QObject> page(component.create());
+        QVERIFY2(page, qPrintable(component.errorString()));
+        QTRY_VERIFY(!page->property("busy").toBool());
+        const auto apply = [&page](const char *card, const char *texts) {
+            const QVariantMap one{{"id", "1"}, {"card", "Three"}, {"on", true}}, two{{"id", "2"}, {"card", card}, {"on", false}};
+            QVariantMap r{{"available", true}, {"both", true}, {"slots", QVariantList{one, two}}};
+            if (*texts) r["texts"] = texts;
+            return QMetaObject::invokeMethod(page.get(), "apply", Q_ARG(QVariant, r));
+        };
+        QVERIFY(apply("", ""));
+        QCOMPARE(page->property("cards").toInt(), 1);
+        QVERIFY(page->property("both").toBool());
+        QCOMPARE(page->property("texts").toString(), QString());
+        QVERIFY(apply("giffgaff", "2"));
+        QCOMPARE(page->property("cards").toInt(), 2);
+        QCOMPARE(page->property("texts").toString(), QString("2"));
+    }
     void soundPageSaysWhenThereIsNoEqualizer() {
         ActionRunner runner;
         runner.setBackendDir(stubs("off"));

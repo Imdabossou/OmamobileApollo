@@ -36,7 +36,7 @@
       {
         "id": "sim",
         "title": "SIM cards",
-        "detail": "Which SIM the phone uses",
+        "detail": "Mobile data, calls and texts",
         "icon": "sim",
         "page": "sim",
         "requires": "sim"

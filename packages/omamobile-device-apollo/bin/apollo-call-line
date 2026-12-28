@@ -1,0 +1,99 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""apollo-call-line: a call's sound follows the SIM it is on.
+
+The modem has a voice stream for each of its two lines, and the kernel's call
+path opens one of them ("VoiceMMode1 Second Line Switch"). ModemManager says
+which line a call is on: the second one is a modem of its own, whose device
+ends in "-line-2". Woken by calls only; it never prints a number.
+"""
+import os
+import subprocess
+import sys
+
+CARD = os.environ.get("APOLLO_CARD", "X10T")
+SWITCH = "VoiceMMode1 Second Line Switch"
+MM = "org.freedesktop.ModemManager1"
+ROOT = "/org/freedesktop/ModemManager1"
+PROPS = "org.freedesktop.DBus.Properties"
+# MMCallState: the call that has the sound first, one that only rings last
+WEIGHT = {4: 4, 1: 3, 2: 3, 5: 2, 3: 1, 6: 1}
+
+
+def second_line(calls):
+	"""Whether the sound belongs to the second line, or None without a call.
+	calls: (state, on the second line) of each."""
+	best = max(calls, key=lambda c: WEIGHT.get(c[0], 0), default=None)
+	return best[1] if best and WEIGHT.get(best[0], 0) else None
+
+
+class Switch:
+	def __init__(self):
+		self.now = None
+
+	def put(self, second):
+		if second is None or second == self.now:
+			return
+		done = subprocess.run(["amixer", "-c", CARD, "-q", "cset", "name=" + SWITCH, "on" if second else "off"],
+				      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+		if done.returncode:
+			print("the call's sound could not follow its SIM", file=sys.stderr, flush=True)
+		else:
+			self.now = second
+
+
+def main():
+	import dbus
+	import dbus.mainloop.glib
+	from gi.repository import GLib
+
+	dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+	bus = dbus.SessionBus() if os.environ.get("APOLLO_TEST_BUS") else dbus.SystemBus()
+	calls, switch = {}, Switch()
+
+	def settle():
+		switch.put(second_line(list(calls.values())))
+
+	def get(path, interface, name):
+		return bus.get_object(MM, path, introspect=False).Get(interface, name, dbus_interface=PROPS, timeout=5)
+
+	def added(path, modem):
+		try:
+			second = str(get(modem, MM + ".Modem", "Device")).endswith("-line-2")
+			calls[str(path)] = (int(get(path, MM + ".Call", "State")), second)
+		except dbus.DBusException:
+			return
+		settle()
+
+	def changed(_old, new, _reason, path=None):
+		if str(path) in calls:
+			calls[str(path)] = (int(new), calls[str(path)][1])
+			settle()
+
+	def deleted(path):
+		calls.pop(str(path), None)
+		settle()
+
+	def gone(_name, _old, _new):
+		calls.clear()
+
+	bus.add_signal_receiver(added, "CallAdded", MM + ".Modem.Voice", MM, path_keyword="modem")
+	bus.add_signal_receiver(deleted, "CallDeleted", MM + ".Modem.Voice", MM)
+	bus.add_signal_receiver(changed, "StateChanged", MM + ".Call", MM, path_keyword="path")
+	bus.add_signal_receiver(gone, "NameOwnerChanged", "org.freedesktop.DBus", "org.freedesktop.DBus", arg0=MM)
+
+	# a call that was there before this was
+	try:
+		if bus.name_has_owner(MM):
+			objects = bus.get_object(MM, ROOT, introspect=False).GetManagedObjects(
+				dbus_interface="org.freedesktop.DBus.ObjectManager", timeout=5)
+			for modem, interfaces in objects.items():
+				for path in interfaces.get(MM + ".Modem.Voice", {}).get("Calls", []):
+					added(path, modem)
+	except dbus.DBusException:
+		pass
+	GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+	main()

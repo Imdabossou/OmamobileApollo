@@ -160,6 +160,11 @@ def data_active():
         return False
 
 
+def second_line(modem):
+    """The second line of a dual SIM modem: calls and texts, no mobile data."""
+    return str(modem.get('Device', '')).endswith('-line-2')
+
+
 def modemmanager():
     """The first modem's Modem properties over D-Bus, or None (no python-dbus,
     no ModemManager, no modem). OMAMOBILE_MM=none skips it (tests)."""
@@ -175,7 +180,7 @@ def modemmanager():
             dbus_interface='org.freedesktop.DBus.ObjectManager', timeout=5)
         for path in sorted(objects):
             ifaces = objects[path]
-            if name + '.Modem' in ifaces:
+            if name + '.Modem' in ifaces and not second_line(ifaces[name + '.Modem']):
                 props = dict(ifaces[name + '.Modem'])
                 props['OperatorName'] = str(dict(ifaces.get(name + '.Modem.Modem3gpp', {})).get('OperatorName', ''))
                 return props
@@ -212,7 +217,7 @@ def mm_modem():
             dbus_interface='org.freedesktop.DBus.ObjectManager', timeout=2)
         for path in sorted(objects):
             ifaces = objects[path]
-            if name + '.Modem' not in ifaces:
+            if name + '.Modem' not in ifaces or second_line(ifaces[name + '.Modem']):
                 continue
             modem = dict(ifaces[name + '.Modem'])
             sim = {}

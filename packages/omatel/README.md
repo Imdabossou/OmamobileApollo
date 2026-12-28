@@ -19,6 +19,12 @@ package builds a pinned release from it.
   (no modem stack installed, as in the first release's image) the agent
   waits for the name without polling and reports `ModemState` "no-modem";
   a dial is refused with `NoModem` and a sent SMS is marked failed.
+- `0002` (ours): both SIMs of a dual SIM phone. ModemManager's second modem
+  (`packages/modemmanager`, 0008) rings, is logged and gets its texts like the
+  first, notifications name the SIM, and answers go out on the SIM the
+  conversation is on. `PreferredSim` on `org.omamobile.Phone1` chooses the one
+  for new calls and texts (the Settings app's SIM page). Picture messages use
+  the SIM with mobile data.
 - The agent's user unit ships disabled, and that is the design: D-Bus
   activation starts it when Phone or Messages opens. 0.2.4-2 changes only
   the install message, which used to tell users to enable it.

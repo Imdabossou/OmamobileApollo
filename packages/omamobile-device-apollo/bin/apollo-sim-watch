@@ -44,22 +44,37 @@ def modem():
 
 def state(text):
 	"""What `qmicli --uim-get-card-status` says: started, waiting (a card
-	nobody has started), reading (a card that isn't read yet) or none."""
+	nobody has started), second (one that waits beside a started one), reading
+	(a card that isn't read yet) or none."""
 	if "Card state: 'present'" not in text:
 		return "none"
 	if not re.search(r"Primary GW:\s+session doesn't exist", text):
-		return "started"
+		if text.count("Card state: 'present'") < 2 or \
+		   not re.search(r"Secondary GW:\s+session doesn't exist", text):
+			return "started"
+		return "second" if text.count("'usim (2)'") > 1 else "reading"
 	return "waiting" if "'usim (2)'" in text else "reading"
+
+
+given_up = False
 
 
 def look(device):
 	"""Start the card if there is one that waits for it."""
+	global given_up
 	for _ in range(TRIES):
 		now = state(run("qmicli", "-d", device, "--uim-get-card-status").stdout)
 		if now != "reading":
 			break
 		time.sleep(SETTLE)
-	if now != "waiting":
+	if now == "second":
+		# once: a modem that refuses a second line would be started for ever
+		if given_up:
+			return now
+		given_up = True
+	elif now != "reading":
+		given_up = False
+	if now not in ("waiting", "second"):
 		return now
 	say("a SIM went in: starting it")
 	done = run("systemctl", "restart", "msm-modem-uim-selection.service", "ModemManager.service", timeout=120)

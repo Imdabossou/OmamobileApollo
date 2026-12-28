@@ -118,7 +118,7 @@ def values(*command):
 
 def sim():
 	"""(network code, brand) of the active SIM, or None while there is none."""
-	path = values("-m", "any").get("modem.generic.sim", "")
+	path = values("-m", "qcom-soc").get("modem.generic.sim", "")
 	if not re.fullmatch(r"/org/freedesktop/ModemManager1/SIM/[0-9]+", path):
 		return None
 	card = values("-i", path)

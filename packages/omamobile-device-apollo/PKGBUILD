@@ -8,7 +8,7 @@ url="https://github.com/omamobile/omamobile"
 license=(MIT)
 # Arch Linux ARM's Mesa: Omamobile's (1:26.2) has no freedreno, the Adreno 650's driver
 depends=('mesa>=1:26.3' vulkan-freedreno bash systemd omamobile-keyring alsa-ucm-conf alsa-utils libpulse jq linux-firmware-qcom
-         linux-firmware-atheros python device-mapper lz4 util-linux
+         linux-firmware-atheros python python-dbus python-gobject device-mapper lz4 util-linux
          # for call audio (ours: the speaker is a voice profile of its own) and,
          # from Arch Linux ARM, the sensors (off until switched on)
          'callaudiod>=0.1.99-3.2' iio-sensor-proxy geoclue curl iproute2
@@ -50,6 +50,7 @@ package() {
   install -Dm755 "$s/bin/apollo-modem" "$pkgdir/usr/bin/apollo-modem"
   install -Dm644 "$s/20-usb-gadget.network" "$pkgdir/usr/lib/systemd/network/20-usb-gadget.network"
   install -Dm644 "$s/10-omamobile-usb.conf" "$pkgdir/usr/lib/NetworkManager/conf.d/10-omamobile-usb.conf"
+  install -Dm644 -t "$pkgdir/usr/lib/NetworkManager/conf.d" "$s/NetworkManager/20-omamobile-second-line.conf"
   install -Dm644 -t "$pkgdir/etc/NetworkManager/conf.d" "$s/NetworkManager/zz-omamobile-wifi-powersave.conf"
   install -Dm755 -t "$pkgdir/usr/lib/NetworkManager/dispatcher.d" "$s/NetworkManager/50-omamobile-hotspot"
   install -Dm644 -t "$pkgdir/usr/lib/systemd/logind.conf.d" "$s/logind/10-omamobile-power-key.conf"
@@ -108,6 +109,8 @@ package() {
   # still the bootloader's. The motor needs 4 ms to start; the default tap is 7.
   install -Dm644 -t "$pkgdir/usr/share/feedbackd/themes" "$s/feedbackd/qcom,kona-mtp.json"
   install -Dm644 "$s/polkit/50-omamobile-gnss.rules" "$pkgdir/usr/share/polkit-1/rules.d/50-omamobile-gnss.rules"
+  # Settings: which SIM has mobile data
+  install -Dm644 "$s/polkit/50-omamobile-sim.rules" "$pkgdir/usr/share/polkit-1/rules.d/50-omamobile-sim.rules"
   install -Dm644 -t "$pkgdir/usr/lib/systemd/user" "$s/systemd/user/omamobile-geoclue-agent.service" \
     "$s/systemd/user/omamobile-autobrightness.service" "$s/systemd/user/apollo-call-headset.service"
   install -d "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"

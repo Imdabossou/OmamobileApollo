@@ -1,0 +1,152 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 16:00:00 +0000
+Subject: [PATCH] ASoC: qdsp6: the calls of a dual SIM modem's second line
+
+A modem with two lines names the voice sessions of the first one "11C05000"
+(VoiceMMode1) and those of the second "11DC5000" (VoiceMMode2). One path is
+enough, as only one call has sound at a time: "VoiceMMode1 Second Line Switch"
+opens its sessions under the second name. Changed during a call, the sessions
+start anew, so whoever sets it may be late.
+
+---
+--- a/sound/soc/qcom/qdsp6/q6voice.c
++++ b/sound/soc/qcom/qdsp6/q6voice.c
+@@ -103,6 +103,7 @@
+ struct q6voice_path {
+ 	struct q6voice *v;
+ 
++	/* the modem's name for the sessions, not always this path's own */
+ 	enum q6voice_path_type type;
+ 	int tx_port, rx_port;
+ 	u32 tx_topo, rx_topo;
+@@ -581,7 +582,7 @@
+ 	q6voice_cal_teardown(p);
+ }
+ 
+-static void q6voice_path_destroy(struct q6voice_path *p)
++static void q6voice_path_release(struct q6voice_path *p)
+ {
+ 	struct q6voice_path_runtime *runtime = p->runtime;
+ 	enum q6voice_service_type svc;
+@@ -592,7 +593,15 @@
+ 	for (svc = 0; svc < Q6VOICE_SERVICE_COUNT; ++svc) {
+ 		if (runtime->sessions[svc])
+ 			q6voice_session_release(runtime->sessions[svc]);
++		runtime->sessions[svc] = NULL;
+ 	}
++}
++
++static void q6voice_path_destroy(struct q6voice_path *p)
++{
++	struct q6voice_path_runtime *runtime = p->runtime;
++
++	q6voice_path_release(p);
+ 
+ 	p->runtime = NULL;
+ 	kfree(runtime);
+@@ -809,6 +818,49 @@
+ }
+ EXPORT_SYMBOL_GPL(q6voice_set_tx_mute);
+ 
++bool q6voice_get_second_line(struct q6voice *v)
++{
++	return v->paths[Q6VOICE_PATH_VOICEMMODE1].type == Q6VOICE_PATH_VOICEMMODE2;
++}
++EXPORT_SYMBOL_GPL(q6voice_get_second_line);
++
++int q6voice_set_second_line(struct q6voice *v, bool second)
++{
++	struct q6voice_path *p = &v->paths[Q6VOICE_PATH_VOICEMMODE1];
++	enum q6voice_path_type type = second ? Q6VOICE_PATH_VOICEMMODE2 :
++					       Q6VOICE_PATH_VOICEMMODE1;
++	bool running;
++	int ret = 0;
++
++	mutex_lock(&p->lock);
++	if (p->type == type)
++		goto out;
++
++	/* the sound may have started before anyone knew whose call it is */
++	running = p->runtime && p->runtime->started == 3;
++	if (running)
++		q6voice_path_stop(p);
++	if (p->runtime)
++		q6voice_path_release(p);
++
++	p->type = type;
++
++	if (running) {
++		ret = q6voice_path_start(p);
++		if (ret) {
++			dev_err(v->dev, "failed to change the line: %d\n", ret);
++			q6voice_path_release(p);
++			q6mvm_wake(false);
++			p->runtime->started = 0;
++		}
++	}
++out:
++	mutex_unlock(&p->lock);
++
++	return ret;
++}
++EXPORT_SYMBOL_GPL(q6voice_set_second_line);
++
+ bool q6voice_get_incall(struct q6voice *v, enum q6voice_path_type path, bool music)
+ {
+ 	struct q6voice_path *p = &v->paths[path];
+--- a/sound/soc/qcom/qdsp6/q6voice-dai.c
++++ b/sound/soc/qcom/qdsp6/q6voice-dai.c
+@@ -314,6 +314,33 @@
+ 	return ret ? ret : 1;
+ }
+ 
++static int q6voice_get_line_switch(struct snd_kcontrol *kcontrol,
++				   struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
++
++	ucontrol->value.integer.value[0] =
++		q6voice_get_second_line(snd_soc_component_get_drvdata(c));
++
++	return 0;
++}
++
++static int q6voice_put_line_switch(struct snd_kcontrol *kcontrol,
++				   struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
++	struct q6voice *v = snd_soc_component_get_drvdata(c);
++	bool second = ucontrol->value.integer.value[0];
++	int ret;
++
++	if (q6voice_get_second_line(v) == second)
++		return 0;
++
++	ret = q6voice_set_second_line(v, second);
++
++	return ret ? ret : 1;
++}
++
+ static const char *const q6voice_cal_set_texts[] = { "None", "Handset", "Speaker" };
+ static SOC_ENUM_SINGLE_DECL(q6voice_mmode1_cal_enum, VOICEMMODE1, 0, q6voice_cal_set_texts);
+ 
+@@ -360,6 +387,8 @@
+ 		       q6voice_get_incall_switch, q6voice_put_incall_switch),
+ 	SOC_SINGLE_EXT("VoiceMMode1 In-call Music", VOICEMMODE1, 1, 1, 0,
+ 		       q6voice_get_incall_switch, q6voice_put_incall_switch),
++	SOC_SINGLE_EXT("VoiceMMode1 Second Line Switch", VOICEMMODE1, 0, 1, 0,
++		       q6voice_get_line_switch, q6voice_put_line_switch),
+ 	SOC_SINGLE_EXT("VoiceMMode1 TX Topology", VOICEMMODE1, 1, S32_MAX, 0,
+ 		       q6voice_get_topology_kctrl, q6voice_put_topology_kctrl),
+ 	SOC_SINGLE_EXT("VoiceMMode1 RX Topology", VOICEMMODE1, 0, S32_MAX, 0,
+--- a/sound/soc/qcom/qdsp6/q6voice.h
++++ b/sound/soc/qcom/qdsp6/q6voice.h
+@@ -38,5 +38,8 @@
+ int q6voice_set_incall(struct q6voice *v, enum q6voice_path_type path, bool music, bool on);
+ bool q6voice_get_tx_mute(struct q6voice *v, enum q6voice_path_type path);
+ int q6voice_set_tx_mute(struct q6voice *v, enum q6voice_path_type path, bool mute);
++/* VoiceMMode1's path carries the calls of the modem's second line instead of the first's */
++bool q6voice_get_second_line(struct q6voice *v);
++int q6voice_set_second_line(struct q6voice *v, bool second);
+ 
+ #endif /* _Q6_VOICE_H */

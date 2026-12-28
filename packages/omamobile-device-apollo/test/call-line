@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""bin/apollo-call-line on a bus of its own, with a pretend ModemManager of two
+lines and a pretend amixer: the sound goes to the line of the call that is up."""
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOL = os.path.join(HERE, "../bin/apollo-call-line")
+if "APOLLO_TEST_BUS" not in os.environ:
+	os.environ["APOLLO_TEST_BUS"] = "1"
+	os.execvp("dbus-run-session", ["dbus-run-session", "--", sys.executable, __file__])
+
+import dbus
+import dbus.mainloop.glib
+import dbus.service
+from gi.repository import GLib
+
+MM = "org.freedesktop.ModemManager1"
+dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+bus = dbus.SessionBus()
+name = dbus.service.BusName(MM, bus)
+devices = {1: "qcom-soc", 2: "qcom-soc-line-2"}
+
+
+class Call(dbus.service.Object):
+	def __init__(self, n, state):
+		self.state = state
+		super().__init__(bus, "/org/freedesktop/ModemManager1/Call/%d" % n)
+
+	@dbus.service.method(dbus.PROPERTIES_IFACE, in_signature="ss", out_signature="v")
+	def Get(self, _i, _p):
+		return dbus.Int32(self.state)
+
+	@dbus.service.signal(MM + ".Call", signature="iiu")
+	def StateChanged(self, old, new, why):
+		pass
+
+	def to(self, new):
+		old, self.state = self.state, new
+		self.StateChanged(old, new, 0)
+
+
+class Modem(dbus.service.Object):
+	def __init__(self, line):
+		self.line = line
+		super().__init__(bus, "/org/freedesktop/ModemManager1/Modem/%d" % line)
+
+	@dbus.service.method(dbus.PROPERTIES_IFACE, in_signature="ss", out_signature="v")
+	def Get(self, _i, _p):
+		return devices[self.line]
+
+	@dbus.service.signal(MM + ".Modem.Voice", signature="o")
+	def CallAdded(self, path):
+		pass
+
+	@dbus.service.signal(MM + ".Modem.Voice", signature="o")
+	def CallDeleted(self, path):
+		pass
+
+
+class Root(dbus.service.Object):
+	@dbus.service.method("org.freedesktop.DBus.ObjectManager", out_signature="a{oa{sa{sv}}}")
+	def GetManagedObjects(self):
+		ready.append(1)
+		return {"/org/freedesktop/ModemManager1/Modem/2": {MM + ".Modem.Voice": {
+			"Calls": dbus.Array([early.__dbus_object_path__], signature="o")}}}
+
+
+def spin(done, what, limit=5):
+	end = time.time() + limit
+	while not done():
+		if time.time() > end:
+			sys.exit("FAIL: " + what + ": " + repr(said()))
+		GLib.MainContext.default().iteration(False)
+		time.sleep(0.005)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+	log = os.path.join(tmp, "log")
+	open(log, "w").close()
+	with open(os.path.join(tmp, "amixer"), "w") as f:
+		f.write('#!/bin/sh\nfor last; do :; done\necho "$last" >>"%s"\n' % log)
+	os.chmod(f.name, 0o755)
+
+	def said():
+		return open(log).read().split()
+
+	ready = []
+	one, two, root = Modem(1), Modem(2), Root(bus, "/org/freedesktop/ModemManager1")
+	early = Call(1, 3)
+	tool = subprocess.Popen([sys.executable, TOOL], env=dict(os.environ, PATH=tmp + ":" + os.environ["PATH"]))
+	try:
+		spin(lambda: said() == ["on"], "a call that rings on SIM 2 already")
+		early.to(7)
+		two.CallDeleted(early.__dbus_object_path__)
+		a = Call(2, 1)
+		one.CallAdded(a.__dbus_object_path__)
+		spin(lambda: said() == ["on", "off"], "a call dialled on SIM 1")
+		a.to(4)
+		b = Call(3, 3)
+		two.CallAdded(b.__dbus_object_path__)
+		end = time.time() + 0.5
+		while time.time() < end:
+			GLib.MainContext.default().iteration(False)
+			time.sleep(0.005)
+		if said() != ["on", "off"]:
+			sys.exit("FAIL: a call that rings on SIM 2 took the sound of the one on SIM 1: %r" % said())
+		a.to(5)
+		b.to(4)
+		spin(lambda: said() == ["on", "off", "on"], "SIM 2's answered, SIM 1's held")
+		b.to(7)
+		spin(lambda: said() == ["on", "off", "on", "off"], "back to SIM 1's")
+	finally:
+		tool.terminate()
+		tool.wait()
+print("ok call-line")

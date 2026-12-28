@@ -6,10 +6,11 @@
 # (github.com/Clap404/pmos-xiaomi-apollo): accept ModemManager's QRTR modem
 # on any node (an external SDX55M is qrtr3, not qrtr0). Ours (0002) tries a
 # failed connection again: the modem doesn't, and no call came in after it.
+# 0003 keeps it off the second line of two SIMs.
 
 pkgname=81voltd
 pkgver=1.2.0
-pkgrel=2
+pkgrel=3
 pkgdesc="Server-side implementation of the IMS Data service on QMI/QRTR (VoLTE)"
 arch=(aarch64)
 url="https://gitlab.postmarketos.org/modem/81voltd"
@@ -18,15 +19,18 @@ depends=(glib2 glibc libmm-glib libqmi qrtr)
 makedepends=(meson)
 source=("81voltd-v$pkgver.tar.gz::https://gitlab.postmarketos.org/modem/81voltd/-/archive/v$pkgver/81voltd-v$pkgver.tar.gz"
         0001-accept-any-qrtr-node.patch
-        0002-try-a-failed-connection-again.patch)
+        0002-try-a-failed-connection-again.patch
+        0003-only-the-first-line.patch)
 sha256sums=('bb0e9774463fb4964067bf70f10cc316afc1c8ed163ff7969b3fd3ae3dc2e937'
             '6f5264908d49da3fb190f89130aeeab8676f10dcbda5e869bff0131ef567a748'
-            '2ef0987bde1485bc57b4f8b3956f13563a4e02cee4d08fcfab60d1ea35c2e057')
+            '2ef0987bde1485bc57b4f8b3956f13563a4e02cee4d08fcfab60d1ea35c2e057'
+            '0f58078626d497c2c1dade6d138a8fe82837d3753618ca29019a3b43edc6c008')
 
 prepare() {
   cd 81voltd-v$pkgver
   patch -p1 --fuzz=0 < "$srcdir/0001-accept-any-qrtr-node.patch"
   patch -p1 --fuzz=0 < "$srcdir/0002-try-a-failed-connection-again.patch"
+  patch -p1 --fuzz=0 < "$srcdir/0003-only-the-first-line.patch"
 }
 
 build() {

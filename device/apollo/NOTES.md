@@ -1348,17 +1348,38 @@ muted sets the level again: it is silenced again at once, tried without a call.
 
 ## Two SIMs (2026-12-28)
 
-The phone has two slots. The modem has run with the Three UK SIM in the first;
-the owner reports that the second works too. Both at once isn't there yet:
-ModemManager 1.24 lists the slots and runs one SIM (multi-SIM, single standby).
-Android has both on standby on this phone, so the modem can. Steps:
+The phone has two slots, and Android has both SIMs on standby. The modem does
+too: asked over QMI with one SIM in, it reports both slots active (slot N is
+logical slot N), an IMEI for each and two lines, "Dual SIM Dual Standby". What
+was missing is on the phone's side, as ModemManager 1.24 runs one SIM. **Built,
+not yet tried with two SIMs in.**
 
-1. Choose the slot in Settings (`Modem.SetPrimarySimSlot`). Built on 2026-12-28
-   (Settings, SIM cards); it lists both slots on the phone, the switch itself
-   waits for a card.
-2. Both on standby: a provisioning session for each SIM, and QMI clients bound
-   to each subscription for registration, texts and calls; IMS (VoLTE) and data
-   per SIM; Phone and Messages that say which one. Needs a second SIM to test.
+- **A line is a binding.** A QMI client talks about line 1 until it is bound to
+  line 2. NAS (0x45), VOICE (0x44) and WMS (0x4C) take TLV 0x01 as one byte, 0
+  or 1; DMS (0x54) and WDS (0xAF) take a u32, 1 or 2. Read off this modem: each
+  of the first three refuses a 2, and bound to line 2 they report no service
+  while line 1 is on the network.
+- **Which card gets which line** is decided by the provisioning sessions, not by
+  the slot: the primary GW session is line 1. `msm-modem-uim-selection` (0002)
+  starts one for each card. `SIM_SLOT` in `/etc/omamobile/sim.conf` names the
+  slot whose card gets line 1, so either SIM can be the one with mobile data.
+- **ModemManager** (0008) shows line 2 as a second modem, `qcom-soc-line-2` on
+  the port `qrtr3-line2`: calls and texts, no data port. It is only there while
+  the second session is. NetworkManager leaves it alone, `81voltd` (0003) and
+  the scripts here use line 1 (`mmcli -m qcom-soc`, never `any`).
+- **omatel** (0002) follows both: both ring, notifications and the call card say
+  which SIM, and answers go out on the SIM the conversation is on.
+- **Settings, SIM cards** chooses the SIM with mobile data
+  (`omamobile-sim-main@N.service`; the modem's service starts anew, refused
+  during a call) and the one for new calls and texts.
+- **Call sound.** The vendor names the voice sessions of line 1 "11C05000" and
+  those of line 2 "11DC5000". Kernel patch 0069 adds `VoiceMMode1 Second Line
+  Switch`, and `apollo-call-line` sets it from the line the call is on. That this
+  modem uses the second name for line 2 is taken from the vendor's kernel; only
+  a call on line 2 can show it.
+- **Not there:** VoLTE on line 2. `81voltd` serves one line, so a call on the
+  second SIM has to use 2G or 3G, and on a network with neither it may not work.
+  Picture messages use line 1.
 
 ## Camera start-up and the way up (2026-12-24)
 

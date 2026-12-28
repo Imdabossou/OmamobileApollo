@@ -112,7 +112,8 @@ def main(argv):
             return None, None
         for path in sorted(objects):
             ifaces = objects[path]
-            if MODEM in ifaces:
+            # a dual SIM modem's second line has calls and texts only: not this one
+            if MODEM in ifaces and not str(ifaces[MODEM].get("Device", "")).endswith("-line-2"):
                 return dict(ifaces[MODEM]), dict(ifaces.get(MODEM3GPP, {}))
         return None, None
 

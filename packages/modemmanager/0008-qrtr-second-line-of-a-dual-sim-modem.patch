@@ -1,0 +1,1045 @@
+From: Imdabossou
+Subject: [PATCH] qrtr: the second line of a dual SIM modem
+
+A Qualcomm modem in Dual SIM Dual Standby has two lines behind one QRTR
+node. Give the second one its own modem object: a second port on the node,
+whose NAS, VOICE, WMS, DMS and WDS clients are bound to line 2, and whose
+SIM is the one of the secondary GW provisioning session. It is only there
+while that session is; whoever starts the first session has to start it too.
+The second line has no data port: calls and messages only.
+
+The clients of the first line are bound as well, or they may report on both
+lines; a modem that refuses has one line, and nothing changes. Two active
+slots no longer make the last one the primary slot, and PINs go to the slot
+the card is in.
+
+diff --git a/src/kerneldevice/mm-kernel-device-qrtr.c b/src/kerneldevice/mm-kernel-device-qrtr.c
+index 1abfebb..2f08e74 100644
+--- a/src/kerneldevice/mm-kernel-device-qrtr.c
++++ b/src/kerneldevice/mm-kernel-device-qrtr.c
+@@ -36,13 +36,17 @@ struct _MMKernelDeviceQrtrPrivate {
+     QrtrNode *node;
+     gchar    *name;
+     gchar    *physdev_uid;
++    guint     line;
+ };
+ 
+ /*****************************************************************************/
+ 
+ gchar *
+-mm_kernel_device_qrtr_helper_build_name (guint32 node_id)
++mm_kernel_device_qrtr_helper_build_name (guint32 node_id,
++                                         guint   line)
+ {
++    if (line > 0)
++        return g_strdup_printf ("qrtr%u-line%u", node_id, line + 1);
+     return g_strdup_printf ("qrtr%u", node_id);
+ }
+ 
+@@ -54,6 +58,12 @@ mm_kernel_device_qrtr_get_node (MMKernelDeviceQrtr *self)
+     return g_object_ref (self->priv->node);
+ }
+ 
++guint
++mm_kernel_device_qrtr_get_line (MMKernelDeviceQrtr *self)
++{
++    return self->priv->line;
++}
++
+ /*****************************************************************************/
+ 
+ static gboolean
+@@ -66,7 +76,8 @@ kernel_device_cmp (MMKernelDevice *_a,
+     a = MM_KERNEL_DEVICE_QRTR (_a);
+     b = MM_KERNEL_DEVICE_QRTR (_b);
+ 
+-    return qrtr_node_get_id (a->priv->node) == qrtr_node_get_id (b->priv->node);
++    return (qrtr_node_get_id (a->priv->node) == qrtr_node_get_id (b->priv->node) &&
++            a->priv->line == b->priv->line);
+ }
+ 
+ static gboolean
+@@ -104,7 +115,7 @@ kernel_device_get_name (MMKernelDevice *_self)
+ 
+     self = MM_KERNEL_DEVICE_QRTR (_self);
+     if (!self->priv->name)
+-        self->priv->name = mm_kernel_device_qrtr_helper_build_name (qrtr_node_get_id (self->priv->node));
++        self->priv->name = mm_kernel_device_qrtr_helper_build_name (qrtr_node_get_id (self->priv->node), self->priv->line);
+ 
+     return self->priv->name;
+ }
+@@ -112,7 +123,9 @@ kernel_device_get_name (MMKernelDevice *_self)
+ static const gchar *
+ kernel_device_get_physdev_uid (MMKernelDevice *_self)
+ {
+-    return MM_KERNEL_DEVICE_QRTR_PHYSDEV_UID;
++    return (MM_KERNEL_DEVICE_QRTR (_self)->priv->line > 0 ?
++            MM_KERNEL_DEVICE_QRTR_PHYSDEV_UID_LINE_2 :
++            MM_KERNEL_DEVICE_QRTR_PHYSDEV_UID);
+ }
+ 
+ static const gchar *
+@@ -123,13 +136,15 @@ kernel_device_get_subsystem (MMKernelDevice *_self)
+ /*****************************************************************************/
+ 
+ MMKernelDevice *
+-mm_kernel_device_qrtr_new (QrtrNode *qrtr_node)
++mm_kernel_device_qrtr_new (QrtrNode *qrtr_node,
++                           guint     line)
+ {
+     MMKernelDevice *self;
+ 
+     self = MM_KERNEL_DEVICE (g_object_new (MM_TYPE_KERNEL_DEVICE_QRTR,
+                                            "qrtr-node", qrtr_node,
+                                            NULL));
++    MM_KERNEL_DEVICE_QRTR (self)->priv->line = line;
+     return self;
+ }
+ 
+diff --git a/src/kerneldevice/mm-kernel-device-qrtr.h b/src/kerneldevice/mm-kernel-device-qrtr.h
+index f0c5bbc..a95a556 100644
+--- a/src/kerneldevice/mm-kernel-device-qrtr.h
++++ b/src/kerneldevice/mm-kernel-device-qrtr.h
+@@ -37,8 +37,15 @@
+  * Qualcomm SoCs we use the same plugin name as common string. */
+ #define MM_KERNEL_DEVICE_QRTR_PHYSDEV_UID "qcom-soc"
+ 
+-/* Helper to create a unique device name from the QRTR node id */
+-gchar *mm_kernel_device_qrtr_helper_build_name (guint32 node_id);
++/* A modem with two SIMs in service at once (Dual SIM Dual Standby) has two
++ * lines behind the same QRTR node. Each one is its own modem object, and so
++ * the second one needs its own UID. */
++#define MM_KERNEL_DEVICE_QRTR_PHYSDEV_UID_LINE_2 "qcom-soc-line-2"
++
++/* Helper to create a unique device name from the QRTR node id and the line
++ * (0 for the first one, 1 for the second one) */
++gchar *mm_kernel_device_qrtr_helper_build_name (guint32 node_id,
++                                                guint   line);
+ 
+ #define MM_TYPE_KERNEL_DEVICE_QRTR            (mm_kernel_device_qrtr_get_type ())
+ #define MM_KERNEL_DEVICE_QRTR(obj)            (G_TYPE_CHECK_INSTANCE_CAST ((obj), MM_TYPE_KERNEL_DEVICE_QRTR, MMKernelDeviceQrtr))
+@@ -61,8 +68,10 @@ struct _MMKernelDeviceQrtrClass {
+ };
+ 
+ QrtrNode       *mm_kernel_device_qrtr_get_node   (MMKernelDeviceQrtr *self);
++guint           mm_kernel_device_qrtr_get_line   (MMKernelDeviceQrtr *self);
+ 
+ GType           mm_kernel_device_qrtr_get_type (void);
+-MMKernelDevice *mm_kernel_device_qrtr_new      (QrtrNode *qrtr_node);
++MMKernelDevice *mm_kernel_device_qrtr_new      (QrtrNode *qrtr_node,
++                                                guint     line);
+ 
+ #endif /* MM_KERNEL_DEVICE_QRTR_H */
+diff --git a/src/mm-base-manager.c b/src/mm-base-manager.c
+index 84c450e..fdb3a0b 100644
+--- a/src/mm-base-manager.c
++++ b/src/mm-base-manager.c
+@@ -612,24 +612,33 @@ handle_qrtr_device_added (MMBaseManager    *self,
+                           guint             node_id,
+                           MMQrtrBusWatcher *bus_watcher)
+ {
+-    g_autoptr(MMKernelDevice)  kernel_device = NULL;
+-    QrtrNode                  *node;
++    QrtrNode *node;
++    guint     line;
+ 
+     node = mm_qrtr_bus_watcher_peek_node (bus_watcher, node_id);
+ 
+-    kernel_device = mm_kernel_device_qrtr_new (node);
++    /* The second line is always tried; probing it fails right away unless the
++     * modem has a second SIM in service. */
++    for (line = 0; line < 2; line++) {
++        g_autoptr(MMKernelDevice) kernel_device = NULL;
+ 
+-    device_added (self, kernel_device, TRUE, FALSE);
++        kernel_device = mm_kernel_device_qrtr_new (node, line);
++        device_added (self, kernel_device, TRUE, FALSE);
++    }
+ }
+ 
+ static void
+ handle_qrtr_device_removed (MMBaseManager    *self,
+                             guint             node_id)
+ {
+-    g_autofree gchar *qrtr_device_name = NULL;
++    guint line;
+ 
+-    qrtr_device_name = mm_kernel_device_qrtr_helper_build_name (node_id);
+-    device_removed (self, MM_KERNEL_DEVICE_QRTR_SUBSYSTEM, qrtr_device_name);
++    for (line = 0; line < 2; line++) {
++        g_autofree gchar *qrtr_device_name = NULL;
++
++        qrtr_device_name = mm_kernel_device_qrtr_helper_build_name (node_id, line);
++        device_removed (self, MM_KERNEL_DEVICE_QRTR_SUBSYSTEM, qrtr_device_name);
++    }
+ }
+ #endif
+ 
+diff --git a/src/mm-base-modem.c b/src/mm-base-modem.c
+index 668c864..d445c07 100644
+--- a/src/mm-base-modem.c
++++ b/src/mm-base-modem.c
+@@ -297,7 +297,10 @@ base_modem_create_qrtr_port (MMBaseModem    *self,
+ 
+         g_assert (MM_IS_KERNEL_DEVICE_QRTR (kernel_device));
+         node = mm_kernel_device_qrtr_get_node (MM_KERNEL_DEVICE_QRTR (kernel_device));
+-        return MM_PORT (mm_port_qmi_new_from_node (name, node));
++        return MM_PORT (mm_port_qmi_new_from_node (
++                            name,
++                            node,
++                            mm_kernel_device_qrtr_get_line (MM_KERNEL_DEVICE_QRTR (kernel_device))));
+     }
+     return NULL;
+ }
+@@ -1638,8 +1641,9 @@ mm_base_modem_organize_ports (MMBaseModem *self,
+         secondary = backup_primary ? backup_primary : backup_secondary;
+ 
+ #if defined WITH_QMI
+-    /* On QMI-based modems, we need to have at least a net port */
+-    if (qmi && !data_net) {
++    /* On QMI-based modems, we need to have at least a net port. The second line
++     * of a dual SIM modem has none: calls and messages only. */
++    if (qmi && !data_net && !mm_port_qmi_get_line (MM_PORT_QMI (qmi->data))) {
+         g_set_error_literal (error,
+                              MM_CORE_ERROR,
+                              MM_CORE_ERROR_FAILED,
+@@ -1742,7 +1746,11 @@ mm_base_modem_organize_ports (MMBaseModem *self,
+ 
+     /* Fail if we haven't added any single data port; this is probably a plugin
+      * misconfiguration */
+-    if (!self->priv->data) {
++    if (!self->priv->data
++#if defined WITH_QMI
++        && !(qmi && mm_port_qmi_get_line (MM_PORT_QMI (qmi->data)))
++#endif
++        ) {
+         g_set_error_literal (error, MM_CORE_ERROR, MM_CORE_ERROR_FAILED,
+                              "Failed to find a data port in the modem");
+         return FALSE;
+@@ -1750,12 +1758,14 @@ mm_base_modem_organize_ports (MMBaseModem *self,
+ 
+ #if defined WITH_QMI
+     if (qmi) {
+-        /* The first item in the data list must be a net port, because
+-         * QMI modems only expect net ports */
+-        g_assert (MM_IS_PORT_NET (self->priv->data->data));
+-        /* let the MMPortQmi know which net driver is being used, taken
+-         * from the first item in the net port list */
+-        g_list_foreach (qmi, (GFunc)mm_port_qmi_set_net_details, (gpointer) MM_PORT (self->priv->data->data));
++        if (self->priv->data) {
++            /* The first item in the data list must be a net port, because
++             * QMI modems only expect net ports */
++            g_assert (MM_IS_PORT_NET (self->priv->data->data));
++            /* let the MMPortQmi know which net driver is being used, taken
++             * from the first item in the net port list */
++            g_list_foreach (qmi, (GFunc)mm_port_qmi_set_net_details, (gpointer) MM_PORT (self->priv->data->data));
++        }
+ 
+         g_list_foreach (qmi, (GFunc)g_object_ref, NULL);
+         self->priv->qmi = g_steal_pointer (&qmi);
+diff --git a/src/mm-broadband-modem-qmi.c b/src/mm-broadband-modem-qmi.c
+index 7ce39d5..0c0682d 100644
+--- a/src/mm-broadband-modem-qmi.c
++++ b/src/mm-broadband-modem-qmi.c
+@@ -903,6 +903,7 @@ unlock_required_uim_get_card_status_ready (QmiClientUim *client,
+ 
+     if (!mm_qmi_uim_get_card_status_output_parse (self,
+                                                   output,
++                                                  mm_shared_qmi_get_line (MM_SHARED_QMI (self)),
+                                                   &lock,
+                                                   NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+                                                   &error)) {
+@@ -1163,6 +1164,7 @@ unlock_retries_uim_get_card_status_ready (QmiClientUim *client,
+ 
+     if (!mm_qmi_uim_get_card_status_output_parse (self,
+                                                   output,
++                                                  mm_shared_qmi_get_line (MM_SHARED_QMI (self)),
+                                                   &lock,
+                                                   NULL, &pin1_retries, &puk1_retries,
+                                                   NULL, &pin2_retries, &puk2_retries,
+@@ -2811,6 +2813,7 @@ get_sim_lock_status_via_get_card_status_ready (QmiClientUim *client,
+ 
+     if (!mm_qmi_uim_get_card_status_output_parse (self,
+                                                   output,
++                                                  mm_shared_qmi_get_line (MM_SHARED_QMI (self)),
+                                                   &lock,
+                                                   &pin1_state, NULL, NULL, &pin2_state, NULL, NULL, NULL,
+                                                   &error)) {
+@@ -13864,8 +13867,9 @@ initialization_open_port (GTask *task)
+ 
+     ctx = g_task_get_task_data (task);
+ 
++    /* The second line of a dual SIM modem has no data port to set up */
+     mm_port_qmi_open (ctx->qmi,
+-                      TRUE,
++                      mm_port_qmi_get_line (ctx->qmi) == 0,
+                       NULL,
+                       (GAsyncReadyCallback)qmi_port_open_ready,
+                       task);
+diff --git a/src/mm-modem-helpers-qmi.c b/src/mm-modem-helpers-qmi.c
+index 7a87454..7de6f33 100644
+--- a/src/mm-modem-helpers-qmi.c
++++ b/src/mm-modem-helpers-qmi.c
+@@ -2867,6 +2867,7 @@ mm_firmware_unique_id_to_qmi_unique_id (const gchar  *unique_id,
+ gboolean
+ mm_qmi_uim_get_card_status_output_parse (gpointer                           log_object,
+                                          QmiMessageUimGetCardStatusOutput  *output,
++                                         guint                              line,
+                                          MMModemLock                       *o_lock,
+                                          QmiUimPinState                    *o_pin1_state,
+                                          guint                             *o_pin1_retries,
+@@ -2887,13 +2888,13 @@ mm_qmi_uim_get_card_status_output_parse (gpointer                           log_
+ 
+     /* This command supports MULTIPLE cards with MULTIPLE applications each. For our
+      * purposes, we're going to consider as the SIM to use the one identified as
+-     * 'primary GW' exclusively. We don't really support Dual Sim Dual Standby yet. */
++     * 'primary GW', or 'secondary GW' for the second line of a dual SIM modem. */
+ 
+     qmi_message_uim_get_card_status_output_get_card_status (
+         output,
+-        &index_gw_primary,
++        line == 0 ? &index_gw_primary : NULL,
+         NULL, /* index_1x_primary */
+-        NULL, /* index_gw_secondary */
++        line == 0 ? NULL : &index_gw_primary, /* index_gw_secondary */
+         NULL, /* index_1x_secondary */
+         &cards,
+         NULL);
+diff --git a/src/mm-modem-helpers-qmi.h b/src/mm-modem-helpers-qmi.h
+index 75fdd5f..740f977 100644
+--- a/src/mm-modem-helpers-qmi.h
++++ b/src/mm-modem-helpers-qmi.h
+@@ -234,6 +234,7 @@ GArray *mm_firmware_unique_id_to_qmi_unique_id (const gchar  *unique_id,
+ 
+ gboolean mm_qmi_uim_get_card_status_output_parse (gpointer                           log_object,
+                                                   QmiMessageUimGetCardStatusOutput  *output,
++                                                  guint                              line,
+                                                   MMModemLock                       *o_lock,
+                                                   QmiUimPinState                    *o_pin1_state,
+                                                   guint                             *o_pin1_retries,
+diff --git a/src/mm-port-probe.c b/src/mm-port-probe.c
+index c01cbdd..2ef4943 100644
+--- a/src/mm-port-probe.c
++++ b/src/mm-port-probe.c
+@@ -671,6 +671,27 @@ qmi_port_close_ready (MMPortQmi    *qmi_port,
+     probe_step_next (self);
+ }
+ 
++static void
++port_qmi_check_line_ready (MMPortQmi    *port_qmi,
++                           GAsyncResult *res,
++                           MMPortProbe  *self)
++{
++    g_autoptr(GError) error = NULL;
++    gboolean          in_service;
++
++    g_assert (self->priv->task);
++
++    in_service = mm_port_qmi_check_line_finish (port_qmi, res, &error);
++    if (!in_service)
++        mm_obj_dbg (self, "line not in use: %s", error->message);
++
++    mm_port_probe_set_result_qmi (self, in_service);
++
++    mm_port_qmi_close (port_qmi,
++                       (GAsyncReadyCallback) qmi_port_close_ready,
++                       self);
++}
++
+ static void
+ port_qmi_open_ready (MMPortQmi    *port_qmi,
+                      GAsyncResult *res,
+@@ -690,6 +711,14 @@ port_qmi_open_ready (MMPortQmi    *port_qmi,
+         g_clear_error (&error);
+     }
+ 
++    if (is_qmi && mm_port_qmi_get_line (port_qmi) > 0) {
++        mm_port_qmi_check_line (port_qmi,
++                                g_task_get_cancellable (self->priv->task),
++                                (GAsyncReadyCallback) port_qmi_check_line_ready,
++                                self);
++        return;
++    }
++
+     /* Set probing result */
+     mm_port_probe_set_result_qmi (self, is_qmi);
+ 
+@@ -720,7 +749,9 @@ wdm_probe_qmi (MMPortProbe *self)
+         node = mm_kernel_device_qrtr_get_node (MM_KERNEL_DEVICE_QRTR (self->priv->port));
+ 
+         /* Will set MM_PORT_SUBSYS_QRTR when creating the mm-port */
+-        ctx->port_qmi = mm_port_qmi_new_from_node (mm_kernel_device_get_name (self->priv->port), node);
++        ctx->port_qmi = mm_port_qmi_new_from_node (mm_kernel_device_get_name (self->priv->port),
++                                                   node,
++                                                   mm_kernel_device_qrtr_get_line (MM_KERNEL_DEVICE_QRTR (self->priv->port)));
+     } else
+ #endif /* WITH_QRTR */
+     {
+diff --git a/src/mm-port-qmi.c b/src/mm-port-qmi.c
+index 80bde14..017b1dc 100644
+--- a/src/mm-port-qmi.c
++++ b/src/mm-port-qmi.c
+@@ -54,6 +54,8 @@ typedef struct {
+ } ServiceInfo;
+ 
+ struct _MMPortQmiPrivate {
++    /* line of a dual SIM modem, 0 or 1 */
++    guint      line;
+     gboolean   in_progress;
+     QmiDevice *qmi_device;
+     GList     *services;
+@@ -267,6 +269,26 @@ mm_port_qmi_release_client (MMPortQmi     *self,
+ 
+ /*****************************************************************************/
+ 
++/* In a dual SIM modem, each client talks to the line it was bound to. libqmi
++ * knows the request of the WDS service only, and in all of them it is one TLV
++ * with the number of the line, so it's written by hand here. */
++
++typedef struct {
++    QmiService service;
++    guint16    message;
++    gboolean   is_guint32; /* otherwise guint8 */
++    guint8     first_line; /* number the service gives to the first line */
++    gboolean   first_too;  /* reports about both lines unless it's bound */
++} BindLine;
++
++static const BindLine bind_line[] = {
++    { QMI_SERVICE_NAS,   0x0045, FALSE, 0, TRUE  },
++    { QMI_SERVICE_VOICE, 0x0044, FALSE, 0, TRUE  },
++    { QMI_SERVICE_WMS,   0x004C, FALSE, 0, TRUE  },
++    { QMI_SERVICE_DMS,   0x0054, TRUE,  1, FALSE },
++    { QMI_SERVICE_WDS,   0x00AF, TRUE,  1, FALSE },
++};
++
+ typedef struct {
+     ServiceInfo *info;
+ } AllocateClientContext;
+@@ -289,16 +311,139 @@ mm_port_qmi_allocate_client_finish (MMPortQmi *self,
+     return g_task_propagate_boolean (G_TASK (res), error);
+ }
+ 
++static void
++allocate_client_complete (GTask *task)
++{
++    MMPortQmi *self;
++    AllocateClientContext *ctx;
++
++    self = g_task_get_source_object (task);
++    ctx = g_task_get_task_data (task);
++
++    /* Move the service info to our internal list */
++    self->priv->services = g_list_prepend (self->priv->services, ctx->info);
++    ctx->info = NULL;
++    g_task_return_boolean (task, TRUE);
++    g_object_unref (task);
++}
++
++static gboolean
++bind_line_response_check (QmiMessage  *response,
++                          GError     **error)
++{
++    gsize   init_offset;
++    gsize   offset = 0;
++    guint16 status;
++    guint16 code;
++
++    init_offset = qmi_message_tlv_read_init (response, 0x02, NULL, error);
++    if (!init_offset ||
++        !qmi_message_tlv_read_guint16 (response, init_offset, &offset, QMI_ENDIAN_LITTLE, &status, error) ||
++        !qmi_message_tlv_read_guint16 (response, init_offset, &offset, QMI_ENDIAN_LITTLE, &code, error))
++        return FALSE;
++
++    if (status != 0) {
++        g_set_error (error, QMI_PROTOCOL_ERROR, code, "QMI protocol error (%u)", code);
++        return FALSE;
++    }
++    return TRUE;
++}
++
++static void
++bind_line_ready (QmiDevice    *qmi_device,
++                 GAsyncResult *res,
++                 GTask        *task)
++{
++    MMPortQmi             *self;
++    AllocateClientContext *ctx;
++    g_autoptr(QmiMessage)  response = NULL;
++    GError                *error = NULL;
++
++    self = g_task_get_source_object (task);
++    ctx = g_task_get_task_data (task);
++
++    response = qmi_device_command_full_finish (qmi_device, res, &error);
++    if (response && bind_line_response_check (response, &error)) {
++        mm_obj_dbg (self, "client for service '%s' bound to line %u",
++                    qmi_service_get_string (ctx->info->service), self->priv->line + 1);
++    } else if (self->priv->line == 0) {
++        /* A modem with one line */
++        mm_obj_dbg (self, "client for service '%s' not bound to a line: %s",
++                    qmi_service_get_string (ctx->info->service), error->message);
++        g_clear_error (&error);
++    } else {
++        /* Never go on: it would do everything on the first line */
++        g_prefix_error (&error, "Couldn't bind client for service '%s' to line %u: ",
++                        qmi_service_get_string (ctx->info->service), self->priv->line + 1);
++        qmi_device_release_client (qmi_device,
++                                   ctx->info->client,
++                                   QMI_DEVICE_RELEASE_CLIENT_FLAGS_RELEASE_CID,
++                                   3, NULL, NULL, NULL);
++        g_clear_object (&ctx->info->client);
++        g_task_return_error (task, error);
++        g_object_unref (task);
++        return;
++    }
++
++    allocate_client_complete (task);
++}
++
++/* Returns FALSE if there is nothing to bind */
++static gboolean
++allocate_client_bind_line (QmiDevice *qmi_device,
++                           GTask     *task)
++{
++    MMPortQmi             *self;
++    AllocateClientContext *ctx;
++    g_autoptr(QmiMessage)  message = NULL;
++    const BindLine        *bind = NULL;
++    gsize                  offset;
++    guint                  value;
++    guint                  i;
++
++    self = g_task_get_source_object (task);
++    ctx = g_task_get_task_data (task);
++
++    if (mm_port_get_subsys (MM_PORT (self)) != MM_PORT_SUBSYS_QRTR)
++        return FALSE;
++
++    for (i = 0; !bind && i < G_N_ELEMENTS (bind_line); i++) {
++        if (bind_line[i].service == ctx->info->service)
++            bind = &bind_line[i];
++    }
++    if (!bind || (self->priv->line == 0 && !bind->first_too))
++        return FALSE;
++
++    value = bind->first_line + self->priv->line;
++    message = qmi_message_new (bind->service,
++                               qmi_client_get_cid (ctx->info->client),
++                               qmi_client_get_next_transaction_id (ctx->info->client),
++                               bind->message);
++    offset = qmi_message_tlv_write_init (message, 0x01, NULL);
++    if (bind->is_guint32)
++        qmi_message_tlv_write_guint32 (message, QMI_ENDIAN_LITTLE, value, NULL);
++    else
++        qmi_message_tlv_write_guint8 (message, (guint8) value, NULL);
++    qmi_message_tlv_write_complete (message, offset, NULL);
++
++    qmi_device_command_full (qmi_device,
++                             message,
++                             NULL,
++                             10,
++                             g_task_get_cancellable (task),
++                             (GAsyncReadyCallback) bind_line_ready,
++                             task);
++    return TRUE;
++}
++
+ static void
+ allocate_client_ready (QmiDevice *qmi_device,
+                        GAsyncResult *res,
+                        GTask *task)
+ {
+-    MMPortQmi *self;
+     AllocateClientContext *ctx;
+     GError *error = NULL;
+ 
+-    self = g_task_get_source_object (task);
+     ctx = g_task_get_task_data (task);
+     ctx->info->client = qmi_device_allocate_client_finish (qmi_device, res, &error);
+     if (!ctx->info->client) {
+@@ -306,14 +451,12 @@ allocate_client_ready (QmiDevice *qmi_device,
+                         "Couldn't create client for service '%s': ",
+                         qmi_service_get_string (ctx->info->service));
+         g_task_return_error (task, error);
+-    } else {
+-        /* Move the service info to our internal list */
+-        self->priv->services = g_list_prepend (self->priv->services, ctx->info);
+-        ctx->info = NULL;
+-        g_task_return_boolean (task, TRUE);
++        g_object_unref (task);
++        return;
+     }
+ 
+-    g_object_unref (task);
++    if (!allocate_client_bind_line (qmi_device, task))
++        allocate_client_complete (task);
+ }
+ 
+ void
+@@ -361,6 +504,91 @@ mm_port_qmi_allocate_client (MMPortQmi           *self,
+ 
+ /*****************************************************************************/
+ 
++guint
++mm_port_qmi_get_line (MMPortQmi *self)
++{
++    return self->priv->line;
++}
++
++gboolean
++mm_port_qmi_check_line_finish (MMPortQmi     *self,
++                               GAsyncResult  *res,
++                               GError       **error)
++{
++    return g_task_propagate_boolean (G_TASK (res), error);
++}
++
++static void
++check_line_card_status_ready (QmiClientUim *client,
++                              GAsyncResult *res,
++                              GTask        *task)
++{
++    g_autoptr(QmiMessageUimGetCardStatusOutput)  output = NULL;
++    GError                                      *error = NULL;
++    guint16                                      index_gw_secondary = 0xFFFF;
++
++    output = qmi_client_uim_get_card_status_finish (client, res, &error);
++    if (!output ||
++        !qmi_message_uim_get_card_status_output_get_result (output, &error) ||
++        !qmi_message_uim_get_card_status_output_get_card_status (
++            output, NULL, NULL, &index_gw_secondary, NULL, NULL, &error))
++        g_task_return_error (task, error);
++    else if ((index_gw_secondary >> 8) == 0xFF || (index_gw_secondary & 0xFF) == 0xFF)
++        g_task_return_new_error (task, MM_CORE_ERROR, MM_CORE_ERROR_NOT_FOUND,
++                                 "No second SIM in service");
++    else
++        g_task_return_boolean (task, TRUE);
++    g_object_unref (task);
++}
++
++static void
++check_line_client_ready (MMPortQmi    *self,
++                         GAsyncResult *res,
++                         GTask        *task)
++{
++    GError *error = NULL;
++
++    if (!mm_port_qmi_allocate_client_finish (self, res, &error)) {
++        g_task_return_error (task, error);
++        g_object_unref (task);
++        return;
++    }
++
++    qmi_client_uim_get_card_status (
++        QMI_CLIENT_UIM (mm_port_qmi_peek_client (self, QMI_SERVICE_UIM, MM_PORT_QMI_FLAG_DEFAULT)),
++        NULL,
++        10,
++        g_task_get_cancellable (task),
++        (GAsyncReadyCallback) check_line_card_status_ready,
++        task);
++}
++
++void
++mm_port_qmi_check_line (MMPortQmi           *self,
++                        GCancellable        *cancellable,
++                        GAsyncReadyCallback  callback,
++                        gpointer             user_data)
++{
++    GTask *task;
++
++    task = g_task_new (self, cancellable, callback, user_data);
++
++    if (self->priv->line == 0) {
++        g_task_return_boolean (task, TRUE);
++        g_object_unref (task);
++        return;
++    }
++
++    mm_port_qmi_allocate_client (self,
++                                 QMI_SERVICE_UIM,
++                                 MM_PORT_QMI_FLAG_DEFAULT,
++                                 cancellable,
++                                 (GAsyncReadyCallback) check_line_client_ready,
++                                 task);
++}
++
++/*****************************************************************************/
++
+ typedef struct {
+     gchar    *link_name;
+     guint     mux_id;
+@@ -2849,14 +3077,19 @@ mm_port_qmi_new (const gchar  *name,
+ #if defined WITH_QRTR
+ MMPortQmi *
+ mm_port_qmi_new_from_node (const gchar *name,
+-                           QrtrNode    *node)
++                           QrtrNode    *node,
++                           guint        line)
+ {
+-    return MM_PORT_QMI (g_object_new (MM_TYPE_PORT_QMI,
++    MMPortQmi *self;
++
++    self = MM_PORT_QMI (g_object_new (MM_TYPE_PORT_QMI,
+                                       "node", node,
+                                       MM_PORT_DEVICE, name,
+                                       MM_PORT_SUBSYS, MM_PORT_SUBSYS_QRTR,
+                                       MM_PORT_TYPE, MM_PORT_TYPE_QMI,
+                                       NULL));
++    self->priv->line = line;
++    return self;
+ }
+ #endif
+ 
+diff --git a/src/mm-port-qmi.h b/src/mm-port-qmi.h
+index 148067f..ab2af72 100644
+--- a/src/mm-port-qmi.h
++++ b/src/mm-port-qmi.h
+@@ -70,8 +70,22 @@ MMPortQmi *mm_port_qmi_new          (const gchar          *name,
+                                      MMPortSubsys          subsys);
+ #if defined WITH_QRTR
+ MMPortQmi *mm_port_qmi_new_from_node (const gchar *name,
+-                                      QrtrNode    *node);
++                                      QrtrNode    *node,
++                                      guint        line);
+ #endif
++
++/* The line of a dual SIM modem that this port talks to: 0 for the first one
++ * (and in every other modem), 1 for the second one. */
++guint      mm_port_qmi_get_line     (MMPortQmi *self);
++
++/* Fails if the line this port talks to has no SIM in service */
++void       mm_port_qmi_check_line        (MMPortQmi            *self,
++                                          GCancellable         *cancellable,
++                                          GAsyncReadyCallback   callback,
++                                          gpointer              user_data);
++gboolean   mm_port_qmi_check_line_finish (MMPortQmi            *self,
++                                          GAsyncResult         *res,
++                                          GError              **error);
+ void       mm_port_qmi_open         (MMPortQmi            *self,
+                                      gboolean              set_data_format,
+                                      GCancellable         *cancellable,
+diff --git a/src/mm-shared-qmi.c b/src/mm-shared-qmi.c
+index 4fd92cb..cdb11c1 100644
+--- a/src/mm-shared-qmi.c
++++ b/src/mm-shared-qmi.c
+@@ -33,6 +33,7 @@
+ #include "mm-sim-qmi.h"
+ #include "mm-shared-qmi.h"
+ #include "mm-modem-helpers-qmi.h"
++#include "mm-broadband-modem-qmi.h"
+ 
+ /* Default session id to use in LOC operations */
+ #define DEFAULT_LOC_SESSION_ID 0x10
+@@ -98,6 +99,7 @@ typedef struct {
+ 
+     /* Slot status monitoring */
+     GArray    *slots_status;
++    guint      line_slot; /* logical slot of our card, if several are active */
+     QmiClient *uim_client;
+     gulong     uim_slot_status_indication_id;
+     gulong     uim_refresh_indication_id;
+@@ -3274,6 +3276,37 @@ mm_shared_qmi_load_carrier_config (MMIfaceModem        *self,
+     load_carrier_config_step (task);
+ }
+ 
++/*****************************************************************************/
++/* Dual SIM modems */
++
++guint
++mm_shared_qmi_get_line (MMSharedQmi *self)
++{
++    MMPortQmi *port;
++
++    if (!MM_IS_BROADBAND_MODEM_QMI (self))
++        return 0;
++
++    port = mm_broadband_modem_qmi_peek_port_qmi (MM_BROADBAND_MODEM_QMI (self));
++    return port ? mm_port_qmi_get_line (port) : 0;
++}
++
++QmiUimSessionType
++mm_shared_qmi_get_card_session (MMSharedQmi *self)
++{
++    return (get_private (self)->line_slot == 2 ?
++            QMI_UIM_SESSION_TYPE_CARD_SLOT_2 :
++            QMI_UIM_SESSION_TYPE_CARD_SLOT_1);
++}
++
++static QmiUimSessionType
++get_provisioning_session (MMSharedQmi *self)
++{
++    return (mm_shared_qmi_get_line (self) == 0 ?
++            QMI_UIM_SESSION_TYPE_PRIMARY_GW_PROVISIONING :
++            QMI_UIM_SESSION_TYPE_SECONDARY_GW_PROVISIONING);
++}
++
+ /*****************************************************************************/
+ /* Load SIM slots (modem interface) */
+ 
+@@ -3282,6 +3315,7 @@ typedef struct {
+     GPtrArray    *sim_slots;
+     guint         active_slot_number;
+     guint         active_logical_id;
++    guint         line_slot;
+ } LoadSimSlotsContext;
+ 
+ static void
+@@ -3334,6 +3368,9 @@ uim_get_slot_status_ready (QmiClientUim *client,
+     GArray              *ext_information = NULL;
+     GArray              *slot_eids = NULL;
+     guint                i;
++    guint                n_active = 0;
++    gboolean             line_slot_found = FALSE;
++    gboolean             several_active;
+ 
+     self = g_task_get_source_object (task);
+     ctx  = g_task_get_task_data (task);
+@@ -3375,6 +3412,20 @@ uim_get_slot_status_ready (QmiClientUim *client,
+ 
+     ctx->sim_slots = g_ptr_array_new_full (physical_slots->len, (GDestroyNotify) sim_slot_free);
+ 
++    /* Several slots active at once: a dual SIM modem, only one slot is ours */
++    for (i = 0; i < physical_slots->len; i++) {
++        QmiPhysicalSlotStatusSlot *slot_status;
++
++        slot_status = &g_array_index (physical_slots, QmiPhysicalSlotStatusSlot, i);
++        if (slot_status->physical_slot_status == QMI_UIM_SLOT_STATE_ACTIVE) {
++            n_active++;
++            if (slot_status->logical_slot == ctx->line_slot)
++                line_slot_found = TRUE;
++        }
++    }
++    several_active = (n_active > 1 && line_slot_found);
++    priv->line_slot = several_active ? ctx->line_slot : 0;
++
+     for (i = 0; i < physical_slots->len; i++) {
+         QmiPhysicalSlotStatusSlot      *slot_status;
+         QmiPhysicalSlotInformationSlot *slot_info;
+@@ -3387,7 +3438,8 @@ uim_get_slot_status_ready (QmiClientUim *client,
+ 
+         /* Store active slot info */
+         slot_status = &g_array_index (physical_slots, QmiPhysicalSlotStatusSlot, i);
+-        if (slot_status->physical_slot_status == QMI_UIM_SLOT_STATE_ACTIVE) {
++        if (slot_status->physical_slot_status == QMI_UIM_SLOT_STATE_ACTIVE &&
++            (!several_active || slot_status->logical_slot == ctx->line_slot)) {
+             sim_active = TRUE;
+             ctx->active_logical_id = slot_status->logical_slot;
+             ctx->active_slot_number = i + 1;
+@@ -3447,6 +3499,38 @@ uim_get_slot_status_ready (QmiClientUim *client,
+     g_object_unref (task);
+ }
+ 
++static void
++load_sim_slots_card_status_ready (QmiClientUim *client,
++                                  GAsyncResult *res,
++                                  GTask        *task)
++{
++    g_autoptr(QmiMessageUimGetCardStatusOutput)  output = NULL;
++    LoadSimSlotsContext                         *ctx;
++    MMSharedQmi                                 *self;
++    guint16                                      primary = 0xFFFF;
++    guint16                                      secondary = 0xFFFF;
++    guint16                                      index;
++
++    self = g_task_get_source_object (task);
++    ctx  = g_task_get_task_data (task);
++
++    /* Errors aren't fatal, this matters in dual SIM modems only */
++    output = qmi_client_uim_get_card_status_finish (client, res, NULL);
++    if (output && qmi_message_uim_get_card_status_output_get_result (output, NULL))
++        qmi_message_uim_get_card_status_output_get_card_status (
++            output, &primary, NULL, &secondary, NULL, NULL, NULL);
++    index = (mm_shared_qmi_get_line (self) == 0) ? primary : secondary;
++    if ((index >> 8) != 0xFF)
++        ctx->line_slot = (index >> 8) + 1;
++
++    qmi_client_uim_get_slot_status (ctx->client_uim,
++                                    NULL,
++                                    10,
++                                    NULL,
++                                    (GAsyncReadyCallback) uim_get_slot_status_ready,
++                                    task);
++}
++
+ void
+ mm_shared_qmi_load_sim_slots (MMIfaceModem        *self,
+                               GAsyncReadyCallback  callback,
+@@ -3467,11 +3551,11 @@ mm_shared_qmi_load_sim_slots (MMIfaceModem        *self,
+     ctx->client_uim = QMI_CLIENT_UIM (g_object_ref (client));
+     g_task_set_task_data (task, ctx, (GDestroyNotify) load_sim_slots_context_free);
+ 
+-    qmi_client_uim_get_slot_status (ctx->client_uim,
++    qmi_client_uim_get_card_status (ctx->client_uim,
+                                     NULL,
+                                     10,
+                                     NULL,
+-                                    (GAsyncReadyCallback) uim_get_slot_status_ready,
++                                    (GAsyncReadyCallback) load_sim_slots_card_status_ready,
+                                     task);
+ }
+ 
+@@ -3525,6 +3609,7 @@ uim_switch_get_slot_status_ready (QmiClientUim *client,
+     guint              active_logical_id = 0;
+     guint              active_slot_number;
+     guint              slot_number;
++    guint              n_active = 0;
+ 
+     self = g_task_get_source_object (task);
+     slot_number = GPOINTER_TO_UINT (g_task_get_task_data (task));
+@@ -3554,6 +3639,7 @@ uim_switch_get_slot_status_ready (QmiClientUim *client,
+ 
+         active_logical_id = slot_status->logical_slot;
+         active_slot_number = i + 1;
++        n_active++;
+     }
+ 
+     if (!active_logical_id) {
+@@ -3563,6 +3649,13 @@ uim_switch_get_slot_status_ready (QmiClientUim *client,
+         return;
+     }
+ 
++    if (n_active > 1) {
++        g_task_return_new_error (task, MM_CORE_ERROR, MM_CORE_ERROR_UNSUPPORTED,
++                                 "All SIM slots are in use at once, nothing to switch");
++        g_object_unref (task);
++        return;
++    }
++
+     if (active_slot_number == slot_number) {
+         g_task_return_new_error (task, MM_CORE_ERROR, MM_CORE_ERROR_EXISTS,
+                                  "SIM slot switch operation not needed");
+@@ -3687,9 +3780,9 @@ uim_refresh_indication_cb (QmiClientUim                  *client,
+                 qmi_uim_refresh_stage_get_string (stage),
+                 qmi_uim_refresh_mode_get_string (mode));
+ 
+-    /* Support only the first slot for now. Primary GW provisioning is used in old modems. */
+-    if (session_type != QMI_UIM_SESSION_TYPE_CARD_SLOT_1 &&
+-        session_type != QMI_UIM_SESSION_TYPE_PRIMARY_GW_PROVISIONING) {
++    /* Only the card of this line. Primary GW provisioning is used in old modems. */
++    if (session_type != mm_shared_qmi_get_card_session (self) &&
++        session_type != get_provisioning_session (self)) {
+         mm_obj_warn (self, "refresh session type not supported: %s", qmi_uim_session_type_get_string (session_type));
+         return;
+     }
+@@ -4008,7 +4101,7 @@ uim_refresh_register_file (GTask         *task,
+                                                      file,
+                                                      NULL);
+     qmi_message_uim_refresh_register_input_set_session (refresh_register_input,
+-                                                        QMI_UIM_SESSION_TYPE_PRIMARY_GW_PROVISIONING,
++                                                        get_provisioning_session (self),
+                                                         placeholder_aid,
+                                                         NULL);
+ 
+@@ -4185,7 +4278,7 @@ setup_sim_hot_swap_step (GTask *task)
+                                                              TRUE,
+                                                              NULL);
+         qmi_message_uim_refresh_register_all_input_set_session (refresh_register_all_input,
+-                                                                QMI_UIM_SESSION_TYPE_PRIMARY_GW_PROVISIONING,
++                                                                get_provisioning_session (self),
+                                                                 placeholder_aid,
+                                                                 NULL);
+ 
+diff --git a/src/mm-shared-qmi.h b/src/mm-shared-qmi.h
+index 014d87c..5c60e73 100644
+--- a/src/mm-shared-qmi.h
++++ b/src/mm-shared-qmi.h
+@@ -52,6 +52,11 @@ struct _MMSharedQmi {
+ GType mm_shared_qmi_get_type (void);
+ G_DEFINE_AUTOPTR_CLEANUP_FUNC (MMSharedQmi, g_object_unref)
+ 
++/* Dual SIM modems: 0 for the first line, 1 for the second one, and the slot
++ * holding the card of the line. Always 0 and slot 1 in all other modems. */
++guint             mm_shared_qmi_get_line         (MMSharedQmi *self);
++QmiUimSessionType mm_shared_qmi_get_card_session (MMSharedQmi *self);
++
+ QmiClient *mm_shared_qmi_peek_client   (MMSharedQmi          *self,
+                                         QmiService            service,
+                                         MMPortQmiFlag         flag,
+diff --git a/src/mm-sim-qmi.c b/src/mm-sim-qmi.c
+index 0ac3b6e..ffaf37e 100644
+--- a/src/mm-sim-qmi.c
++++ b/src/mm-sim-qmi.c
+@@ -87,6 +87,27 @@ ensure_qmi_client (GTask       *task,
+     return TRUE;
+ }
+ 
++/*****************************************************************************/
++/* Dual SIM modems: the line and the card slot of this SIM */
++
++static guint
++get_line (MMSimQmi *self)
++{
++    g_autoptr(MMBaseModem) modem = NULL;
++
++    g_object_get (self, MM_BASE_SIM_MODEM, &modem, NULL);
++    return mm_shared_qmi_get_line (MM_SHARED_QMI (modem));
++}
++
++static QmiUimSessionType
++get_card_session (MMSimQmi *self)
++{
++    g_autoptr(MMBaseModem) modem = NULL;
++
++    g_object_get (self, MM_BASE_SIM_MODEM, &modem, NULL);
++    return mm_shared_qmi_get_card_session (MM_SHARED_QMI (modem));
++}
++
+ /*****************************************************************************/
+ /* Wait for SIM ready */
+ 
+@@ -142,7 +163,7 @@ uim_get_card_status_ready (QmiClientUim *client,
+     output = qmi_client_uim_get_card_status_finish (client, res, &error);
+     if (!output ||
+         !qmi_message_uim_get_card_status_output_get_result (output, &error) ||
+-        (!mm_qmi_uim_get_card_status_output_parse (self, output, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &error) &&
++        (!mm_qmi_uim_get_card_status_output_parse (self, output, get_line (self), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &error) &&
+          (g_error_matches (error, MM_MOBILE_EQUIPMENT_ERROR, MM_MOBILE_EQUIPMENT_ERROR_SIM_NOT_INSERTED) ||
+           g_error_matches (error, MM_CORE_ERROR, MM_CORE_ERROR_RETRY)))) {
+         mm_obj_dbg (self, "sim not yet considered ready... retrying");
+@@ -295,7 +316,9 @@ uim_read (MMSimQmi            *self,
+     aid = g_array_new (FALSE, FALSE, sizeof (guint8)); /* empty AID */
+     qmi_message_uim_read_transparent_input_set_session (
+         input,
+-        QMI_UIM_SESSION_TYPE_PRIMARY_GW_PROVISIONING,
++        (get_line (self) == 0 ?
++         QMI_UIM_SESSION_TYPE_PRIMARY_GW_PROVISIONING :
++         QMI_UIM_SESSION_TYPE_SECONDARY_GW_PROVISIONING),
+         aid,
+         NULL);
+     g_array_unref (aid);
+@@ -1186,7 +1209,7 @@ uim_verify_pin (MMSimQmi *self,
+     aid = g_array_new (FALSE, FALSE, sizeof (guint8)); /* empty AID */
+     qmi_message_uim_verify_pin_input_set_session (
+         input,
+-        QMI_UIM_SESSION_TYPE_CARD_SLOT_1,
++        get_card_session (self),
+         aid,
+         NULL);
+     g_array_unref (aid);
+@@ -1348,7 +1371,7 @@ uim_unblock_pin (MMSimQmi *self,
+     aid = g_array_new (FALSE, FALSE, sizeof (guint8)); /* empty AID */
+     qmi_message_uim_unblock_pin_input_set_session (
+         input,
+-        QMI_UIM_SESSION_TYPE_CARD_SLOT_1,
++        get_card_session (self),
+         aid,
+         NULL);
+     g_array_unref (aid);
+@@ -1518,7 +1541,7 @@ uim_change_pin (MMSimQmi *self,
+     aid = g_array_new (FALSE, FALSE, sizeof (guint8)); /* empty AID */
+     qmi_message_uim_change_pin_input_set_session (
+         input,
+-        QMI_UIM_SESSION_TYPE_CARD_SLOT_1,
++        get_card_session (self),
+         aid,
+         NULL);
+     g_array_unref (aid);
+@@ -1687,7 +1710,7 @@ uim_enable_pin (MMSimQmi *self,
+     aid = g_array_new (FALSE, FALSE, sizeof (guint8)); /* empty AID */
+     qmi_message_uim_set_pin_protection_input_set_session (
+         input,
+-        QMI_UIM_SESSION_TYPE_CARD_SLOT_1,
++        get_card_session (self),
+         aid,
+         NULL);
+     g_array_unref (aid);

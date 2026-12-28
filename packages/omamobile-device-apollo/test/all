@@ -483,7 +483,7 @@ XML
   cat >"$t/mmcli" <<'SH'
 #!/bin/bash
 case "$*" in
-  *"-m any"*) echo "modem.generic.sim : ${SIMPATH-/org/freedesktop/ModemManager1/SIM/0}" ;;
+  *"-m qcom-soc"*) echo "modem.generic.sim : ${SIMPATH-/org/freedesktop/ModemManager1/SIM/0}" ;;
   *) echo "sim.properties.imsi : 999200000000000"; echo "sim.properties.operator-code : ${CODE:-99920}"
      echo "sim.properties.operator-name : ${BRAND:---}" ;;
 esac
@@ -557,8 +557,41 @@ grep -q 'a SIM went in' "$t/said"; grep -q 'qrtr://3 --uim-monitor-slot-status' 
 [[ -z $(w "$none\nCard state: 'absent'\n") ]]			# it was taken out
 [[ -z $(w "$none\nCard state: 'present'\n") ]]			# no USIM on it
 rm -rf "$t"
+# two SIMs: the second is started beside the first, once
+python3 -I - "$PWD/bin/apollo-sim-watch" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("w", sys.argv[1]); spec = importlib.util.spec_from_loader("w", loader)
+w = importlib.util.module_from_spec(spec); sys.dont_write_bytecode = True; loader.exec_module(w)
+card = "Card state: 'present'\n"; usim = "Application type:  'usim (2)'\n"
+one = "Primary GW:   slot '1', application '1'\n"; no2 = "Secondary GW: session doesn't exist\n"
+assert w.state(one + no2 + card + usim) == "started"
+assert w.state(one + no2 + card + usim + card) == "reading"
+assert w.state(one + no2 + card + usim + card + usim) == "second"
+assert w.state(one + "Secondary GW:   slot '2', application '1'\n" + card + usim + card + usim) == "started"
+text, log = [one + no2 + (card + usim) * 2], []
+class Done: returncode, stderr = 0, ""
+def run(*c, **_):
+    r = Done(); r.stdout = text[0]
+    if c[0] == "systemctl": log.append(c[1])
+    return r
+w.run, w.SETTLE = run, 0
+assert w.look("d") == "started" and log == ["restart", "start"]
+assert w.look("d") == "second" and len(log) == 2		# refused: not again
+text[0] = one + no2 + card + usim; w.look("d")			# taken out, and in again
+text[0] = one + no2 + (card + usim) * 2; assert w.look("d") == "started" and len(log) == 4
+PY
 grep -q 'Wants=.*apollo-sim-watch.service' systemd/apollo-modem.service
 echo ok sim-watch
+# Which SIM has mobile data
+t=$(mktemp -d); printf '#!/bin/sh\necho "$*" >>"%s/log"\n' "$t" >"$t/systemctl"; chmod +x "$t/systemctl"
+PATH=$t:$PATH APOLLO_SIM_CONF=$t/o/sim.conf bash bin/apollo-sim-main 2
+grep -qx SIM_SLOT=2 "$t/o/sim.conf"; [[ $(head -1 "$t/log") == 'restart msm-modem-uim-selection.service ModemManager.service' ]]
+! PATH=$t:$PATH APOLLO_SIM_CONF=$t/o/sim.conf bash bin/apollo-sim-main 3 2>/dev/null || exit 1
+grep -qx SIM_SLOT=2 "$t/o/sim.conf"; rm -rf "$t"
+echo ok sim-main
+# The sound of a call on the second SIM
+test/call-line
+grep -q 'Wants=.*apollo-call-line.service' systemd/apollo-modem.service
 # IPv6 is off on the modem's link before it comes up, or packets the modem
 # never takes keep it from M3
 [[ $(grep -nE 'conf/mhi_hwip0/disable_ipv6|ip link set mhi_hwip0 up' bin/apollo-modem | sed 's/^[0-9]*: *//' | head -1) == 'echo 1 >'* ]]
@@ -689,7 +722,7 @@ BAD=1 DEV=rmnet_data0 x fetch 2>/dev/null                         # allowed; bad
 [[ $(stat -c %s "$t/state/xtra.bin") == 40000 ]]                 # the next server's
 grep -q '^curl https://xtrapath1.izatcloud.net/' "$t/log"
 x inject 2>/dev/null
-grep -q "mmcli -m any --location-inject-assistance-data=$t/state/xtra.bin" "$t/log"
+grep -q "mmcli -m qcom-soc --location-inject-assistance-data=$t/state/xtra.bin" "$t/log"
 grep -Eq '^qrtr-seq 3 16 0038:010800[0-9a-f]{16}020400f4010000$' "$t/log"
 : >"$t/log"; SYNCED=no x inject 2>/dev/null; ! grep -q qrtr-seq "$t/log" || exit 1   # clock not synced
 touch -d '-8 days' "$t/state/xtra.bin"; : >"$t/log"

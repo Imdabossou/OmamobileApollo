@@ -76,7 +76,9 @@ recording controls are separate future contributions with their own runtime
 contracts and tests; this catalog does not offer those routes.
 
 SIM cards chooses the slot of a phone that has two (`backends/sim.sh`, ModemManager's primary SIM slot); one SIM works at a
-time. The row is there only when the modem has more than one slot.
+time. A device package whose phone runs both at once ships `omamobile-sim-main@.service` (the Mi 10T Pro's does): the page
+then chooses which SIM has mobile data by starting that unit, and which one new calls and texts use (omatel's
+`PreferredSim`). The row is there only when the modem has more than one slot.
 
 Back (Escape, which the phone shell's edge swipe sends, and the Back button)
 leaves a search, then goes up one page. At the top level Escape shows the home

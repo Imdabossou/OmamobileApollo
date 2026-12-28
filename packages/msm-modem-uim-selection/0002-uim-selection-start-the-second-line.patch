@@ -1,0 +1,119 @@
+From: Imdabossou
+Subject: [PATCH] uim-selection: two lines on a dual SIM modem, and which is first
+
+A modem that runs both slots at once has a second provisioning session for
+the card in its other slot. Start it after the first. SIM_SLOT, from
+/etc/omamobile/sim.conf, names the slot whose card gets the first line, which
+has mobile data. With one card, or on a modem with one active slot, nothing
+changes.
+
+--- a/msm-modem-uim-selection
++++ b/msm-modem-uim-selection
+@@ -115,6 +115,13 @@
+ done
+ echo "Waited $count seconds for modem to come up"
+ 
++# The second line first: its card may be the first line's now
++if printf "%s" "$QMI_CARDS" | grep -q "Secondary GW: *slot"
++then
++	# shellcheck disable=SC2086 # QMICLI_MODEM is a command line, split on purpose
++	retry $QMICLI_MODEM --uim-change-provisioning-session='activate=no,session-type=secondary-gw-provisioning' > /dev/null || :
++fi
++
+ # Clear the selected application in case the modem is in a bugged state
+ if ! printf "%s" "$QMI_CARDS" | grep -Fq "Primary GW:   session doesn't exist"
+ then
+@@ -125,16 +132,42 @@
+ 		echo 'Could not clear the selected application, continuing.'
+ fi
+ 
+-# Extract first available slot number and AID for usim application
+-# on it. This should select proper slot out of two if only one UIM is
+-# present or select the first one if both slots have UIM's in them.
+-FIRST_PRESENT_SLOT=$(printf "%s" "$QMI_CARDS" | grep "Card state: 'present'" -m1 -B1 | head -n1 | cut -c7-7)
+-FIRST_PRESENT_AID=$(printf "%s" "$QMI_CARDS" | grep "usim (2)" -m1 -A3 | tail -n1 | awk '{print $1}')
++# Print "slot AID" of the first card with a USIM, in slot $1 if that is given,
++# and never in slot $2
++usim_card() {
++	printf "%s\n" "$QMI_CARDS" | awk -v want="${1:-}" -v not="${2:-}" '
++		/^Slot \[/ { slot = $2; gsub(/[^0-9]/, "", slot); present = 0; usim = 0 }
++		/Card state:/ { present = /present/ }
++		/Application type:/ { usim = /usim \(2\)/ }
++		present && usim && (want == "" || slot == want) && slot != not &&
++		$1 ~ /^([0-9A-F][0-9A-F]:)+[0-9A-F][0-9A-F]$/ {
++			print slot, $1
++			exit
++		}'
++}
++
++# The slot whose card gets the first line, with mobile data: the one chosen
++# (SIM_SLOT, from the configuration), else the first with a card. A card in
++# the chosen slot only may need a moment more.
++FIRST=
++if [ -n "${SIM_SLOT:-}" ]
++then
++	count=0
++	while FIRST=$(usim_card "$SIM_SLOT") && [ -z "$FIRST" ] && [ "$count" -lt "$SIM_WAIT_TIME" ]
++	do
++		sleep 1
++		count=$((count+1))
++		QMI_CARDS=$($QMICLI_MODEM --uim-get-card-status) || QMI_CARDS=
++	done
++fi
++[ -n "$FIRST" ] || FIRST=$(usim_card)
+ 
+-if [ -z "$FIRST_PRESENT_AID" ]; then
++if [ -z "$FIRST" ]; then
+ 	echo "No usim application found."
+ 	exit 0
+ fi
++FIRST_PRESENT_SLOT=${FIRST%% *}
++FIRST_PRESENT_AID=${FIRST#* }
+ 
+ echo "Selecting $FIRST_PRESENT_AID on slot $FIRST_PRESENT_SLOT"
+ 
+@@ -142,4 +175,33 @@
+ # shellcheck disable=SC2086 # QMICLI_MODEM is a command line, split on purpose
+ retry $QMICLI_MODEM --uim-change-provisioning-session="slot=$FIRST_PRESENT_SLOT,activate=yes,session-type=primary-gw-provisioning,aid=$FIRST_PRESENT_AID" > /dev/null
+ 
+-exit $?
++# A modem that runs both slots at once (Dual SIM Dual Standby) takes the card
++# in the other slot as its second line. What goes wrong here must not cost the
++# first line, so nothing below fails the script.
++
++# shellcheck disable=SC2086 # QMICLI_MODEM is a command line, split on purpose
++SLOTS=$($QMICLI_MODEM --uim-get-slot-status 2> /dev/null) || exit 0
++[ "$(printf "%s\n" "$SLOTS" | grep -c "Slot status: active")" -gt 1 ] || exit 0
++[ "$(printf "%s\n" "$SLOTS" | grep -c "Card status: present")" -gt 1 ] || exit 0
++
++# Both cards are there, but the second may need a moment more
++count=0
++while SECOND=$(usim_card "" "$FIRST_PRESENT_SLOT") && [ -z "$SECOND" ] && [ "$count" -lt "$SIM_WAIT_TIME" ]
++do
++	sleep 1
++	count=$((count+1))
++	# shellcheck disable=SC2086
++	QMI_CARDS=$($QMICLI_MODEM --uim-get-card-status) || QMI_CARDS=
++done
++if [ -z "$SECOND" ]
++then
++	echo 'No usim application found on the second card.'
++	exit 0
++fi
++
++echo "Selecting ${SECOND#* } on slot ${SECOND%% *} as the second line"
++# shellcheck disable=SC2086
++retry $QMICLI_MODEM --uim-change-provisioning-session="slot=${SECOND%% *},activate=yes,session-type=secondary-gw-provisioning,aid=${SECOND#* }" > /dev/null ||
++	echo 'Could not start the second line, continuing with the first.'
++
++exit 0
+--- a/msm-modem-uim-selection.service.in
++++ b/msm-modem-uim-selection.service.in
+@@ -6,6 +6,7 @@
+ 
+ [Service]
+ Type=notify
++EnvironmentFile=-/etc/omamobile/sim.conf
+ ExecStart=@libexecdir@/msm-modem-uim-selection
+ 
+ [Install]

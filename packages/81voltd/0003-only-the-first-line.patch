@@ -1,0 +1,29 @@
+From: Imdabossou
+Subject: [PATCH] only the first line of a dual SIM modem
+
+ModemManager gives the second line a modem object of its own, on the port
+qrtrN-line2 (packages/modemmanager, 0008). It can't bring a connection up, so
+IMS must never land on it.
+
+--- a/qvd-modem.c
++++ b/qvd-modem.c
+@@ -206,7 +206,8 @@
+ 
+ 	for (i = 0; i < n_ports; i++) {
+ 		if (ports[i].type == MM_MODEM_PORT_TYPE_QMI
+-		 && !strncmp(ports[i].name, "qrtr", 4)) {
++		 && !strncmp(ports[i].name, "qrtr", 4)
++		 && !g_str_has_suffix(ports[i].name, "-line2")) {
+ 			is_qrtr = TRUE;
+ 			break;
+ 		}
+@@ -278,7 +279,8 @@
+ 
+ 	for (i = 0; i < n_ports; i++) {
+ 		if (ports[i].type == MM_MODEM_PORT_TYPE_QMI
+-		 && !strncmp(ports[i].name, "qrtr", 4)) {
++		 && !strncmp(ports[i].name, "qrtr", 4)
++		 && !g_str_has_suffix(ports[i].name, "-line2")) {
+ 			is_qrtr = TRUE;
+ 			break;
+ 		}

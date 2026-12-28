@@ -1,0 +1,14 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# apollo-sim-main 1|2: the card in this slot gets the modem's first line, the
+# one with mobile data and VoLTE; a card in the other slot gets the second.
+# Runs as root from omamobile-sim-main@N.service (the Settings app's SIM page).
+# The modem's service starts anew: some seconds without either line.
+set -euo pipefail
+conf=${APOLLO_SIM_CONF:-/etc/omamobile/sim.conf}
+[[ $# == 1 && $1 == [12] ]] || { echo "usage: apollo-sim-main 1|2" >&2; exit 2; }
+mkdir -p "${conf%/*}"
+printf '# The SIM slot with mobile data (Settings, SIM cards)\nSIM_SLOT=%s\n' "$1" >"$conf.new"
+mv -f "$conf.new" "$conf"
+systemctl restart msm-modem-uim-selection.service ModemManager.service
+systemctl start --no-block apollo-mobile-data.service

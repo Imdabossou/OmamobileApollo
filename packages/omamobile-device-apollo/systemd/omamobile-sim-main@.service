@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+# Which slot's SIM has mobile data, for the Settings app (polkit rule 50-omamobile-sim.rules)
+[Unit]
+Description=Use SIM %i for mobile data
+ConditionPathExists=/var/lib/omamobile-apollo/modem/enabled
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omamobile-apollo/apollo-sim-main %i

@@ -20,7 +20,7 @@ pkgname=omatel-agent
 # short codes and older time zone names are read right.
 # Back to the release tag once one holds these.
 _commit=1e693188a733a0852e56004504dbc4216e17b1e4
-pkgver=0.3.0.6
+pkgver=0.3.0.7
 pkgrel=1
 pkgdesc="Phone and Messages background service: rings, call log, SMS storage, notifications"
 arch=(aarch64)
@@ -42,13 +42,16 @@ checkdepends=(dbus)
 install=omatel-agent.install
 options=('!debug' '!lto')
 source=("omatel-$_commit.tar.gz::https://github.com/omamobile/omatel/archive/$_commit.tar.gz"
-        0001-store-drop-the-tag-of-a-resent-chat-message.patch)
+        0001-store-drop-the-tag-of-a-resent-chat-message.patch
+        0002-two-sims.patch)
 sha256sums=('63cdc2dc04ae44b933986fceb641b18c43d1a29923e2dbf2228321f2efe137e9'
-            '7a60918ab4e9ce3c5fece0864e3722fb60073b012a0e9c0df88850e7203b419d')
+            '7a60918ab4e9ce3c5fece0864e3722fb60073b012a0e9c0df88850e7203b419d'
+            '157b2291b0e85ad039cd2dd4f04a82a71ba237d9babc0233490882135f557cca')
 
 prepare() {
   cd "omatel-$_commit"
   patch -p1 --fuzz=0 < "$srcdir/0001-store-drop-the-tag-of-a-resent-chat-message.patch"
+  patch -p1 --fuzz=0 < "$srcdir/0002-two-sims.patch"
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 

@@ -49,6 +49,9 @@ line = json.loads(cw.state_line(True, [("/c/1", "+12025550123", "Ada", "incoming
                                 {"Muted": True, "Route": "speaker"}, ["x"]))
 check("a state line carries the calls, mute, route and replies",
       line["calls"][0]["number"] == "+12025550123" and line["muted"] and line["route"] == "speaker" and line["replies"] == ["x"], line)
+check("one SIM: no line named", line["calls"][0]["line"] == "", line)
+line = json.loads(cw.state_line(True, [("/c/1", "", "", "incoming", "ringing-in", 10, 0)], {}, [], {"/c/1": "SIM 2 · Network"}))
+check("two SIMs: the call's", line["calls"][0]["line"] == "SIM 2 · Network", line)
 check("no agent, no calls", json.loads(cw.state_line(False, [("a", "", "", "", "", 0, 0)], {}, []))["calls"] == [])
 
 # The sleep inhibitor: held once while wanted, released once, and a
@@ -89,14 +92,17 @@ IFACE = "org.omamobile.Phone1"
 class Phone(dbus.service.Object):
     def __init__(self, bus):
         super().__init__(bus, "/org/omamobile/Phone1")
-        self.calls, self.muted, self.silenced = [], False, []
+        self.calls, self.muted, self.silenced, self.sims = [], False, [], []
+    @dbus.service.method(IFACE, in_signature="s", out_signature="s")
+    def LineOfCall(self, i): return self.sims[-1]
     @dbus.service.method(IFACE, out_signature="a(sssssxx)")
     def ListCalls(self):
         return dbus.Array(self.calls, signature="(sssssxx)")
     @dbus.service.method(dbus.PROPERTIES_IFACE, in_signature="s", out_signature="a{sv}")
     def GetAll(self, iface):
         return {"Muted": dbus.Boolean(self.muted), "Route": "earpiece", "AudioRouting": dbus.Boolean(False),
-                "SilencedCalls": dbus.Array(self.silenced, signature="s")}
+                "SilencedCalls": dbus.Array(self.silenced, signature="s"),
+                "Lines": dbus.Array(self.sims, signature="s")}
     @dbus.service.signal(IFACE, signature="sss")
     def IncomingCall(self, i, n, m): pass
     @dbus.service.signal(IFACE, signature="(sssssxx)")
@@ -112,6 +118,8 @@ class Phone(dbus.service.Object):
         elif what == "answer":
             c = ("/c/1", "+12025550123", "Ada Lovelace", "incoming", "active", 1000, 2000)
             self.calls = [c]; self.CallStateChanged(c)
+        elif what == "sims":
+            self.sims = ["SIM 1 · A", "SIM 2 · B"]; self.PropertiesChanged(IFACE, {}, ["Lines"])
         elif what == "mute":
             self.muted = True; self.PropertiesChanged(IFACE, {"Muted": dbus.Boolean(True)}, [])
         elif what == "quiet":
@@ -226,6 +234,9 @@ GLib.MainLoop().run()
                 control("mute")
                 muted = until(lambda v: v["muted"])
                 check("mute is followed", muted is not None)
+                control("sims")
+                sims = until(lambda v: v["calls"] and v["calls"][0]["line"])
+                check("with two SIMs the call's is named", sims is not None and sims["calls"][0]["line"] == "SIM 2 · B", sims)
                 control("end")
                 ended = until(lambda v: v["calls"] == [])
                 check("the ended call goes away", ended is not None)

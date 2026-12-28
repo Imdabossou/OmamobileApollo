@@ -100,7 +100,7 @@ unlock() {
 running() {
   # mmcli: "|      enabled: 3gpp-lac-ci, gps-nmea"
   local st
-  st=$(mmcli -m any --location-status 2>/dev/null) || st=
+  st=$(mmcli -m qcom-soc --location-status 2>/dev/null) || st=
   [[ $(grep -i "enabled:" <<<"$st") == *gps-nmea* ]] && echo yes || echo no
 }
 
@@ -146,7 +146,7 @@ case ${1:-} in
     as_root off
     rm -f "$ON"
     systemctl stop "$FORCE" 2>/dev/null || true
-    mmcli -m any --location-disable-gps-nmea --location-disable-gps-raw >/dev/null 2>&1 || true
+    mmcli -m qcom-soc --location-disable-gps-nmea --location-disable-gps-raw >/dev/null 2>&1 || true
     geoclue_conf false
     systemctl --global disable "$AGENT"
     systemctl disable --now "$XTRA_TIMER" 2>/dev/null || true

@@ -1,0 +1,1198 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] agent: both lines of a dual SIM phone
+
+ModemManager gives a dual SIM modem's second line a modem of its own, whose
+device ends in "-line-2". Follow it beside the first: its calls ring and are
+logged, its texts are stored, and while both are in service notifications say
+which SIM. SIMs are named by their slot, as either card can have the first
+line.
+
+An answer goes out on the SIM its conversation came in on (lines.json, beside
+the messages). New calls and conversations use the SIM the owner chose
+(PreferredSim, a slot), else the first line, and whichever is in service when
+that one isn't. New on org.omamobile.Phone1: Lines, PreferredSim and
+LineOfCall; what was there is unchanged. Picture messages use the first line.
+---
+diff --git a/apps/omatel-agent/src/calls.rs b/apps/omatel-agent/src/calls.rs
+index 46f7782..124234d 100644
+--- a/apps/omatel-agent/src/calls.rs
++++ b/apps/omatel-agent/src/calls.rs
+@@ -29,7 +29,7 @@ async fn proxy(agent: &Agent, path: &str) -> zbus::Result<mm::CallProxy<'static>
+ }
+ 
+ /// Start following a call (idempotent).
+-pub async fn track(agent: Arc<Agent>, path: OwnedObjectPath) {
++pub async fn track(agent: Arc<Agent>, path: OwnedObjectPath, line: usize) {
+     let key = path.to_string();
+     if agent.calls.lock().unwrap().contains_key(&key) {
+         return;
+@@ -56,7 +56,7 @@ pub async fn track(agent: Arc<Agent>, path: OwnedObjectPath) {
+     let state = mm::CallState::from_i32(state);
+     if state == mm::CallState::Terminated {
+         // A leftover from before we started: nothing to show or log.
+-        if let Some(v) = agent.modem_handle().and_then(|m| m.voice) {
++        if let Some(v) = agent.modem_handle(line).and_then(|m| m.voice) {
+             let _ = v.delete_call(&path.as_ref()).await;
+         }
+         return;
+@@ -85,6 +85,7 @@ pub async fn track(agent: Arc<Agent>, path: OwnedObjectPath) {
+             Tracked {
+                 info,
+                 path: path.clone(),
++                line,
+                 declined: false,
+                 blocked: false,
+                 silenced: false,
+@@ -95,7 +96,7 @@ pub async fn track(agent: Arc<Agent>, path: OwnedObjectPath) {
+             },
+         );
+     }
+-    tracing::info!(path = %key, incoming, state = state.name(), "call");
++    tracing::info!(path = %key, line = line + 1, incoming, state = state.name(), "call");
+     if incoming && matches!(state, mm::CallState::RingingIn | mm::CallState::Waiting) {
+         ringing(&agent, &key).await;
+     } else {
+@@ -165,6 +166,8 @@ async fn ringing(agent: &Arc<Agent>, key: &str) {
+     if silenced {
+         iface::silenced_calls_changed(agent).await;
+     }
++    let line = agent.calls.lock().unwrap().get(key).map_or(0, |t| t.line);
++    let line_name = agent.line_name(line);
+     // Omamobile's shell shows ringing calls itself (its call card owns
+     // this name): no toast and no answer page of ours on top of it. A
+     // silenced call keeps its quiet notification, which the card doesn't
+@@ -185,7 +188,11 @@ async fn ringing(agent: &Arc<Agent>, key: &str) {
+         } else {
+             "Incoming call"
+         },
+-        who,
++        if line_name.is_empty() {
++            who
++        } else {
++            format!("{who}\n{line_name}")
++        },
+     )
+     .action(DEFAULT_ACTION, "Open")
+     .action("answer", "Answer")
+@@ -355,25 +362,31 @@ pub async fn ended(agent: &Arc<Agent>, key: &str, reason: u32) {
+     }
+     iface::call_log_changed(agent).await;
+     if outcome == CallOutcome::Missed {
+-        missed_notification(agent, &t.info).await;
++        missed_notification(agent, &t.info, t.line).await;
+         iface::missed_calls_changed(agent).await;
+     }
+     if agent.calls.lock().unwrap().is_empty() {
+         audio::call_mode(&agent.session, false).await;
+         iface::reset_audio(agent).await;
+     }
+-    if let Some(v) = agent.modem_handle().and_then(|m| m.voice) {
++    if let Some(v) = agent.modem_handle(t.line).and_then(|m| m.voice) {
+         let _ = v.delete_call(&t.path.as_ref()).await;
+     }
+ }
+ 
+-async fn missed_notification(agent: &Arc<Agent>, info: &CallInfo) {
++async fn missed_notification(agent: &Arc<Agent>, info: &CallInfo, line: usize) {
+     let count = agent.log.lock().unwrap().unseen_missed().unwrap_or(1);
+     let who = if info.name.is_empty() {
+         agent.display_number(&info.number)
+     } else {
+         info.name.clone()
+     };
++    let line_name = agent.line_name(line);
++    let who = if line_name.is_empty() {
++        who
++    } else {
++        format!("{who} ({line_name})")
++    };
+     let (summary, body) = if count <= 1 {
+         ("Missed call".to_string(), who)
+     } else {
+@@ -425,15 +438,16 @@ pub async fn dial(agent: &Arc<Agent>, raw: &str) -> Result<String, DialError> {
+         );
+         return Err(DialError::Emergency);
+     }
++    let line = agent.preferred_line();
+     let voice = agent
+-        .modem_handle()
++        .modem_handle(line)
+         .and_then(|m| m.voice)
+         .ok_or(DialError::NoModem)?;
+     let path = voice
+         .create_call(mm::call_properties(main))
+         .await
+         .map_err(|e| DialError::Failed(e.to_string()))?;
+-    track(agent.clone(), path.clone()).await;
++    track(agent.clone(), path.clone(), line).await;
+     let key = path.to_string();
+     let post: String = post
+         .chars()
+diff --git a/apps/omatel-agent/src/iface.rs b/apps/omatel-agent/src/iface.rs
+index dd927d1..fc2fc28 100644
+--- a/apps/omatel-agent/src/iface.rs
++++ b/apps/omatel-agent/src/iface.rs
+@@ -211,6 +211,45 @@ impl Phone {
+         ids
+     }
+ 
++    /// The SIMs in service on a phone with two, as shown ("SIM 1 ·
++    /// Operator"), by slot; empty with one SIM.
++    #[zbus(property)]
++    fn lines(&self) -> Vec<String> {
++        let mut names: Vec<String> = (0..crate::LINES)
++            .map(|l| self.agent.line_name(l))
++            .filter(|n| !n.is_empty())
++            .collect();
++        names.sort();
++        names
++    }
++
++    /// The SIM new calls and conversations use, by its slot: 1 or 2.
++    #[zbus(property)]
++    fn preferred_sim(&self) -> u32 {
++        self.agent.slot_of(self.agent.preferred_line()) as u32
++    }
++
++    #[zbus(property)]
++    async fn set_preferred_sim(&self, slot: u32) -> zbus::fdo::Result<()> {
++        if !(1..=2).contains(&slot) {
++            return Err(zbus::fdo::Error::InvalidArgs("SIMs are 1 and 2".into()));
++        }
++        let path = self.agent.preferred_sim_path();
++        let write = || {
++            if let Some(d) = path.parent() {
++                std::fs::create_dir_all(d)?;
++            }
++            std::fs::write(&path, format!("{slot}\n"))
++        };
++        write().map_err(|e: std::io::Error| zbus::fdo::Error::Failed(e.to_string()))
++    }
++
++    /// The line a call is on, as in `Lines`; empty with one SIM.
++    fn line_of_call(&self, id: &str) -> String {
++        let line = self.agent.calls.lock().unwrap().get(id).map(|t| t.line);
++        line.map(|l| self.agent.line_name(l)).unwrap_or_default()
++    }
++
+     #[zbus(property)]
+     fn missed_calls(&self) -> u32 {
+         self.agent.log.lock().unwrap().unseen_missed().unwrap_or(0) as u32
+@@ -480,7 +519,7 @@ impl Messages {
+         self.agent.modem_state.lock().unwrap().as_str() == "ready"
+             && self
+                 .agent
+-                .modem_handle()
++                .modem_handle(self.agent.preferred_line())
+                 .is_some_and(|m| m.messaging.is_some())
+     }
+ 
+@@ -572,6 +611,19 @@ pub async fn silenced_calls_changed(agent: &Agent) {
+     }
+ }
+ 
++pub async fn lines_changed(agent: &Agent) {
++    if let Ok(i) = agent
++        .session
++        .object_server()
++        .interface::<_, Phone>(PHONE_PATH)
++        .await
++    {
++        let p = i.get().await;
++        let _ = p.lines_changed(i.signal_emitter()).await;
++        let _ = p.preferred_sim_changed(i.signal_emitter()).await;
++    }
++}
++
+ pub async fn missed_calls_changed(agent: &Agent) {
+     if let Ok(i) = agent
+         .session
+diff --git a/apps/omatel-agent/src/lib.rs b/apps/omatel-agent/src/lib.rs
+index a155fc2..8b2ac8e 100644
+--- a/apps/omatel-agent/src/lib.rs
++++ b/apps/omatel-agent/src/lib.rs
+@@ -24,6 +24,7 @@
+ mod audio;
+ mod calls;
+ mod iface;
++mod lines;
+ mod metadata;
+ mod mms;
+ mod sms;
+@@ -96,11 +97,17 @@ impl Config {
+     }
+ }
+ 
++/// The lines of a dual SIM phone, by index: the first has mobile data. A
++/// phone with one SIM has the first only.
++pub(crate) const LINES: usize = 2;
++
+ /// A call the agent follows.
+ #[derive(Debug, Clone)]
+ pub(crate) struct Tracked {
+     pub info: CallInfo,
+     pub path: OwnedObjectPath,
++    /// The line it is on (an index below [`LINES`]).
++    pub line: usize,
+     /// Declined here (logged as rejected rather than missed).
+     pub declined: bool,
+     /// From a blocked number: hung up, logged, never shown.
+@@ -130,9 +137,13 @@ pub(crate) struct Notes {
+     pub not_saved: Option<u32>,
+ }
+ 
+-/// The modem the agent is attached to.
++/// A modem the agent is attached to: one line.
+ #[derive(Clone)]
+ pub(crate) struct ModemHandle {
++    /// The slot of its SIM, 1 or 2.
++    pub slot: usize,
++    /// The SIM's operator, or empty.
++    pub operator: String,
+     pub voice: Option<mm::VoiceProxy<'static>>,
+     pub messaging: Option<mm::MessagingProxy<'static>>,
+ }
+@@ -146,10 +157,14 @@ pub struct Agent {
+     pub(crate) blocked: Mutex<BlockList>,
+     pub(crate) contacts: Mutex<AddressBook>,
+     pub(crate) notifier: Notifier,
+-    pub(crate) modem: Mutex<Option<ModemHandle>>,
++    pub(crate) modems: Mutex<[Option<ModemHandle>; LINES]>,
++    /// Each line's own state; `modem_state` is what the phone can do.
++    pub(crate) line_states: Mutex<[String; LINES]>,
+     pub(crate) calls: Mutex<HashMap<String, Tracked>>,
+     pub(crate) notes: Mutex<Notes>,
+     pub(crate) modem_state: Mutex<String>,
++    /// Held while `lines.json` is rewritten.
++    pub(crate) lines_file: Mutex<()>,
+     pub(crate) emergency: Mutex<Vec<String>>,
+     pub(crate) muted: Mutex<bool>,
+     pub(crate) route: Mutex<String>,
+@@ -232,8 +247,74 @@ impl Agent {
+         number::display(raw, &self.region())
+     }
+ 
+-    pub(crate) fn modem_handle(&self) -> Option<ModemHandle> {
+-        self.modem.lock().unwrap().clone()
++    pub(crate) fn modem_handle(&self, line: usize) -> Option<ModemHandle> {
++        self.modems.lock().unwrap().get(line).cloned().flatten()
++    }
++
++    /// Two SIMs are in service: worth saying which.
++    pub(crate) fn has_two_lines(&self) -> bool {
++        self.modems.lock().unwrap().iter().flatten().count() > 1
++    }
++
++    /// The SIM slot of a line, 1 or 2.
++    pub(crate) fn slot_of(&self, line: usize) -> usize {
++        self.modem_handle(line).map_or(line + 1, |m| m.slot)
++    }
++
++    /// The line of the SIM in a slot, while it is in service.
++    pub(crate) fn line_of_slot(&self, slot: usize) -> Option<usize> {
++        self.modems
++            .lock()
++            .unwrap()
++            .iter()
++            .position(|m| m.as_ref().is_some_and(|m| m.slot == slot))
++    }
++
++    /// "SIM 2 · Operator" while there are two lines, else empty. By slot:
++    /// either card can have the first line.
++    pub(crate) fn line_name(&self, line: usize) -> String {
++        if !self.has_two_lines() {
++            return String::new();
++        }
++        match self.modem_handle(line) {
++            Some(m) if !m.operator.is_empty() => format!("SIM {} · {}", m.slot, m.operator),
++            Some(m) => format!("SIM {}", m.slot),
++            None => String::new(),
++        }
++    }
++
++    /// The line for new calls and conversations: the SIM the owner chose
++    /// (its slot in `preferred-sim` beside the settings), else the first
++    /// line, which has mobile data.
++    pub(crate) fn preferred_line(&self) -> usize {
++        let chosen = std::fs::read_to_string(self.preferred_sim_path())
++            .ok()
++            .and_then(|t| t.trim().parse::<usize>().ok())
++            .and_then(|slot| self.line_of_slot(slot));
++        self.usable_line(chosen.unwrap_or(0))
++    }
++
++    pub(crate) fn preferred_sim_path(&self) -> PathBuf {
++        self.cfg.settings_path.with_file_name("preferred-sim")
++    }
++
++    /// `wanted` if it is there and ready, else a line that is, else `wanted`
++    /// if it is there at all, else the first one there.
++    pub(crate) fn usable_line(&self, wanted: usize) -> usize {
++        let there: Vec<bool> = self
++            .modems
++            .lock()
++            .unwrap()
++            .iter()
++            .map(|m| m.is_some())
++            .collect();
++        let states = self.line_states.lock().unwrap();
++        let order = || std::iter::once(wanted).chain(0..LINES);
++        let has = |l: &usize| there.get(*l).copied().unwrap_or(false);
++        order()
++            .find(|l| has(l) && states[*l] == "ready")
++            .or_else(|| order().find(has))
++            .unwrap_or(0)
+     }
+ 
+     pub(crate) fn emergency_numbers(&self) -> Vec<String> {
+@@ -256,6 +337,23 @@ impl Agent {
+         }
+     }
+ 
++    /// One line's state. The phone's is the first line's, unless only the
++    /// second one can make calls.
++    async fn set_line_state(&self, line: usize, state: &str) {
++        let shown = {
++            let mut lines = self.line_states.lock().unwrap();
++            lines[line] = state.to_string();
++            if lines.iter().any(|s| s == "ready") {
++                "ready".to_string()
++            } else if lines[0] == "no-modem" {
++                lines[1].clone()
++            } else {
++                lines[0].clone()
++            }
++        };
++        self.set_modem_state(&shown).await;
++    }
++
+     async fn set_modem_state(&self, state: &str) {
+         let changed = {
+             let mut s = self.modem_state.lock().unwrap();
+@@ -309,10 +407,12 @@ pub async fn start(
+         blocked: Mutex::new(blocked),
+         contacts: Mutex::new(contacts),
+         notifier,
+-        modem: Mutex::new(None),
++        modems: Mutex::new([None, None]),
++        line_states: Mutex::new(["no-modem".into(), "no-modem".into()]),
+         calls: Mutex::new(HashMap::new()),
+         notes: Mutex::new(Notes::default()),
+         modem_state: Mutex::new("no-modem".into()),
++        lines_file: Mutex::new(()),
+         emergency: Mutex::new(Vec::new()),
+         muted: Mutex::new(false),
+         route: Mutex::new("earpiece".into()),
+@@ -334,24 +434,29 @@ pub async fn start(
+     Ok(agent)
+ }
+ 
+-/// Follow ModemManager: attach to its modem whenever there is one.
++/// Follow ModemManager: attach to its modem whenever there is one, and to a
++/// dual SIM modem's second line beside it.
+ pub async fn watch_modems(agent: Arc<Agent>) {
++    tokio::join!(watch_line(agent.clone(), 0), watch_line(agent, 1));
++}
++
++async fn watch_line(agent: Arc<Agent>, line: usize) {
+     loop {
+         if let Err(e) = mm::wait_for_service(&agent.system).await {
+             tracing::warn!(error = %e, "cannot watch ModemManager");
+             tokio::time::sleep(Duration::from_secs(5)).await;
+             continue;
+         }
+-        match attach_when_present(&agent).await {
+-            Ok(()) => tracing::info!("modem gone"),
+-            Err(e) => tracing::warn!(error = %e, "modem watch ended"),
++        match attach_when_present(&agent, line).await {
++            Ok(()) => tracing::info!(line = line + 1, "modem gone"),
++            Err(e) => tracing::warn!(line = line + 1, error = %e, "modem watch ended"),
+         }
+-        detach(&agent).await;
++        detach(&agent, line).await;
+         tokio::time::sleep(Duration::from_millis(500)).await;
+     }
+ }
+ 
+-async fn attach_when_present(agent: &Arc<Agent>) -> anyhow::Result<()> {
++async fn attach_when_present(agent: &Arc<Agent>, line: usize) -> anyhow::Result<()> {
+     let om = zbus::fdo::ObjectManagerProxy::builder(&agent.system)
+         .destination(mm::SERVICE)?
+         .path(mm::PATH)?
+@@ -363,10 +468,11 @@ async fn attach_when_present(agent: &Arc<Agent>) -> anyhow::Result<()> {
+     let mut owners = dbus.receive_name_owner_changed().await?;
+ 
+     let modem = loop {
+-        if let Some(m) = mm::modems(&agent.system).await?.into_iter().next() {
++        let found = mm::modems(&agent.system).await?;
++        if let Some(m) = found.into_iter().find(|m| m.second_line == (line == 1)) {
+             break m;
+         }
+-        agent.set_modem_state("no-modem").await;
++        agent.set_line_state(line, "no-modem").await;
+         tokio::select! {
+             _ = added.next() => {}
+             Some(sig) = owners.next() => {
+@@ -378,7 +484,7 @@ async fn attach_when_present(agent: &Arc<Agent>) -> anyhow::Result<()> {
+             }
+         }
+     };
+-    tracing::info!(path = %modem.path, voice = modem.has_voice, messaging = modem.has_messaging, "modem found");
++    tracing::info!(line = line + 1, path = %modem.path, voice = modem.has_voice, messaging = modem.has_messaging, "modem found");
+ 
+     let modem_proxy = mm::ModemProxy::builder(&agent.system)
+         .path(modem.path.clone())?
+@@ -404,14 +510,25 @@ async fn attach_when_present(agent: &Arc<Agent>) -> anyhow::Result<()> {
+     } else {
+         None
+     };
+-    *agent.modem.lock().unwrap() = Some(ModemHandle {
++    let operator = sim_operator(agent, &modem_proxy).await;
++    let slot = match modem_proxy.primary_sim_slot().await {
++        Ok(n @ 1..=2) => n as usize,
++        _ => line + 1,
++    };
++    agent.modems.lock().unwrap()[line] = Some(ModemHandle {
++        slot,
++        operator,
+         voice: voice.clone(),
+         messaging: messaging.clone(),
+     });
+-    refresh_modem_state(agent, &modem_proxy, voice.as_ref()).await;
+-    refresh_emergency(agent, &modem_proxy).await;
+-    if let Ok(own) = modem_proxy.own_numbers().await {
+-        *agent.own_numbers.lock().unwrap() = own;
++    iface::lines_changed(agent).await;
++    refresh_modem_state(agent, line, &modem_proxy, voice.as_ref()).await;
++    if line == 0 {
++        refresh_emergency(agent, &modem_proxy).await;
++        // For group messages, which go through the first line.
++        if let Ok(own) = modem_proxy.own_numbers().await {
++            *agent.own_numbers.lock().unwrap() = own;
++        }
+     }
+ 
+     let mut state_changes = modem_proxy.receive_state_changed().await;
+@@ -433,27 +550,29 @@ async fn attach_when_present(agent: &Arc<Agent>) -> anyhow::Result<()> {
+     // What was there before we attached.
+     if let Some(v) = &voice {
+         for path in v.list_calls().await.unwrap_or_default() {
+-            calls::track(agent.clone(), path).await;
++            calls::track(agent.clone(), path, line).await;
+         }
+     }
+     if let Some(m) = &messaging {
+         for path in m.list().await.unwrap_or_default() {
+-            tokio::spawn(sms::handle_incoming(agent.clone(), path));
++            tokio::spawn(sms::handle_incoming(agent.clone(), path, line));
+         }
+     }
+ 
+     loop {
+         tokio::select! {
+             Some(_) = state_changes.next() => {
+-                refresh_modem_state(agent, &modem_proxy, voice.as_ref()).await;
+-                refresh_emergency(agent, &modem_proxy).await;
++                refresh_modem_state(agent, line, &modem_proxy, voice.as_ref()).await;
++                if line == 0 {
++                    refresh_emergency(agent, &modem_proxy).await;
++                }
+             }
+             Some(_) = async { match emergency_changes.as_mut() { Some(s) => s.next().await, None => std::future::pending().await } } => {
+-                refresh_modem_state(agent, &modem_proxy, voice.as_ref()).await;
++                refresh_modem_state(agent, line, &modem_proxy, voice.as_ref()).await;
+             }
+             Some(sig) = async { match call_added.as_mut() { Some(s) => s.next().await, None => std::future::pending().await } } => {
+                 if let Ok(a) = sig.args() {
+-                    calls::track(agent.clone(), a.path.clone()).await;
++                    calls::track(agent.clone(), a.path.clone(), line).await;
+                 }
+             }
+             Some(sig) = async { match sms_added.as_mut() { Some(s) => s.next().await, None => std::future::pending().await } } => {
+@@ -462,7 +581,7 @@ async fn attach_when_present(agent: &Arc<Agent>) -> anyhow::Result<()> {
+                 // those are ours to keep too. Our own sends are SUBMIT
+                 // PDUs, which handle_incoming leaves alone.
+                 if let Ok(a) = sig.args() {
+-                    tokio::spawn(sms::handle_incoming(agent.clone(), a.path.clone()));
++                    tokio::spawn(sms::handle_incoming(agent.clone(), a.path.clone(), line));
+                 }
+             }
+             Some(sig) = removed.next() => {
+@@ -486,8 +605,30 @@ async fn attach_when_present(agent: &Arc<Agent>) -> anyhow::Result<()> {
+     }
+ }
+ 
++/// The name on the SIM, or empty.
++async fn sim_operator(agent: &Agent, modem: &mm::ModemProxy<'static>) -> String {
++    let Ok(sim) = modem.sim().await else {
++        return String::new();
++    };
++    if sim.as_str() == "/" {
++        return String::new();
++    }
++    let Ok(builder) = mm::SimProxy::builder(&agent.system).path(sim) else {
++        return String::new();
++    };
++    match builder
++        .cache_properties(zbus::proxy::CacheProperties::No)
++        .build()
++        .await
++    {
++        Ok(p) => p.operator_name().await.unwrap_or_default(),
++        Err(_) => String::new(),
++    }
++}
++
+ async fn refresh_modem_state(
+     agent: &Agent,
++    line: usize,
+     modem: &mm::ModemProxy<'static>,
+     voice: Option<&mm::VoiceProxy<'static>>,
+ ) {
+@@ -498,7 +639,7 @@ async fn refresh_modem_state(
+         None => false,
+     };
+     agent
+-        .set_modem_state(util::modem_state_name(state, reason, emergency_only))
++        .set_line_state(line, util::modem_state_name(state, reason, emergency_only))
+         .await;
+ }
+ 
+@@ -522,12 +663,20 @@ async fn refresh_emergency(agent: &Agent, modem: &mm::ModemProxy<'static>) {
+     }
+ }
+ 
+-async fn detach(agent: &Arc<Agent>) {
+-    *agent.modem.lock().unwrap() = None;
++async fn detach(agent: &Arc<Agent>, line: usize) {
++    agent.modems.lock().unwrap()[line] = None;
+     // Calls on a modem that went away have ended.
+-    let paths: Vec<String> = agent.calls.lock().unwrap().keys().cloned().collect();
++    let paths: Vec<String> = agent
++        .calls
++        .lock()
++        .unwrap()
++        .iter()
++        .filter(|(_, t)| t.line == line)
++        .map(|(p, _)| p.clone())
++        .collect();
+     for p in paths {
+         calls::ended(agent, &p, mm::call_reason::ERROR).await;
+     }
+-    agent.set_modem_state("no-modem").await;
++    agent.set_line_state(line, "no-modem").await;
++    iface::lines_changed(agent).await;
+ }
+diff --git a/apps/omatel-agent/src/lines.rs b/apps/omatel-agent/src/lines.rs
+new file mode 100644
+index 0000000..2f22d71
+--- /dev/null
++++ b/apps/omatel-agent/src/lines.rs
+@@ -0,0 +1,47 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++//! Which SIM of a dual SIM phone each conversation was last written to on,
++//! in `lines.json` beside the message store: conversation id to SIM slot, 1
++//! or 2. Noted while two SIMs are in service only, so a phone with one never
++//! has the file.
++
++use std::collections::BTreeMap;
++use std::path::PathBuf;
++
++use crate::Agent;
++
++fn path(agent: &Agent) -> PathBuf {
++    agent.cfg.data_dir.join("lines.json")
++}
++
++fn load(agent: &Agent) -> BTreeMap<i64, usize> {
++    std::fs::read(path(agent))
++        .ok()
++        .and_then(|t| serde_json::from_slice(&t).ok())
++        .unwrap_or_default()
++}
++
++/// The line a conversation is on, if its SIM was noted and is in service.
++pub(crate) fn of(agent: &Agent, conversation: i64) -> Option<usize> {
++    let slot = *load(agent).get(&conversation)?;
++    agent.line_of_slot(slot)
++}
++
++pub(crate) fn remember(agent: &Agent, conversation: i64, line: usize) -> std::io::Result<()> {
++    if !agent.has_two_lines() {
++        return Ok(());
++    }
++    let slot = agent.slot_of(line);
++    // Two messages can be stored at once; the lock keeps both notes.
++    let _one = agent.lines_file.lock().unwrap();
++    let mut all = load(agent);
++    if all.insert(conversation, slot) == Some(slot) {
++        return Ok(());
++    }
++    let to = path(agent);
++    let tmp = to.with_extension("json.tmp");
++    std::fs::write(
++        &tmp,
++        serde_json::to_vec(&all).map_err(std::io::Error::other)?,
++    )?;
++    std::fs::rename(tmp, to)
++}
+diff --git a/apps/omatel-agent/src/sms.rs b/apps/omatel-agent/src/sms.rs
+index 01977f6..587fbab 100644
+--- a/apps/omatel-agent/src/sms.rs
++++ b/apps/omatel-agent/src/sms.rs
+@@ -12,7 +12,7 @@ use omatel_notify::{Notification, DEFAULT_ACTION, MESSAGES};
+ use omatel_store::{Direction, MessageState, NewIncoming};
+ use zbus::zvariant::OwnedObjectPath;
+ 
+-use crate::{iface, mms, Agent, Target};
++use crate::{iface, lines, mms, Agent, Target};
+ 
+ /// How long a sent message's delivery report is awaited.
+ const DELIVERY_WAIT: Duration = Duration::from_secs(48 * 3600);
+@@ -25,14 +25,14 @@ async fn sms_proxy(agent: &Agent, path: &OwnedObjectPath) -> zbus::Result<mm::Sm
+ }
+ 
+ /// A message the modem holds: store it if it is a received text.
+-pub async fn handle_incoming(agent: Arc<Agent>, path: OwnedObjectPath) {
++pub async fn handle_incoming(agent: Arc<Agent>, path: OwnedObjectPath, line: usize) {
+     let key = path.to_string();
+     if !agent.handling.lock().unwrap().insert(key.clone()) {
+         return;
+     }
+     let mut retried = false;
+     loop {
+-        match store_one(&agent, &path).await {
++        match store_one(&agent, &path, line).await {
+             Ok(()) => break,
+             Err(e) if !retried => {
+                 tracing::warn!(path = %key, error = %e, "SMS not stored yet; trying again in 30 s");
+@@ -49,7 +49,7 @@ pub async fn handle_incoming(agent: Arc<Agent>, path: OwnedObjectPath) {
+     agent.handling.lock().unwrap().remove(&key);
+ }
+ 
+-async fn store_one(agent: &Arc<Agent>, path: &OwnedObjectPath) -> anyhow::Result<()> {
++async fn store_one(agent: &Arc<Agent>, path: &OwnedObjectPath, line: usize) -> anyhow::Result<()> {
+     let mut info = mm::SmsInfo::read(&agent.system, path.clone()).await?;
+     if info.state == mm::sms_state::RECEIVING {
+         // A multipart message still arriving: wait for the rest.
+@@ -87,14 +87,18 @@ async fn store_one(agent: &Arc<Agent>, path: &OwnedObjectPath) -> anyhow::Result
+             received_at: None,
+         })?;
+     // On disk now (synchronous=FULL): the modem's copy can go.
+-    if let Some(m) = agent.modem_handle().and_then(|m| m.messaging) {
++    if let Some(m) = agent.modem_handle(line).and_then(|m| m.messaging) {
+         if let Err(e) = m.delete(&path.as_ref()).await {
+             tracing::warn!(path = %path, error = %e, "stored SMS not deleted from the modem");
+         }
+     }
+     match stored {
+         Some((conversation, id)) => {
+-            tracing::info!(path = %path, conversation, message_id = id, "SMS stored");
++            tracing::info!(path = %path, line = line + 1, conversation, message_id = id, "SMS stored");
++            // Answers go out on the line the other side wrote to.
++            if let Err(e) = lines::remember(agent, conversation, line) {
++                tracing::warn!(error = %e, "the message's line not remembered");
++            }
+             iface::messages_changed(agent, conversation).await;
+             notify(agent, conversation).await;
+         }
+@@ -373,7 +377,9 @@ async fn deliver(agent: Arc<Agent>, conversation: i64, id: i64) {
+     let Some(to) = numbers.first().cloned() else {
+         return fail(&agent, conversation, id, "no recipient").await;
+     };
+-    let Some(messaging) = agent.modem_handle().and_then(|m| m.messaging) else {
++    let line = agent
++        .usable_line(lines::of(&agent, conversation).unwrap_or_else(|| agent.preferred_line()));
++    let Some(messaging) = agent.modem_handle(line).and_then(|m| m.messaging) else {
+         return fail(&agent, conversation, id, "no modem").await;
+     };
+     let report = agent.settings().delivery_reports;
+@@ -403,7 +409,7 @@ async fn deliver(agent: Arc<Agent>, conversation: i64, id: i64) {
+         let _ = agent.messages.lock().unwrap().set_mm_path(id, None);
+         return fail(&agent, conversation, id, "not sent").await;
+     }
+-    tracing::info!(path = %path, message_id = id, "SMS sent");
++    tracing::info!(path = %path, line = line + 1, message_id = id, "SMS sent");
+     let _ = agent
+         .messages
+         .lock()
+diff --git a/apps/omatel-agent/tests/agent.rs b/apps/omatel-agent/tests/agent.rs
+index af68627..214c431 100644
+--- a/apps/omatel-agent/tests/agent.rs
++++ b/apps/omatel-agent/tests/agent.rs
+@@ -56,6 +56,10 @@ fn write_settings(path: &std::path::Path, text: &str) {
+ }
+ 
+ async fn rig_with(locked: bool, inline_reply: bool) -> Rig {
++    rig_in_slot(locked, inline_reply, 1).await
++}
++
++async fn rig_in_slot(locked: bool, inline_reply: bool, slot: u32) -> Rig {
+     let system = PrivateBus::start().unwrap();
+     let session = PrivateBus::start().unwrap();
+     let dir = tempfile::tempdir().unwrap();
+@@ -68,7 +72,7 @@ async fn rig_with(locked: bool, inline_reply: bool) -> Rig {
+     });
+     book.save(&c).unwrap();
+ 
+-    let modem = MockModem::start(system.connect().await.unwrap())
++    let modem = MockModem::start_in_slot(system.connect().await.unwrap(), slot)
+         .await
+         .unwrap();
+     let notes = MockNotifications::start(session.connect().await.unwrap(), inline_reply)
+@@ -768,3 +772,129 @@ async fn a_call_rings_until_it_is_ended() {
+     r.phone.decline(path.as_str()).await.unwrap();
+     eventually(|| async { *f.ended.lock().unwrap() == vec![7] }).await;
+ }
++
++/// A rig with a second SIM in service.
++async fn two_sims() -> (Rig, MockModem) {
++    let r = rig().await;
++    let second = r.modem.add_second_line(2).await.unwrap();
++    eventually(|| async { r.phone.lines().await.unwrap().len() == 2 }).await;
++    (r, second)
++}
++
++#[tokio::test]
++async fn one_sim_has_no_line_names() {
++    let r = rig().await;
++    assert!(r.phone.lines().await.unwrap().is_empty());
++    let call = r.modem.ring(FRIEND).await.unwrap();
++    eventually(|| async { r.notes.open().iter().any(|n| n.summary == "Incoming call") }).await;
++    assert_eq!(r.phone.line_of_call(call.as_str()).await.unwrap(), "");
++    assert!(r.notes.open().iter().all(|n| !n.body.contains("SIM")));
++    r.modem.receive_sms(FRIEND, "Hi", "").await.unwrap();
++    eventually(|| async { r.modem.deleted_sms().len() == 1 }).await;
++    assert!(!r.dir.path().join("data/lines.json").exists());
++}
++
++#[tokio::test]
++async fn both_sims_ring_and_say_which() {
++    let (r, second) = two_sims().await;
++    assert_eq!(
++        r.phone.lines().await.unwrap(),
++        ["SIM 1 · Test Network", "SIM 2 · Other Network"]
++    );
++    let call = second.ring(FRIEND).await.unwrap();
++    eventually(|| async {
++        r.notes
++            .open()
++            .iter()
++            .any(|n| n.summary == "Incoming call" && n.body.contains("SIM 2 · Other Network"))
++    })
++    .await;
++    assert_eq!(
++        r.phone.line_of_call(call.as_str()).await.unwrap(),
++        "SIM 2 · Other Network"
++    );
++    r.phone.answer(call.as_str()).await.unwrap();
++    eventually(|| async { second.accepted().len() == 1 }).await;
++    r.phone.hangup(call.as_str()).await.unwrap();
++    // Cleaned up on its own line.
++    eventually(|| async { second.deleted_calls().len() == 1 }).await;
++    assert!(r.modem.deleted_calls().is_empty());
++
++    let call = r.modem.ring(STRANGER).await.unwrap();
++    eventually(|| async {
++        r.phone.line_of_call(call.as_str()).await.unwrap() == "SIM 1 · Test Network"
++    })
++    .await;
++}
++
++#[tokio::test]
++async fn a_text_is_answered_on_the_sim_it_came_to() {
++    let (r, second) = two_sims().await;
++    second.receive_sms(FRIEND, "To SIM 2", "").await.unwrap();
++    eventually(|| async { second.deleted_sms().len() == 1 }).await;
++    assert!(r.modem.deleted_sms().is_empty());
++    r.messages.send(FRIEND, "From SIM 2").await.unwrap();
++    eventually(|| async { second.sent().len() == 1 }).await;
++    // The same person writes to the other SIM: answers follow.
++    r.modem.receive_sms(FRIEND, "To SIM 1", "").await.unwrap();
++    eventually(|| async { r.modem.deleted_sms().iter().any(|p| p.ends_with("/0")) }).await;
++    r.messages.send(FRIEND, "From SIM 1").await.unwrap();
++    eventually(|| async { r.modem.sent().len() == 1 }).await;
++    assert_eq!(second.sent().len(), 1);
++}
++
++#[tokio::test]
++async fn new_calls_and_texts_use_the_preferred_sim() {
++    let (r, second) = two_sims().await;
++    assert_eq!(r.phone.preferred_sim().await.unwrap(), 1);
++    r.phone.set_preferred_sim(2).await.unwrap();
++    assert_eq!(r.phone.preferred_sim().await.unwrap(), 2);
++    assert!(r.phone.set_preferred_sim(3).await.is_err());
++    let id = r.phone.dial(STRANGER).await.unwrap();
++    assert!(second.calls().contains(&id));
++    r.phone.hangup(&id).await.unwrap();
++    r.messages.send(STRANGER, "Hello").await.unwrap();
++    eventually(|| async { second.sent().len() == 1 }).await;
++    assert!(r.modem.sent().is_empty() && r.modem.calls().is_empty());
++}
++
++#[tokio::test]
++async fn a_sim_that_goes_ends_only_its_calls_and_the_other_takes_over() {
++    let (r, second) = two_sims().await;
++    r.phone.set_preferred_sim(2).await.unwrap();
++    let first_call = r.modem.ring(FRIEND).await.unwrap();
++    second.ring(STRANGER).await.unwrap();
++    eventually(|| async { r.phone.list_calls().await.unwrap().len() == 2 }).await;
++    second.remove().await.unwrap();
++    eventually(|| async { r.phone.lines().await.unwrap().is_empty() }).await;
++    let left = r.phone.list_calls().await.unwrap();
++    assert_eq!(left.len(), 1);
++    assert_eq!(left[0].id, first_call.as_str());
++    assert_eq!(r.phone.modem_state().await.unwrap(), "ready");
++    // The preferred SIM isn't there: the call goes out on the one that is.
++    assert_eq!(r.phone.preferred_sim().await.unwrap(), 1);
++    r.phone.hangup("").await.unwrap();
++    let id = r.phone.dial(STRANGER).await.unwrap();
++    assert!(r.modem.calls().contains(&id));
++}
++
++#[tokio::test]
++async fn sims_are_named_by_slot_whichever_has_the_first_line() {
++    // Slot 2's card was chosen for mobile data: it has the first line.
++    let r = rig_in_slot(false, true, 2).await;
++    let other = r.modem.add_second_line(1).await.unwrap();
++    eventually(|| async { r.phone.lines().await.unwrap().len() == 2 }).await;
++    assert_eq!(
++        r.phone.lines().await.unwrap(),
++        ["SIM 1 · Other Network", "SIM 2 · Test Network"]
++    );
++    // Nothing chosen: new calls go out on the first line's SIM.
++    assert_eq!(r.phone.preferred_sim().await.unwrap(), 2);
++    r.phone.set_preferred_sim(1).await.unwrap();
++    let id = r.phone.dial(STRANGER).await.unwrap();
++    assert!(other.calls().contains(&id));
++    assert_eq!(
++        r.phone.line_of_call(&id).await.unwrap(),
++        "SIM 1 · Other Network"
++    );
++}
+diff --git a/crates/omatel-api/src/lib.rs b/crates/omatel-api/src/lib.rs
+index bbaeb75..934d8d3 100644
+--- a/crates/omatel-api/src/lib.rs
++++ b/crates/omatel-api/src/lib.rs
+@@ -189,6 +189,16 @@ pub trait Phone1 {
+     fn missed_calls(&self) -> zbus::Result<u32>;
+     #[zbus(property)]
+     fn silenced_calls(&self) -> zbus::Result<Vec<String>>;
++    /// On a phone with two SIMs in service, their names; else empty.
++    #[zbus(property)]
++    fn lines(&self) -> zbus::Result<Vec<String>>;
++    /// The SIM for new calls and conversations, by its slot: 1 or 2.
++    #[zbus(property)]
++    fn preferred_sim(&self) -> zbus::Result<u32>;
++    #[zbus(property)]
++    fn set_preferred_sim(&self, slot: u32) -> zbus::Result<()>;
++    /// A call's line, as in `lines`; empty with one SIM.
++    fn line_of_call(&self, id: &str) -> zbus::Result<String>;
+ 
+     #[zbus(signal)]
+     fn incoming_call(&self, id: String, number: String, name: String) -> zbus::Result<()>;
+diff --git a/crates/omatel-mm/src/lib.rs b/crates/omatel-mm/src/lib.rs
+index 9d89c41..7a5cafb 100644
+--- a/crates/omatel-mm/src/lib.rs
++++ b/crates/omatel-mm/src/lib.rs
+@@ -183,9 +183,13 @@ pub struct ModemObject {
+     pub path: OwnedObjectPath,
+     pub has_voice: bool,
+     pub has_messaging: bool,
++    /// The second line of a dual SIM modem, which has a modem object of its
++    /// own whose device is the first one's with "-line-2" after it.
++    pub second_line: bool,
+ }
+ 
+-/// The modems ModemManager exports now: voice-capable ones first.
++/// The modems ModemManager exports now: a first line before a second one,
++/// then voice-capable ones first.
+ pub async fn modems(conn: &Connection) -> Result<Vec<ModemObject>> {
+     let om = zbus::fdo::ObjectManagerProxy::builder(conn)
+         .destination(SERVICE)?
+@@ -197,14 +201,21 @@ pub async fn modems(conn: &Connection) -> Result<Vec<ModemObject>> {
+         .into_iter()
+         .filter_map(|(path, ifaces)| {
+             let names: Vec<String> = ifaces.keys().map(|k| k.to_string()).collect();
++            let second_line = ifaces
++                .iter()
++                .find(|(k, _)| k.as_str() == IFACE_MODEM)
++                .and_then(|(_, p)| p.get("Device"))
++                .and_then(|v| <&str>::try_from(v).ok())
++                .is_some_and(|d| d.ends_with("-line-2"));
+             names.iter().any(|n| n == IFACE_MODEM).then(|| ModemObject {
+                 path,
+                 has_voice: names.iter().any(|n| n == IFACE_VOICE),
+                 has_messaging: names.iter().any(|n| n == IFACE_MESSAGING),
++                second_line,
+             })
+         })
+         .collect();
+-    out.sort_by_key(|m| (!m.has_voice, m.path.to_string()));
++    out.sort_by_key(|m| (m.second_line, !m.has_voice, m.path.to_string()));
+     Ok(out)
+ }
+ 
+diff --git a/crates/omatel-mm/src/proxies.rs b/crates/omatel-mm/src/proxies.rs
+index e6fa39b..f5c7b6f 100644
+--- a/crates/omatel-mm/src/proxies.rs
++++ b/crates/omatel-mm/src/proxies.rs
+@@ -33,6 +33,8 @@ pub mod modem {
+         #[zbus(property)]
+         fn own_numbers(&self) -> zbus::Result<Vec<String>>;
+         #[zbus(property)]
++        fn primary_sim_slot(&self) -> zbus::Result<u32>;
++        #[zbus(property)]
+         fn signal_quality(&self) -> zbus::Result<(u32, bool)>;
+         #[zbus(property)]
+         fn access_technologies(&self) -> zbus::Result<u32>;
+diff --git a/crates/omatel-mock/src/mm.rs b/crates/omatel-mock/src/mm.rs
+index 1e7bd9d..7c061d9 100644
+--- a/crates/omatel-mock/src/mm.rs
++++ b/crates/omatel-mock/src/mm.rs
+@@ -25,6 +25,9 @@ pub const SERVICE: &str = "org.freedesktop.ModemManager1";
+ pub const ROOT: &str = "/org/freedesktop/ModemManager1";
+ pub const MODEM: &str = "/org/freedesktop/ModemManager1/Modem/0";
+ pub const SIM: &str = "/org/freedesktop/ModemManager1/SIM/0";
++/// A dual SIM modem's second line ([`MockModem::add_second_line`]).
++pub const MODEM_2: &str = "/org/freedesktop/ModemManager1/Modem/1";
++pub const SIM_2: &str = "/org/freedesktop/ModemManager1/SIM/1";
+ 
+ const CALL_DIALING: i32 = 1;
+ const CALL_RINGING_OUT: i32 = 2;
+@@ -48,6 +51,8 @@ pub struct Sent {
+ 
+ #[derive(Default)]
+ struct Shared {
++    /// The modem object these calls and messages are on.
++    modem: &'static str,
+     next_call: u32,
+     next_sms: u32,
+     calls: Vec<OwnedObjectPath>,
+@@ -90,6 +95,9 @@ impl Manager {
+ 
+ struct ModemIface {
+     state: i32,
++    device: &'static str,
++    sim: &'static str,
++    slot: u32,
+ }
+ 
+ #[interface(name = "org.freedesktop.ModemManager1.Modem")]
+@@ -103,6 +111,14 @@ impl ModemIface {
+         self.state
+     }
+     #[zbus(property)]
++    fn primary_sim_slot(&self) -> u32 {
++        self.slot
++    }
++    #[zbus(property)]
++    fn device(&self) -> String {
++        self.device.into()
++    }
++    #[zbus(property)]
+     fn state_failed_reason(&self) -> u32 {
+         0
+     }
+@@ -112,7 +128,7 @@ impl ModemIface {
+     }
+     #[zbus(property)]
+     fn sim(&self) -> OwnedObjectPath {
+-        OwnedObjectPath::try_from(SIM).expect("path")
++        OwnedObjectPath::try_from(self.sim).expect("path")
+     }
+     #[zbus(property)]
+     fn own_numbers(&self) -> Vec<String> {
+@@ -158,7 +174,9 @@ impl Modem3gppIface {
+     }
+ }
+ 
+-struct SimIface;
++struct SimIface {
++    operator: &'static str,
++}
+ 
+ #[interface(name = "org.freedesktop.ModemManager1.Sim")]
+ impl SimIface {
+@@ -168,7 +186,7 @@ impl SimIface {
+     }
+     #[zbus(property)]
+     fn operator_name(&self) -> String {
+-        "Test Network".into()
++        self.operator.into()
+     }
+     #[zbus(property)]
+     fn emergency_numbers(&self) -> Vec<String> {
+@@ -426,7 +444,8 @@ async fn new_call(
+     };
+     server.at(path.as_str(), call).await?;
+     state.lock().unwrap().calls.push(path.clone());
+-    let voice = server.interface::<_, VoiceIface>(MODEM).await?;
++    let modem = state.lock().unwrap().modem;
++    let voice = server.interface::<_, VoiceIface>(modem).await?;
+     let emitter = voice.signal_emitter().clone();
+     voice.get().await.calls_changed(&emitter).await?;
+     VoiceIface::call_added(&emitter, path.as_ref()).await?;
+@@ -541,7 +560,8 @@ async fn add_sms(
+     };
+     server.at(path.as_str(), sms).await?;
+     state.lock().unwrap().messages.push(path.clone());
+-    let messaging = server.interface::<_, MessagingIface>(MODEM).await?;
++    let modem = state.lock().unwrap().modem;
++    let messaging = server.interface::<_, MessagingIface>(modem).await?;
+     let emitter = messaging.signal_emitter().clone();
+     messaging.get().await.messages_changed(&emitter).await?;
+     MessagingIface::added(&emitter, path.as_ref(), received).await?;
+@@ -646,46 +666,108 @@ impl SmsIface {
+     }
+ }
+ 
++/// The modem object comes last, whole: ModemManager announces a modem with
++/// all its interfaces.
++async fn serve_line(
++    server: &ObjectServer,
++    state: &State,
++    device: &'static str,
++    sim: &'static str,
++    slot: u32,
++    operator: &'static str,
++) -> zbus::Result<()> {
++    let modem = state.lock().unwrap().modem;
++    server.at(sim, SimIface { operator }).await?;
++    server.at(modem, Modem3gppIface).await?;
++    server
++        .at(
++            modem,
++            VoiceIface {
++                state: state.clone(),
++            },
++        )
++        .await?;
++    server
++        .at(
++            modem,
++            MessagingIface {
++                state: state.clone(),
++            },
++        )
++        .await?;
++    server
++        .at(
++            modem,
++            ModemIface {
++                state: 8, // registered
++                device,
++                sim,
++                slot,
++            },
++        )
++        .await?;
++    Ok(())
++}
++
+ impl MockModem {
+     /// Serve the mock on `conn` and take ModemManager's bus name.
+     pub async fn start(conn: Connection) -> zbus::Result<MockModem> {
++        MockModem::start_in_slot(conn, 1).await
++    }
++
++    /// The same, with the first line's SIM in another slot.
++    pub async fn start_in_slot(conn: Connection, first_slot: u32) -> zbus::Result<MockModem> {
+         let state: State = Arc::new(Mutex::new(Shared {
++            modem: MODEM,
+             auto_answer: true,
+             ..Shared::default()
+         }));
+         let server = conn.object_server();
+         server.at(ROOT, fdo::ObjectManager).await?;
+         server.at(ROOT, Manager).await?;
+-        server
+-            .at(
+-                MODEM,
+-                ModemIface {
+-                    state: 8, // registered
+-                },
+-            )
+-            .await?;
+-        server.at(MODEM, Modem3gppIface).await?;
+-        server
+-            .at(
+-                MODEM,
+-                VoiceIface {
+-                    state: state.clone(),
+-                },
+-            )
+-            .await?;
+-        server
+-            .at(
+-                MODEM,
+-                MessagingIface {
+-                    state: state.clone(),
+-                },
+-            )
+-            .await?;
+-        server.at(SIM, SimIface).await?;
++        serve_line(server, &state, "qcom-soc", SIM, first_slot, "Test Network").await?;
+         conn.request_name(SERVICE).await?;
+         Ok(MockModem { conn, state })
+     }
+ 
++    /// The second line of a dual SIM modem appears: another modem object,
++    /// driven like the first, its SIM in `slot`. Its calls and messages count from 100, as
++    /// ModemManager numbers those of all its modems in one row.
++    pub async fn add_second_line(&self, slot: u32) -> zbus::Result<MockModem> {
++        let state: State = Arc::new(Mutex::new(Shared {
++            modem: MODEM_2,
++            auto_answer: true,
++            next_call: 100,
++            next_sms: 100,
++            ..Shared::default()
++        }));
++        let server = self.conn.object_server();
++        serve_line(
++            server,
++            &state,
++            "qcom-soc-line-2",
++            SIM_2,
++            slot,
++            "Other Network",
++        )
++        .await?;
++        Ok(MockModem {
++            conn: self.conn.clone(),
++            state,
++        })
++    }
++
++    /// This line's modem object goes, as when its SIM is taken out.
++    pub async fn remove(&self) -> zbus::Result<()> {
++        let modem = self.state.lock().unwrap().modem;
++        let server = self.conn.object_server();
++        server.remove::<VoiceIface, _>(modem).await?;
++        server.remove::<MessagingIface, _>(modem).await?;
++        server.remove::<Modem3gppIface, _>(modem).await?;
++        server.remove::<ModemIface, _>(modem).await?;
++        Ok(())
++    }
++
+     pub fn connection(&self) -> &Connection {
+         &self.conn
+     }
+@@ -699,11 +781,15 @@ impl MockModem {
+     /// change, as ModemManager does when the network allows emergency calls
+     /// only (and again when it clears), with no change to the modem's State.
+     pub async fn set_emergency_only(&self, on: bool) -> zbus::Result<()> {
+-        self.state.lock().unwrap().emergency_only = on;
++        let modem = {
++            let mut s = self.state.lock().unwrap();
++            s.emergency_only = on;
++            s.modem
++        };
+         let iface = self
+             .conn
+             .object_server()
+-            .interface::<_, VoiceIface>(MODEM)
++            .interface::<_, VoiceIface>(modem)
+             .await?;
+         let emitter = iface.signal_emitter().clone();
+         let voice = iface.get().await;

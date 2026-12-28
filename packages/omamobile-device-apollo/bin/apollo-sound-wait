@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# PipeWire opens the speakers as it starts. Not while their firmware is being
+# loaded and calibrated: both amps failed that way, and stayed silent. At most
+# 20 s, so that a phone without the calibration has its sound too.
+i=0
+until [ -e "${1:-/run/apollo-speaker-cal.done}" ] || [ "$i" -ge "${2:-100}" ]; do
+	i=$((i + 1))
+	sleep 0.2
+done
+exit 0

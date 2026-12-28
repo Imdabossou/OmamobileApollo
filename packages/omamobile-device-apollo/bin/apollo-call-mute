@@ -1,0 +1,39 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Mutes the microphone in a call. The mute button switches "VoiceMMode1 Capture
+# Switch", which asks the audio DSP to mute the call. The DSP accepts that, and
+# the other side still hears everything. So this turns the call microphone's
+# decimator to silence as well, before the DSP gets any of it. Decimator 0 is
+# only that microphone's: the ultrasound proximity uses decimator 2.
+# Switching to the speaker sets the level again in the middle of a call, so the
+# level is watched too. Asleep between changes of the mixer: nothing is polled.
+set -u
+card=${APOLLO_CARD:-X10T}
+switch='VoiceMMode1 Capture Switch' level='TX_DEC0 Volume' normal=84
+saved=
+
+get() { amixer -c "$card" cget name="$1" 2>/dev/null | sed -n 's/^  : values=//p'; }
+put() { amixer -c "$card" -q cset name="$level" "$1" >/dev/null 2>&1; }
+
+sync() {
+  local s v
+  s=$(get "$switch"); v=$(get "$level")
+  if [[ $s == off ]]; then
+    [[ $v == 0 ]] && return
+    [[ $v ]] && saved=$v
+    put 0 || put 0 || echo "the microphone could not be muted" >&2
+  elif [[ $s == on && $v == 0 ]]; then
+    put "${saved:-$normal}"; saved=
+  fi
+}
+
+# the first line only comes with a change: look at how things are once it listens
+exec {events}< <(exec stdbuf -oL amixer -c "$card" events 2>/dev/null)
+sleep 0.3
+sync
+while read -r line <&"$events"; do
+  case $line in
+    *"name='$switch'"* | *"name='$level'"*) sync ;;
+  esac
+done
+exit 1 # the card went away: systemd starts this again

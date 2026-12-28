@@ -34,6 +34,7 @@ _mpv_direct() {
 post_install() {
   _camera_lenses
   _mpv_direct
+  /usr/lib/omamobile-apollo/apollo-alsa-state || true
 }
 
 pre_upgrade() {
@@ -43,4 +44,5 @@ pre_upgrade() {
 post_upgrade() {
   _camera_lenses
   _mpv_direct
+  /usr/lib/omamobile-apollo/apollo-alsa-state || true
 }

@@ -1105,6 +1105,18 @@ above are for a fault of its own and stay.
   boom. 0065 refuses it for every chip with a driver (i2c-dev is built in, so
   from the next image on). The firmware's REINIT commands (4, 3) kill it until a
   restart.
+- **Silent from boot (same day):** after a restart both amps' firmware reported
+  an error 1.2 s after its first start and never ran again. The start check kept
+  them silent, a call vibrated without ringing, and Quickshell crashed when
+  PipeWire reported the output's error (the crash is Quickshell's own and
+  open). In that boot PipeWire opened the speakers while `alsactl restore` and
+  `apollo-speaker-cal` were still writing to them; in earlier boots the restore
+  was mostly long done. alsactl had saved the firmware's insides, 90 controls
+  with its command register among them, and put them back at each boot. Which of
+  the writes stopped it isn't known. Now `apollo-alsa-state` takes those out of
+  the saved state, and PipeWire waits for the calibration
+  (`apollo-sound-wait`, at most 20 s).
+- An amp whose firmware has failed stays silent until a restart: open.
 - Test sound with the amps turned down first (`amixer` numid 2 and 20 to 2),
   for a few seconds.
 
@@ -1218,8 +1230,9 @@ nothing, and the volume keys jumped back to 68 %. Three causes:
   with the input cut until then. Tested without sound by a build that skips the
   wait for the clock: both amps started each time, also when stopped early.
   **What starts them early isn't known**: the sound profile, the voice PCM and a
-  ringing stream in 26 orders didn't do it without a real call. A real call
-  with 0066 is still to be made.
+  ringing stream in 26 orders didn't do it without a real call. In the first
+  real call with 0066 both amps logged "Started once the clock ran", and the
+  owner heard the ringtone and the loudspeaker.
 - **The speaker button.** The Phone app only uses callaudiod if it runs, and
   after a restart nothing had started it (`applied: false` in omatel-agent's
   log). callaudiod 3.2 runs from login on.
@@ -1235,6 +1248,14 @@ own at the start and end of every call. Now it only chooses a call's own, and
 `apollo-connected-output.lua` chooses a Bluetooth or USB output as it connects,
 once per connection. Settings > Sound picks another, and the microphone; a
 headset's is never picked by itself, as its sound drops to call quality.
+
+**Mute did nothing.** The button reached `VoiceMMode1 Capture Switch`, which has
+the kernel send the DSP a mute for the call's stream. The DSP reported no error,
+and the other side still heard everything. Why isn't known. `apollo-call-mute`
+now also turns the call microphone's decimator to silence, before the DSP
+(`TX_DEC0 Volume` 0; proximity uses decimator 2). It waits for changes of the
+mixer and polls nothing. Confirmed in a real call. Switching to the speaker while
+muted sets the level again: it is silenced again at once, tried without a call.
 
 ## Two SIMs (2026-12-28)
 

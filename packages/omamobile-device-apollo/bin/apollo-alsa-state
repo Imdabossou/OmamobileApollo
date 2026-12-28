@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Takes the insides of the speaker amps' firmware out of alsactl's saved mixer
+# state. They are mixer controls, its command register among them, and alsactl
+# puts all of them back at every boot: into a firmware that is starting, which
+# can stop it until the next restart. The rest stays as saved.
+f=${1:-/var/lib/alsa/asound.state}
+[ -f "$f" ] || exit 0
+grep -q "name '[A-Z]* DSP1 Protection " "$f" || exit 0
+t=$(mktemp "$f.XXXXXX") || exit 1
+trap 'rm -f "$t"' EXIT
+awk '
+	/^\tcontrol\.[0-9]+ \{$/ { held = ""; inside = 1; drop = 0 }
+	inside {
+		held = held $0 "\n"
+		if ($0 ~ /^\t\tname .[A-Z]+ DSP1 Protection /) drop = 1
+		if ($0 == "\t}") { inside = 0; if (!drop) printf "%s", held }
+		next
+	}
+	{ print }
+	END { if (inside) exit 1 }
+' "$f" >"$t" && [ -s "$t" ] && chmod 644 "$t" && mv "$t" "$f"

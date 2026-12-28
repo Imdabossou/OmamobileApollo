@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: MIT
 [Unit]
 Description=CS35L41 speaker calibration from persist (read-only)
-After=omamobile-apollo-firmware.service
+# alsactl writes to the amps too
+After=omamobile-apollo-firmware.service alsa-restore.service
 ConditionPathExists=/var/lib/omamobile/apollo-firmware.stamp
 
 [Service]
 Type=exec
 ExecStart=/usr/lib/omamobile-apollo/apollo-speaker-cal
+# also when it failed: apollo-sound-wait holds PipeWire until this is there
+ExecStopPost=/usr/bin/touch /run/apollo-speaker-cal.done

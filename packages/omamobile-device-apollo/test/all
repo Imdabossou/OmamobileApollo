@@ -4,8 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 bash -n PKGBUILD
-for f in bin/apollo-amp-tune bin/apollo-speaker-cal bin/apollo-rtc bin/apollo-driver bin/apollo-camera bin/*-display-wait reboot; do sh -n "$f"; done
-for f in bin/apollo-modem bin/apollo-sensors bin/apollo-fingerprint; do bash -n "$f"; done
+for f in bin/apollo-amp-tune bin/apollo-speaker-cal bin/apollo-alsa-state bin/apollo-sound-wait bin/apollo-rtc bin/apollo-driver bin/apollo-camera bin/*-display-wait reboot; do sh -n "$f"; done
+for f in bin/apollo-modem bin/apollo-sensors bin/apollo-fingerprint bin/apollo-call-mute; do bash -n "$f"; done
 python3 -I -m py_compile bin/apollo-efs-sync bin/apollo-qrtr-seq bin/apollo-voicecal 2>&1 && rm -rf bin/__pycache__
 echo ok scripts
 # the phone's name: the sku tells the Pro, an owner's own lines stay
@@ -161,6 +161,49 @@ grep -q 'firefox/omamobile-apollo.js" "$pkgdir/etc/firefox/defaults/pref/omamobi
 grep -q 'bar-cutout.json" "$pkgdir/usr/share/omamobile/shell/bar-cutout.json"' PKGBUILD
 grep -q 'wireplumber.conf.d.*wireplumber/\*.conf' PKGBUILD
 grep -q 'wireplumber/scripts.*wireplumber/scripts/\*.lua' PKGBUILD
+# the amps' firmware controls leave the saved mixer state, everything else stays
+t=$(mktemp -d)
+c() { printf "\tcontrol.%s {\n\t\tiface MIXER\n\t\tname '%s'\n\t\tvalue 8\n\t\tcomment {\n\t\t\taccess 'read write'\n\t\t}\n\t}\n" "$1" "$2"; }
+{ echo 'state.X10T {'; c 1 'RCV DSP1 Preload Switch'; c 2 'SPK Digital PCM Volume'; echo '}'; } >"$t/want"
+{ echo 'state.X10T {'; c 1 'RCV DSP1 Preload Switch'; c 7 'RCV DSP1 Protection cd CSPL_COMMAND'; c 2 'SPK Digital PCM Volume'
+  c 8 'SPK DSP1 Protection 400a4 HALO_STATE'; echo '}'; } >"$t/state"
+sh bin/apollo-alsa-state "$t/state"; cmp "$t/want" "$t/state"
+sh bin/apollo-alsa-state "$t/state"; cmp "$t/want" "$t/state"
+{ echo 'state.X10T {'; c 7 'RCV DSP1 Protection cd CSPL_COMMAND' | head -4; } >"$t/cut"; cp "$t/cut" "$t/cut.was"
+sh bin/apollo-alsa-state "$t/cut" && exit 1; cmp "$t/cut" "$t/cut.was" # half a file is left as it is
+sh bin/apollo-alsa-state "$t/none"; [[ $(ls "$t" | wc -l) == 4 ]]
+# PipeWire waits for the calibration, not for ever
+: >"$t/done"; SECONDS=0; sh bin/apollo-sound-wait "$t/done" 100; [[ $SECONDS -le 1 ]]
+SECONDS=0; sh bin/apollo-sound-wait "$t/never" 5; [[ $SECONDS -ge 1 && $SECONDS -le 5 ]]
+grep -qx 'ExecStopPost=/usr/bin/touch /run/apollo-speaker-cal.done' systemd/apollo-speaker-cal.service
+grep -q 'alsa-restore.service.d/' PKGBUILD; grep -q 'user/pipewire.service.d/' PKGBUILD
+rm -rf "$t"
+echo ok speaker start
+# a muted call's microphone is silent before the DSP, whatever sets its level
+t=$(mktemp -d); echo on >"$t/switch"; echo 84 >"$t/level"; mkfifo "$t/events"
+cat >"$t/amixer" <<'SH'
+#!/bin/bash
+shift 2; [[ $1 == -q ]] && shift
+case "$1 ${2-}" in
+  events*) exec cat "$T/events" ;;
+  *Switch*) f=switch ;;
+  *) f=level ;;
+esac
+if [[ $1 == cget ]]; then echo "  : values=$(<"$T/$f")"; else echo "$3" >"$T/$f"; fi
+SH
+chmod +x "$t/amixer"
+T=$t PATH=$t:$PATH bin/apollo-call-mute & pid=$!
+exec 8>"$t/events"
+m() { echo "$2" >"$t/$1"; echo "event value: numid=9,iface=MIXER,name='$3'" >&8
+  for _ in {1..40}; do [[ $(<"$t/level") == "$4" ]] && return; sleep 0.05; done; echo "call mute: $1 $2: level $(<"$t/level"), not $4"; return 1; }
+sleep 0.5
+m switch off 'VoiceMMode1 Capture Switch' 0
+m level 84 'TX_DEC0 Volume' 0
+m switch on 'VoiceMMode1 Capture Switch' 84
+exec 8>&-; wait "$pid" && exit 1
+rm -rf "$t"
+grep -q 'for w in .*apollo-call-mute' PKGBUILD
+echo ok call mute
 # headphones take over: the script the config names is there, and parses
 [[ -f wireplumber/scripts/$(sed -nE 's/.*name = ([a-z-]+\.lua).*/\1/p' wireplumber/52-apollo-connected-output.conf) ]]
 # 77: no PipeWire, WirePlumber or sound card here

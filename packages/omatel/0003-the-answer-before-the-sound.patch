@@ -1,0 +1,41 @@
+The answer is announced before the sound switches over
+
+The agent waited for callaudiod's mode switch before it told the shell and the
+Phone app that a call was answered. When callaudiod answered only at the end of
+the call, the card with Answer and Decline stayed up until then. The state now
+goes out first, and the switch holds nothing up for more than 3 s.
+
+---
+--- a/apps/omatel-agent/src/audio.rs
++++ b/apps/omatel-agent/src/audio.rs
+@@ -97,8 +97,12 @@
+         return;
+     }
+     if let Ok(p) = CallAudioProxy::new(session).await {
+-        if let Err(e) = p.select_mode(u32::from(on)).await {
+-            tracing::warn!(error = %e, "callaudiod: mode");
++        // callaudiod can answer late (once only as the call ended); it goes on
++        // with the switch, and the call's next change isn't held up.
++        match tokio::time::timeout(std::time::Duration::from_secs(3), p.select_mode(u32::from(on))).await {
++            Ok(Err(e)) => tracing::warn!(error = %e, "callaudiod: mode"),
++            Err(_) => tracing::warn!("callaudiod: no answer to the mode yet"),
++            Ok(Ok(_)) => {}
+         }
+     }
+ }
+--- a/apps/omatel-agent/src/calls.rs
++++ b/apps/omatel-agent/src/calls.rs
+@@ -292,10 +292,12 @@
+     };
+     tracing::info!(path = key, state = state.name(), "call state");
+     stop_alerting(agent, feedback, note).await;
++    // Before the sound: its switch can take long, and until this is out the
++    // shell still offers to answer.
++    emit_state(agent, key).await;
+     if first_active {
+         audio::call_mode(&agent.session, true).await;
+     }
+-    emit_state(agent, key).await;
+     if !post_dial.is_empty() {
+         if let Ok(c) = proxy(agent, key).await {
+             if let Err(e) = c.send_dtmf(&post_dial).await {

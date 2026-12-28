@@ -65,21 +65,20 @@ function cellGlyph(cell) {
   case "no-sim": case "locked": case "failed": return String.fromCodePoint(0xF0783)
   case "searching": return String.fromCodePoint(0xF08BF)
   }
-  // Mobile data off: the crossed-out bars, as quick settings' Mobile data
-  // tile shows it (calls and texts still work; the card says so).
-  if (cell.data === false) return String.fromCodePoint(0xF0783)
   if (cell.strength < 0) return String.fromCodePoint(0xF08BF)
   return cellularIcon(cell.strength)
 }
 
 // The words beside it: the SIM's trouble, or the network type (and "R"
-// when roaming) once registered.
+// when roaming) once registered. With mobile data off the type goes and the
+// bars stay, as on Android: crossed-out bars there read as no signal, though
+// calls and texts work.
 function cellText(cell) {
   if (!cell || !cell.modem) return ""
   if (cell.state === "no-sim") return "No SIM"
   if (cell.state === "locked") return "SIM locked"
   if (cell.state === "registered" || cell.state === "connected")
-    return (cell.tech || "") + (cell.roaming ? (cell.tech ? " R" : "R") : "")
+    return [cell.data === false ? "" : cell.tech, cell.roaming ? "R" : ""].filter(Boolean).join(" ")
   return ""
 }
 

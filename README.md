@@ -174,7 +174,7 @@ In [`omamobile-device-apollo`](packages/omamobile-device-apollo); all *device*.
 | [`modemmanager`](packages/modemmanager), [`msm-modem-uim-selection`](packages/msm-modem-uim-selection), [`81voltd`](packages/81voltd) | device | The external modem behind PCIe: mobile data beside calls, both SIMs, VoLTE; the call connection stays up in sleep, and the modem no longer wakes the phone every few seconds |
 | [`callaudiod`](packages/callaudiod) | device | Speakerphone where the speaker and the earpiece are separate voice profiles; only a call's own output becomes the default in a call |
 | [`omaphone`](packages/omaphone) (Phone) | general | A ringing call stays with the shell's Answer and Decline until it is answered |
-| [`omatel-agent`](packages/omatel) | general | Texts resent from Google Messages lose the tag it adds; the original is kept. Both SIMs of a dual SIM phone: calls and texts on each, answered on the one they came to |
+| [`omatel-agent`](packages/omatel) | general | Texts resent from Google Messages lose the tag it adds; the original is kept. Both SIMs of a dual SIM phone: calls and texts on each, answered on the one they came to. An answered call is announced before its sound switches over, so the card with Answer and Decline goes at once |
 | [`omamessages`](packages/omamessages) (Messages) | general | A newer commit than the last release: a number without a country code goes to the country of the time zone, not to +1 |
 | [`omamobile-omarchy`](packages/omamobile-omarchy) | general | One more patch to Omarchy's lock screen: a short vibration when a fingerprint unlocks |
 | [`hyprland`](packages/hyprland) | general | A window that needs more than the screen, in any app, is drawn smaller so that all of it is there |

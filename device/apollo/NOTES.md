@@ -1308,6 +1308,16 @@ and together they are a headset:
 - Each link has a codec stub of its own. DPCM finds a back end by its codec too,
   and one shared with the ultrasound's link could lead it to that one.
 
+## The card that stayed after an answer (2026-12-28)
+
+A call was answered and worked, but the card with Answer and Decline stayed up
+until it ended. `omatel-agent` waited for `callaudiod` to answer its mode switch
+before it announced the call as answered, and the Phone app's log shows both
+changes, answered and ended, arriving together 37 s later. The agent now
+announces first, and waits for the switch 3 s at most (`omatel` patch 0003,
+0.3.0.8). Why `callaudiod` answered so late isn't known: the sound itself did
+switch. To be confirmed in a call.
+
 ## A silent call, and where sound plays (2026-12-28)
 
 A call connected with no sound from either speaker, the speaker button did

@@ -77,6 +77,12 @@ volume() { bash "$src/backends/volume.sh" "$@"; }
 [[ $(volume set ring 30) == *'"media":40,"ring":30,'* ]] || fail "Settings sets the ringtone: $(volume get)"
 [[ $(volume set media 45) == *'"media":45,"ring":30,'* ]] || fail "Settings sets media: $(volume get)"
 sound event a; is phone 0.30 "a ringtone from Settings"; stop $last; is phone 0.45 "after it"
+# While it sounds, media is what it gets back.
+sound event a; is phone 0.30 "a ringtone"
+[[ $(volume get) == *'"media":45,"ring":30,'* ]] || fail "Settings reads $(volume get) while it rings"
+[[ $(volume set media 50) == *'"media":50,"ring":30,'* ]] || fail "Settings sets media while it rings: $(volume get)"
+is phone 0.30 "the ringtone still"; stop $last; is phone 0.50 "after it"
+[[ $(volume get) == *'"media":50,"ring":30,'* ]] || fail "Settings reads $(volume get) after it"
 volume set ring 25 >/dev/null; volume set media 40 >/dev/null
 # WirePlumber goes while it sounds: media still gets its own back.
 sound event a; is phone 0.25 "a ringtone"; sleep 1.2

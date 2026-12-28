@@ -10,7 +10,8 @@
 --
 -- The metadata object "omamobile-volumes" has the volumes, for the Settings
 -- app: ring and alarm, 0 to 1 on the scale of wpctl. One that nobody has set
--- is that of the output when it is first needed.
+-- is that of the output when it is first needed. While the output is lent out,
+-- media is there too: what it gets back.
 
 log = Log.open_topic ("s-omamobile-volumes")
 
@@ -37,6 +38,12 @@ end
 
 local function round (volume)
   return math.floor (volume * 100 + 0.5) / 100
+end
+
+local function tell_media (volume)
+  if volumes then
+    volumes:set (0, "media", volume and "Spa:Float", volume and tostring (volume))
+  end
 end
 
 local function volume_of (id)
@@ -123,6 +130,7 @@ local function give_back ()
   end
   local was = lent
   lent = nil
+  tell_media (nil)
   local key = "media." .. was.name
   local media = tonumber (saved [key])
   local node = manager ("node"):lookup {
@@ -151,6 +159,7 @@ local function lend (node, group)
     give_back ()
     saved ["media." .. name] = tostring (now)
     store ()
+    tell_media (now)
   end
   lent = { node = id, name = name, group = group }
   log:info (group .. " on " .. name)
@@ -303,6 +312,11 @@ object:activate (Features.ALL, function (m, e)
   -- Settings writes here.
   m:connect ("changed", function (_, _, key, _, value)
     local volume = tonumber (value)
+    if key == "media" and lent and volume then
+      saved ["media." .. lent.name] = tostring (volume)
+      store ()
+      return
+    end
     if (key ~= "ring" and key ~= "alarm") or not volume or tonumber (saved [key]) == volume then
       return
     end

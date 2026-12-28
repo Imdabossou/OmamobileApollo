@@ -1,0 +1,87 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# apollo-call-headset against stand-ins for PipeWire and the mixer: a call goes
+# to the headset chosen before it, leaves it for the speaker and at its end, and
+# stays on the phone if anything fails. Touches no phone, makes no sound.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+t=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$t"' EXIT
+mkdir -p "$t"/{bin,state/wireplumber,pcm/pcm5p/sub0,pcm/pcm6c/sub0}
+export T=$t PATH=$t/bin:$PATH XDG_STATE_HOME=$t/state APOLLO_PCM=$t/pcm
+cat >"$t/bin/amixer" <<'S'
+#!/bin/bash
+[[ $3 == cget ]] && exit 0
+shift 4; n=${1#name=}
+[[ -e $T/refuse && $n == "$(<"$T/refuse")" && $2 != 0 ]] && exit 1
+echo "$n=$2" >>"$T/log"
+S
+cat >"$t/bin/pactl" <<'S'
+#!/bin/bash
+case "$*" in
+  subscribe) exec tail -n +1 -F "$T/events" 2>/dev/null ;;
+  *'list cards') printf '[{"name":"alsa_card.platform-sound","active_profile":"%s"}]' "$(<"$T/profile")" ;;
+  *'list sinks') cat "$T/sinks" ;;
+  *'list sources') cat "$T/sources" ;;
+  set-default-sink*) echo "default=$2" >>"$T/log" ;;
+esac
+S
+cat >"$t/bin/pw-cli" <<'S'
+#!/bin/bash
+while read -r l; do
+  echo "$l" >>"$T/nodes"
+  case $l in *,6*) echo 'state: RUNNING' >"$T/pcm/pcm6c/sub0/status" ;; *,5*) echo 'state: RUNNING' >"$T/pcm/pcm5p/sub0/status" ;; esac
+done
+S
+chmod +x "$t"/bin/*
+bt=bluez_output.AA_BB_CC_DD_EE_FF.1
+reset() {
+  rm -f "$t"/{log,nodes,events,refuse} "$t"/pcm/*/sub0/status; : >"$t/log"; : >"$t/events"; : >"$t/nodes"
+  echo 'Voice Call (Earpiece, Mic)' >"$t/profile"
+  printf '%s\n' '[default-nodes]' 'default.configured.audio.sink=alsa_output.platform-sound.Voice_Call__Earpiece__sink' \
+    "default.configured.audio.sink.0=${1:-$bt}" 'default.configured.audio.sink.1=alsa_output.platform-sound.HiFi__Speaker__sink' \
+    >"$t/state/wireplumber/default-nodes"
+  echo "[{\"name\":\"$bt\",\"properties\":{\"api.bluez5.address\":\"AA:BB:CC:DD:EE:FF\"}},
+    {\"name\":\"alsa_output.usb-X\",\"properties\":{\"device.id\":\"9\"}},
+    {\"name\":\"alsa_output.platform-sound.Voice_Call__Earpiece__sink\",\"properties\":{}}]" >"$t/sinks"
+  echo "[{\"name\":\"$bt.monitor\",\"properties\":{}},{\"name\":\"bluez_input.11:22:33:44:55:66\",\"properties\":{}},
+    {\"name\":\"bluez_input.AA:BB:CC:DD:EE:FF\",\"properties\":{}}]" >"$t/sources"
+}
+start() { bin/apollo-call-headset 2>>"$t/err" & pid=$!; }
+until_log() { local i; for ((i = 0; i < 60; i++)); do grep -qxF -- "$1" "$t/log" && return 0; sleep 0.1; done; echo "never: $1" >&2; cat "$t/log" "$t/err" >&2; exit 1; }
+order() { [[ $(grep -nxF -m1 -- "$1" "$t/log" | cut -d: -f1) -lt $(grep -nxF -m1 -- "$2" "$t/log" | cut -d: -f1) ]] || { echo "$1 not before $2" >&2; exit 1; }; }
+off='RCV DSP RX1 Source=ASPRX1'
+
+reset; start
+until_log "default=$bt"
+order 'VoiceMMode1 In-call Record=1' 'RCV DSP RX1 Source=Zero'
+order 'VoiceMMode1 In-call Music=1' 'RCV DSP RX1 Source=Zero'
+grep -q "hw:X10T,6.*" "$t/nodes"; grep -q "target.object=\"bluez_input.AA:BB:CC:DD:EE:FF\".*hw:X10T,5" "$t/nodes"
+echo ok taken
+: >"$t/log"; echo 'Voice Call (Mic, Speaker2)' >"$t/profile"; echo "Event 'change' on card #1" >>"$t/events"
+until_log 'default=alsa_output.platform-sound.Voice_Call__Earpiece__sink'
+grep -qx "$off" "$t/log"; grep -qx 'VoiceMMode1 In-call Music=0' "$t/log"
+: >"$t/log"; echo 'Voice Call (Earpiece, Mic)' >"$t/profile"; echo "Event 'change' on card #1" >>"$t/events"
+until_log "default=$bt"
+echo ok speaker and back
+: >"$t/log"; echo '[]' >"$t/sinks"; echo "Event 'remove' on sink #2" >>"$t/events"
+until_log "$off"
+echo ok headset gone
+echo HiFi >"$t/profile"; echo "Event 'change' on card #1" >>"$t/events"; wait "$pid"
+reset; start; until_log "default=$bt"; kill "$pid"; wait "$pid" || true; grep -qx "$off" "$t/log"
+echo ok ends
+reset; echo 'VoiceMMode1 In-call Music' >"$t/refuse"; start
+until_log 'default=alsa_output.platform-sound.Voice_Call__Earpiece__sink'
+if grep -q Zero "$t/log"; then echo 'the earpiece was silenced' >&2; exit 1; fi
+grep -qx 'VoiceMMode1 In-call Record=0' "$t/log"
+kill "$pid"; wait "$pid" || true
+echo ok refused
+reset alsa_output.usb-X; start
+until_log 'default=alsa_output.usb-X'
+if grep -q 'In-call Music=1\|,5"' "$t/log" "$t/nodes"; then echo 'used a microphone that is not there' >&2; exit 1; fi
+kill "$pid"; wait "$pid" || true
+echo ok without a microphone
+reset alsa_output.platform-sound.HiFi__Speaker__sink; start; sleep 1; [[ ! -s $t/log ]]
+kill "$pid"; wait "$pid" || true
+reset; echo '[]' >"$t/sources"; start; sleep 1; [[ ! -s $t/log ]]
+kill "$pid"; wait "$pid" || true
+echo ok stays on the phone

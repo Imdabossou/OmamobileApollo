@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 bash -n PKGBUILD
 for f in bin/apollo-amp-tune bin/apollo-speaker-cal bin/apollo-alsa-state bin/apollo-sound-wait bin/apollo-rtc bin/apollo-driver bin/apollo-camera bin/*-display-wait reboot; do sh -n "$f"; done
-for f in bin/apollo-modem bin/apollo-sensors bin/apollo-fingerprint bin/apollo-call-mute; do bash -n "$f"; done
+for f in bin/apollo-modem bin/apollo-sensors bin/apollo-fingerprint bin/apollo-call-mute bin/apollo-call-headset; do bash -n "$f"; done
 python3 -I -m py_compile bin/apollo-efs-sync bin/apollo-qrtr-seq bin/apollo-voicecal 2>&1 && rm -rf bin/__pycache__
 echo ok scripts
 # the phone's name: the sku tells the Pro, an owner's own lines stay
@@ -189,13 +189,14 @@ grep -q 'alsa-restore.service.d/' PKGBUILD; grep -q 'user/pipewire.service.d/' P
 rm -rf "$t"
 echo ok speaker start
 # a muted call's microphone is silent before the DSP, whatever sets its level
-t=$(mktemp -d); echo on >"$t/switch"; echo 84 >"$t/level"; mkfifo "$t/events"
+t=$(mktemp -d); echo on >"$t/switch"; echo off >"$t/headset"; echo 84 >"$t/level"; mkfifo "$t/events"
 cat >"$t/amixer" <<'SH'
 #!/bin/bash
 shift 2; [[ $1 == -q ]] && shift
 case "$1 ${2-}" in
   events*) exec cat "$T/events" ;;
   *Switch*) f=switch ;;
+  *Music*) f=headset ;;
   *) f=level ;;
 esac
 if [[ $1 == cget ]]; then echo "  : values=$(<"$T/$f")"; else echo "$3" >"$T/$f"; fi
@@ -209,6 +210,9 @@ sleep 0.5
 m switch off 'VoiceMMode1 Capture Switch' 0
 m level 84 'TX_DEC0 Volume' 0
 m switch on 'VoiceMMode1 Capture Switch' 84
+m headset on 'VoiceMMode1 In-call Music' 0
+m level 84 'TX_DEC0 Volume' 0
+m headset off 'VoiceMMode1 In-call Music' 84
 exec 8>&-; wait "$pid" && exit 1
 rm -rf "$t"
 grep -q 'for w in .*apollo-call-mute' PKGBUILD
@@ -217,6 +221,12 @@ echo ok call mute
 [[ -f wireplumber/scripts/$(sed -nE 's/.*name = ([a-z-]+\.lua).*/\1/p' wireplumber/52-apollo-connected-output.conf) ]]
 # 77: no PipeWire, WirePlumber or sound card here
 test/connected-output || [[ $? == 77 ]]
+# app sound stays off a call's earpiece and speaker
+[[ -f wireplumber/scripts/$(sed -nE 's/.*name = ([a-z-]+\.lua).*/\1/p' wireplumber/53-apollo-call-guard.conf) ]]
+test/call-guard || [[ $? == 77 ]]
+# a call on a Bluetooth or USB headset
+test/call-headset
+grep -q 'apollo-call-headset.service' PKGBUILD
 if command -v luac >/dev/null; then luac -p wireplumber/scripts/*.lua; fi
 # the cameras: one main, one ultra-wide, one macro, one front, and room for their buffers
 python3 - <<'P'

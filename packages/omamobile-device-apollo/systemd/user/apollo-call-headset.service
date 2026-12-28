@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT
+# Started and stopped by the call's sound profile (ucm2/VoiceCall.conf)
+[Unit]
+Description=Calls on a Bluetooth or USB headset
+
+[Service]
+ExecStart=/usr/lib/omamobile-apollo/apollo-call-headset

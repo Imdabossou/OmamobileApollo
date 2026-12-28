@@ -1084,6 +1084,13 @@ a target: a general filter must come after it, or it plays into it. The speaker
 filter now waits for its sink (`node.dont-fallback`, `node.linger`) and can't end
 up on the earpiece.
 
+Switching it off paused the song: WirePlumber's `linking.pause-playback` pauses
+a player whose output goes away, meant for headphones pulled out, and the
+filter counts as one. The filter is now taken out of the path first (`filters`
+metadata, `filter.smart.disabled`), and stopped once nothing plays into it
+(omamobile-settings 0.1.19). Checked with a song in Firefox on Bluetooth
+headphones: it plays on through both switches. It takes half a second.
+
 ## The speaker buzz (2026-12-28)
 
 The loud buzz ("BRRR") at the start of a sound, often with a video or a
@@ -1250,6 +1257,52 @@ call, ringing in the same second. The caller hung up on purpose and rang again
   (omamobile-shell 0.2.219).
 
 Both confirmed by the owner in a call that woke the phone.
+
+## Music on headphones, and a call comes in (2026-12-28)
+
+The owner played a song on Bluetooth headphones and rang the phone. No ringtone
+was heard, the music played on, and on answering it came out of the earpiece,
+loud and badly distorted.
+
+- **The roar.** callaudiod makes `Voice_Call__Earpiece__sink` the default output
+  for the volume keys, and the song followed it. That output's volume is the
+  amp's digital volume, up to +12 dB for a voice. The call's own sound never
+  passes through PipeWire, so nothing belongs there: `apollo-call-guard.lua`
+  (device package 0.6.34) sends app sound to Bluetooth or USB instead, or lets
+  it wait until the call is over.
+- **No ringtone.** It did play, in the headphones, at 32 % of the song's volume:
+  the ringtone's was at 20 % after a test, and a sound that starts during media
+  is only ever made quieter. Now media pauses first (`omamobile-call-watch`,
+  omamobile-shell 0.2.220) and plays on after the call, and the ringtone gets
+  its own volume when media stops (`omamobile-volumes.lua`, omamobile-settings
+  0.1.19).
+- The headphones stayed in music mode (A2DP) throughout: a call's sound wasn't
+  routed to a headset. The next section does that.
+
+The guard was checked on the phone with a player of silence: in the call's sound
+profile it is linked to nothing, and after it to the speaker again.
+
+## Calls on a headset (2026-12-28)
+
+Built, not yet tried in a real call. The voice runs between the modem and the
+audio DSP only, but the DSP has Android's in-call recording and in-call music,
+and together they are a headset:
+
+- **Kernel** (patch 0068, two links in the device tree). The voice stream copies
+  the other side's voice to AFE port 0x8003, PCM 6, and mixes port 0x8005, PCM 5,
+  into ours: mono at 48 kHz. `VoiceMMode1 In-call Record` and `VoiceMMode1 In-call
+  Music` switch them. A muted call gets no music: the DSP's own mute may leave it in.
+- **`apollo-call-headset`** (device package 0.6.35) runs only during a call. The
+  call's sound profile starts it. It makes both PCMs streams in PipeWire, linked
+  to the headset; recording from its microphone makes WirePlumber leave music
+  mode. Only when both run does it silence the earpiece, so a failure leaves the
+  call on the phone. `apollo-call-mute` silences the phone's microphone meanwhile.
+- **Which one.** The output chosen before the call, which a headset is from the
+  moment it connects. The speaker button leaves it and comes back to it. A USB
+  output without a microphone gets the voice, and the phone listens. Bluetooth
+  without a microphone is left alone: music mode is too late for talking.
+- Each link has a codec stub of its own. DPCM finds a back end by its codec too,
+  and one shared with the ultrasound's link could lead it to that one.
 
 ## A silent call, and where sound plays (2026-12-28)
 

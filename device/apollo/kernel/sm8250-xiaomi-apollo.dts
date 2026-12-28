@@ -184,6 +184,17 @@
 		#sound-dai-cells = <0>;
 	};
 
+	/* of its own: a codec that two back ends share leads DPCM to the wrong one */
+	incall_music_stub: audio-codec-stub-music {
+		compatible = "linux,spdif-dit";
+		#sound-dai-cells = <0>;
+	};
+
+	incall_record_stub: audio-codec-stub-record {
+		compatible = "linux,spdif-dir";
+		#sound-dai-cells = <0>;
+	};
+
 	vph_pwr: vph-pwr-regulator {
 		compatible = "regulator-fixed";
 		regulator-name = "vph_pwr";
@@ -1168,6 +1179,17 @@
 		reg = <MSM_FRONTEND_DAI_MULTIMEDIA4>;
 		direction = <Q6ASM_DAI_TX>;
 	};
+
+	/* a call on a headset: to the far end, and from it */
+	dai@4 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA5>;
+		direction = <Q6ASM_DAI_RX>;
+	};
+
+	dai@5 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA6>;
+		direction = <Q6ASM_DAI_TX>;
+	};
 };
 
 &rxmacro {
@@ -1230,6 +1252,22 @@
 		};
 	};
 
+	mm5-dai-link {
+		link-name = "MultiMedia5";
+
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA5>;
+		};
+	};
+
+	mm6-dai-link {
+		link-name = "MultiMedia6";
+
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA6>;
+		};
+	};
+
 	speaker-dai-link {
 		link-name = "Tertiary TDM Playback";
 
@@ -1272,6 +1310,38 @@
 
 		codec {
 			sound-dai = <&txmacro 1>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
+
+	incall-music-dai-link {
+		link-name = "In-call Music";
+
+		cpu {
+			sound-dai = <&q6afedai INCALL_MUSIC_TX>;
+		};
+
+		codec {
+			sound-dai = <&incall_music_stub>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
+
+	incall-record-dai-link {
+		link-name = "In-call Record";
+
+		cpu {
+			sound-dai = <&q6afedai INCALL_RECORD_RX>;
+		};
+
+		codec {
+			sound-dai = <&incall_record_stub>;
 		};
 
 		platform {

@@ -1,0 +1,566 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 15:00:00 +0000
+Subject: [PATCH] ASoC: qdsp6: a call's sound in and out of user space
+
+A call's voice runs between the modem and the ADSP only, so nothing could put
+it on a Bluetooth or USB headset. The voice stream can copy the far end's voice
+to an AFE port of its own (0x8003) and mix another (0x8005) into what it sends:
+Android's in-call record and in-call music. Add both as back ends, mono at
+48 kHz, with "VoiceMMode1 In-call Record" and "VoiceMMode1 In-call Music" to
+switch them. A muted call gets no music either.
+
+Messages after the vendor's kernel (techpack/audio, dsp/q6voice.c).
+
+---
+--- a/include/dt-bindings/sound/qcom,q6dsp-lpass-ports.h
++++ b/include/dt-bindings/sound/qcom,q6dsp-lpass-ports.h
+@@ -152,6 +152,9 @@
+ #define LPI_MI2S_TX_4		146
+ #define SENARY_MI2S_RX		147
+ #define SENARY_MI2S_TX		148
++/* a voice call's own ports: the far end's voice, and sound sent to the far end */
++#define INCALL_RECORD_RX	149
++#define INCALL_MUSIC_TX		150
+ 
+ #define LPASS_CLK_ID_PRI_MI2S_IBIT	1
+ #define LPASS_CLK_ID_PRI_MI2S_EBIT	2
+--- a/sound/soc/qcom/common.h
++++ b/sound/soc/qcom/common.h
+@@ -7,7 +7,7 @@
+ #include <dt-bindings/sound/qcom,q6afe.h>
+ #include <sound/soc.h>
+ 
+-#define LPASS_MAX_PORT			(SENARY_MI2S_TX + 1)
++#define LPASS_MAX_PORT			(INCALL_MUSIC_TX + 1)
+ 
+ int qcom_snd_parse_of(struct snd_soc_card *card);
+ int qcom_snd_wcd_jack_setup(struct snd_soc_pcm_runtime *rtd,
+--- a/sound/soc/qcom/qdsp6/q6afe.c
++++ b/sound/soc/qcom/qdsp6/q6afe.c
+@@ -144,6 +144,9 @@
+ #define AFE_PORT_ID_QUINARY_MI2S_TX	    0x1017
+ #define AFE_PORT_ID_SENARY_MI2S_RX          0x1018
+ #define AFE_PORT_ID_SENARY_MI2S_TX          0x1019
++/* no hardware: the voice stream reads and writes these in a call */
++#define AFE_PORT_ID_VOICE_RECORD_RX         0x8003
++#define AFE_PORT_ID_VOICE_PLAYBACK_TX       0x8005
+ 
+ /* Start of the range of port IDs for TDM devices. */
+ #define AFE_PORT_ID_TDM_PORT_RANGE_START	0x9000
+@@ -766,6 +769,10 @@
+ 				SENARY_MI2S_RX, 1, 1},
+ 	[SENARY_MI2S_TX] =   { AFE_PORT_ID_SENARY_MI2S_TX,
+ 				SENARY_MI2S_TX, 0, 1},
++	[INCALL_RECORD_RX] = { AFE_PORT_ID_VOICE_RECORD_RX,
++				INCALL_RECORD_RX, 0, 1},
++	[INCALL_MUSIC_TX] = { AFE_PORT_ID_VOICE_PLAYBACK_TX,
++				INCALL_MUSIC_TX, 1, 1},
+ 	[PRIMARY_TDM_RX_0] =  { AFE_PORT_ID_PRIMARY_TDM_RX,
+ 				PRIMARY_TDM_RX_0, 1, 1},
+ 	[PRIMARY_TDM_TX_0] =  { AFE_PORT_ID_PRIMARY_TDM_TX,
+@@ -1277,6 +1284,12 @@
+ }
+ EXPORT_SYMBOL_GPL(q6afe_us_register);
+ 
++static bool q6afe_is_pseudo_port(int port_id)
++{
++	return port_id == AFE_PORT_ID_VOICE_RECORD_RX ||
++	       port_id == AFE_PORT_ID_VOICE_PLAYBACK_TX;
++}
++
+ /**
+  * q6afe_pseudo_port() - start or stop an AFE pseudo port
+  *
+@@ -1486,6 +1499,9 @@
+ 		return -EINVAL;
+ 	}
+ 
++	if (q6afe_is_pseudo_port(port_id))
++		return q6afe_pseudo_port(afe->dev, port_id, false);
++
+ 	pkt_size = APR_HDR_SIZE + sizeof(*stop);
+ 	void *p __free(kfree) = kzalloc(pkt_size, GFP_KERNEL);
+ 	if (!p)
+@@ -1945,6 +1961,9 @@
+ 	struct apr_pkt *pkt;
+ 	int pkt_size;
+ 
++	if (q6afe_is_pseudo_port(port_id))
++		return q6afe_pseudo_port(afe->dev, port_id, true);
++
+ 	ret  = q6afe_port_set_param_v2(port, &port->port_cfg, param_id,
+ 				       AFE_MODULE_AUDIO_DEV_INTERFACE,
+ 				       sizeof(port->port_cfg));
+@@ -2068,6 +2087,11 @@
+ 	case AFE_PORT_ID_USB_RX:
+ 		cfg_type = AFE_PARAM_ID_USB_AUDIO_CONFIG;
+ 		break;
++	case AFE_PORT_ID_VOICE_RECORD_RX:
++	case AFE_PORT_ID_VOICE_PLAYBACK_TX:
++		/* takes no configuration: started with its own command */
++		cfg_type = 0;
++		break;
+ 	default:
+ 		dev_err(dev, "Invalid port id 0x%x\n", port_id);
+ 		return ERR_PTR(-EINVAL);
+--- a/sound/soc/qcom/qdsp6/q6afe-dai.c
++++ b/sound/soc/qcom/qdsp6/q6afe-dai.c
+@@ -501,6 +501,8 @@
+ 		q6afe_usb_port_prepare(dai_data->port[dai->id],
+ 				       &dai_data->port_config[dai->id].usb_audio);
+ 		break;
++	case INCALL_RECORD_RX ... INCALL_MUSIC_TX:
++		break;
+ 	default:
+ 		return -EINVAL;
+ 	}
+@@ -728,6 +730,8 @@
+ 	{"TX_CODEC_DMA_TX_4", NULL, "TX_CODEC_DMA_TX_4 Capture"},
+ 	{"RX_CODEC_DMA_RX_5 Playback", NULL, "RX_CODEC_DMA_RX_5"},
+ 	{"TX_CODEC_DMA_TX_5", NULL, "TX_CODEC_DMA_TX_5 Capture"},
++	{"INCALL_RECORD_RX", NULL, "In-call Record Capture"},
++	{"In-call Music Playback", NULL, "INCALL_MUSIC_TX"},
+ 	{"RX_CODEC_DMA_RX_6 Playback", NULL, "RX_CODEC_DMA_RX_6"},
+ 	{"RX_CODEC_DMA_RX_7 Playback", NULL, "RX_CODEC_DMA_RX_7"},
+ 
+@@ -825,7 +829,16 @@
+ 	.hw_params		= q6dma_hw_params,
+ };
+ 
++static const struct snd_soc_dai_ops q6incall_ops = {
++	.probe			= msm_dai_q6_dai_probe,
++	.remove			= msm_dai_q6_dai_remove,
++	.prepare		= q6afe_dai_prepare,
++	.shutdown		= q6afe_dai_shutdown,
++};
++
+ static const struct snd_soc_dapm_widget q6afe_dai_widgets[] = {
++	SND_SOC_DAPM_AIF_OUT("INCALL_RECORD_RX", NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_IN("INCALL_MUSIC_TX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_IN("HDMI_RX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_IN("SLIMBUS_0_RX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_IN("SLIMBUS_1_RX", NULL, 0, SND_SOC_NOPM, 0, 0),
+@@ -1198,6 +1211,7 @@
+ 	cfg.q6tdm_ops = &q6tdm_ops;
+ 	cfg.q6dma_ops = &q6dma_ops;
+ 	cfg.q6usb_ops = &q6afe_usb_ops;
++	cfg.q6incall_ops = &q6incall_ops;
+ 	dais = q6dsp_audio_ports_set_config(dev, &cfg, &num_dais);
+ 
+ 	return devm_snd_soc_register_component(dev, &q6afe_dai_component, dais, num_dais);
+--- a/sound/soc/qcom/qdsp6/q6cvs.c
++++ b/sound/soc/qcom/qdsp6/q6cvs.c
+@@ -10,6 +10,16 @@
+ 
+ #define VSS_ISTREAM_CMD_CREATE_PASSIVE_CONTROL_SESSION	0x00011140
+ #define VSS_IVOLUME_CMD_MUTE_V2				0x0001138B
++#define VSS_IRECORD_CMD_START				0x000112BE
++#define VSS_IRECORD_CMD_STOP				0x00011237
++#define VSS_IPLAYBACK_CMD_START				0x000112BD
++#define VSS_IPLAYBACK_CMD_STOP				0x00011239
++
++#define VSS_IRECORD_TAP_POINT_NONE			0x00010F78
++#define VSS_IRECORD_TAP_POINT_STREAM_END		0x00010F79
++#define VSS_IRECORD_MODE_TX_RX_MIXING			0x00010F7B
++/* the DSP's own choice: AFE port 0x8003 for the received voice, 0x8005 for playback */
++#define VSS_PORT_ID_DEFAULT				0xFFFF
+ 
+ struct vss_istream_cmd_create_passive_control_session_cmd {
+ 	struct apr_hdr hdr;
+@@ -23,6 +33,19 @@
+ 	u16 ramp_duration_ms;
+ } __packed;
+ 
++struct vss_irecord_cmd_start {
++	struct apr_hdr hdr;
++	u32 rx_tap_point;
++	u32 tx_tap_point;
++	u16 port_id;
++	u32 mode;
++} __packed;
++
++struct vss_iplayback_cmd_start {
++	struct apr_hdr hdr;
++	u16 port_id;
++} __packed;
++
+ struct q6voice_session *q6cvs_session_create(enum q6voice_path_type path)
+ {
+ 	struct vss_istream_cmd_create_passive_control_session_cmd cmd = {};
+@@ -50,6 +73,51 @@
+ }
+ EXPORT_SYMBOL_GPL(q6cvs_set_mute);
+ 
++static int q6cvs_simple_cmd(struct q6voice_session *cvs, u32 opcode)
++{
++	struct apr_hdr hdr = {
++		.pkt_size = sizeof(hdr),
++		.opcode = opcode,
++	};
++
++	return q6voice_common_send(cvs, &hdr);
++}
++
++/* copy the voice received from the far end to the in-call record port */
++int q6cvs_record(struct q6voice_session *cvs, bool start)
++{
++	struct vss_irecord_cmd_start cmd = {};
++
++	if (!start)
++		return q6cvs_simple_cmd(cvs, VSS_IRECORD_CMD_STOP);
++
++	cmd.hdr.pkt_size = sizeof(cmd);
++	cmd.hdr.opcode = VSS_IRECORD_CMD_START;
++	cmd.rx_tap_point = VSS_IRECORD_TAP_POINT_STREAM_END;
++	cmd.tx_tap_point = VSS_IRECORD_TAP_POINT_NONE;
++	cmd.port_id = VSS_PORT_ID_DEFAULT;
++	cmd.mode = VSS_IRECORD_MODE_TX_RX_MIXING;
++
++	return q6voice_common_send(cvs, &cmd.hdr);
++}
++EXPORT_SYMBOL_GPL(q6cvs_record);
++
++/* mix what the in-call music port plays into the voice sent to the far end */
++int q6cvs_playback(struct q6voice_session *cvs, bool start)
++{
++	struct vss_iplayback_cmd_start cmd = {};
++
++	if (!start)
++		return q6cvs_simple_cmd(cvs, VSS_IPLAYBACK_CMD_STOP);
++
++	cmd.hdr.pkt_size = sizeof(cmd);
++	cmd.hdr.opcode = VSS_IPLAYBACK_CMD_START;
++	cmd.port_id = VSS_PORT_ID_DEFAULT;
++
++	return q6voice_common_send(cvs, &cmd.hdr);
++}
++EXPORT_SYMBOL_GPL(q6cvs_playback);
++
+ static int q6cvs_probe(struct apr_device *adev)
+ {
+ 	return q6voice_common_probe(adev, Q6VOICE_SERVICE_CVS);
+--- a/sound/soc/qcom/qdsp6/q6cvs.h
++++ b/sound/soc/qcom/qdsp6/q6cvs.h
+@@ -8,5 +8,7 @@
+ 
+ struct q6voice_session *q6cvs_session_create(enum q6voice_path_type path);
+ int q6cvs_set_mute(struct q6voice_session *cvs, bool tx, bool mute);
++int q6cvs_record(struct q6voice_session *cvs, bool start);
++int q6cvs_playback(struct q6voice_session *cvs, bool start);
+ 
+ #endif /* _Q6_CVS_H */
+--- a/sound/soc/qcom/qdsp6/q6dsp-lpass-ports.c
++++ b/sound/soc/qcom/qdsp6/q6dsp-lpass-ports.c
+@@ -668,6 +668,34 @@
+ 	Q6AFE_CDC_DMA_TX_DAI(TX_CODEC_DMA_TX_5),
+ 	Q6AFE_CDC_DMA_RX_DAI(RX_CODEC_DMA_RX_6),
+ 	Q6AFE_CDC_DMA_RX_DAI(RX_CODEC_DMA_RX_7),
++	{
++		.capture = {
++			.stream_name = "In-call Record Capture",
++			.rates = SNDRV_PCM_RATE_8000 | SNDRV_PCM_RATE_16000 |
++				 SNDRV_PCM_RATE_48000,
++			.formats = SNDRV_PCM_FMTBIT_S16_LE,
++			.channels_min = 1,
++			.channels_max = 1,
++			.rate_min = 8000,
++			.rate_max = 48000,
++		},
++		.name = "INCALL_RECORD_RX",
++		.id = INCALL_RECORD_RX,
++	},
++	{
++		.playback = {
++			.stream_name = "In-call Music Playback",
++			.rates = SNDRV_PCM_RATE_8000 | SNDRV_PCM_RATE_16000 |
++				 SNDRV_PCM_RATE_48000,
++			.formats = SNDRV_PCM_FMTBIT_S16_LE,
++			.channels_min = 1,
++			.channels_max = 1,
++			.rate_min = 8000,
++			.rate_max = 48000,
++		},
++		.name = "INCALL_MUSIC_TX",
++		.id = INCALL_MUSIC_TX,
++	},
+ };
+ 
+ int q6dsp_audio_ports_of_xlate_dai_name(struct snd_soc_component *component,
+@@ -723,6 +751,9 @@
+ 		case USB_RX:
+ 			q6dsp_audio_fe_dais[i].ops = cfg->q6usb_ops;
+ 			break;
++		case INCALL_RECORD_RX ... INCALL_MUSIC_TX:
++			q6dsp_audio_fe_dais[i].ops = cfg->q6incall_ops;
++			break;
+ 		default:
+ 			break;
+ 		}
+--- a/sound/soc/qcom/qdsp6/q6dsp-lpass-ports.h
++++ b/sound/soc/qcom/qdsp6/q6dsp-lpass-ports.h
+@@ -12,6 +12,7 @@
+ 	const struct snd_soc_dai_ops *q6tdm_ops;
+ 	const struct snd_soc_dai_ops *q6dma_ops;
+ 	const struct snd_soc_dai_ops *q6usb_ops;
++	const struct snd_soc_dai_ops *q6incall_ops;
+ };
+ 
+ struct snd_soc_dai_driver *q6dsp_audio_ports_set_config(struct device *dev,
+--- a/sound/soc/qcom/qdsp6/q6routing.c
++++ b/sound/soc/qcom/qdsp6/q6routing.c
+@@ -127,7 +127,8 @@
+ 	{ mix_name, "TX_CODEC_DMA_TX_2", "TX_CODEC_DMA_TX_2"},	\
+ 	{ mix_name, "TX_CODEC_DMA_TX_3", "TX_CODEC_DMA_TX_3"},	\
+ 	{ mix_name, "TX_CODEC_DMA_TX_4", "TX_CODEC_DMA_TX_4"},	\
+-	{ mix_name, "TX_CODEC_DMA_TX_5", "TX_CODEC_DMA_TX_5"}
++	{ mix_name, "TX_CODEC_DMA_TX_5", "TX_CODEC_DMA_TX_5"},	\
++	{ mix_name, "INCALL_RECORD_RX", "INCALL_RECORD_RX"}
+ 
+ #define Q6ROUTING_TX_MIXERS(id)						\
+ 	SOC_SINGLE_EXT("PRI_MI2S_TX", PRIMARY_MI2S_TX,			\
+@@ -319,6 +320,9 @@
+ 	SOC_SINGLE_EXT("TX_CODEC_DMA_TX_4", TX_CODEC_DMA_TX_4,		\
+ 		id, 1, 0, msm_routing_get_audio_mixer,			\
+ 		msm_routing_put_audio_mixer),				\
++	SOC_SINGLE_EXT("INCALL_RECORD_RX", INCALL_RECORD_RX,		\
++		id, 1, 0, msm_routing_get_audio_mixer,			\
++		msm_routing_put_audio_mixer),				\
+ 	SOC_SINGLE_EXT("TX_CODEC_DMA_TX_5", TX_CODEC_DMA_TX_5,		\
+ 		id, 1, 0, msm_routing_get_audio_mixer,			\
+ 		msm_routing_put_audio_mixer),
+@@ -517,6 +521,9 @@
+ static const struct snd_kcontrol_new usb_rx_mixer_controls[] = {
+ 	Q6ROUTING_RX_MIXERS(USB_RX) };
+ 
++static const struct snd_kcontrol_new incall_music_tx_mixer_controls[] = {
++	Q6ROUTING_RX_MIXERS(INCALL_MUSIC_TX) };
++
+ static const struct snd_kcontrol_new hdmi_mixer_controls[] = {
+ 	Q6ROUTING_RX_MIXERS(HDMI_RX) };
+ 
+@@ -946,6 +953,9 @@
+ 		mmul3_mixer_controls, ARRAY_SIZE(mmul3_mixer_controls)),
+ 	SND_SOC_DAPM_MIXER("MultiMedia4 Mixer", SND_SOC_NOPM, 0, 0,
+ 		mmul4_mixer_controls, ARRAY_SIZE(mmul4_mixer_controls)),
++	SND_SOC_DAPM_MIXER("INCALL_MUSIC_TX Audio Mixer", SND_SOC_NOPM, 0, 0,
++			   incall_music_tx_mixer_controls,
++			   ARRAY_SIZE(incall_music_tx_mixer_controls)),
+ 	SND_SOC_DAPM_MIXER("MultiMedia5 Mixer", SND_SOC_NOPM, 0, 0,
+ 		mmul5_mixer_controls, ARRAY_SIZE(mmul5_mixer_controls)),
+ 	SND_SOC_DAPM_MIXER("MultiMedia6 Mixer", SND_SOC_NOPM, 0, 0,
+@@ -1004,6 +1014,7 @@
+ 	Q6ROUTING_RX_DAPM_ROUTE("TERT_TDM_RX_5 Audio Mixer", "TERT_TDM_RX_5"),
+ 	Q6ROUTING_RX_DAPM_ROUTE("TERT_TDM_RX_6 Audio Mixer", "TERT_TDM_RX_6"),
+ 	Q6ROUTING_RX_DAPM_ROUTE("TERT_TDM_RX_7 Audio Mixer", "TERT_TDM_RX_7"),
++	Q6ROUTING_RX_DAPM_ROUTE("INCALL_MUSIC_TX Audio Mixer", "INCALL_MUSIC_TX"),
+ 	Q6ROUTING_RX_DAPM_ROUTE("QUAT_TDM_RX_0 Audio Mixer", "QUAT_TDM_RX_0"),
+ 	Q6ROUTING_RX_DAPM_ROUTE("QUAT_TDM_RX_1 Audio Mixer", "QUAT_TDM_RX_1"),
+ 	Q6ROUTING_RX_DAPM_ROUTE("QUAT_TDM_RX_2 Audio Mixer", "QUAT_TDM_RX_2"),
+--- a/sound/soc/qcom/qdsp6/q6voice.c
++++ b/sound/soc/qcom/qdsp6/q6voice.c
+@@ -95,6 +95,7 @@
+ struct q6voice_path_runtime {
+ 	struct q6voice_session *sessions[Q6VOICE_SERVICE_COUNT];
+ 	unsigned int started;
++	bool recording, playing;
+ 	struct q6voice_cal_buf cal[Q6VOICE_MAX_CAL];
+ 	unsigned int ncal;
+ };
+@@ -106,6 +107,7 @@
+ 	int tx_port, rx_port;
+ 	u32 tx_topo, rx_topo;
+ 	bool tx_mute;
++	bool record, music;
+ 	unsigned int cal_set;
+ 	/* Serialize access to voice path session */
+ 	struct mutex lock;
+@@ -375,6 +377,39 @@
+ 	mutex_unlock(&p->lock);
+ }
+ 
++static int q6voice_path_incall(struct q6voice_path *p, bool record, bool music)
++{
++	struct q6voice_path_runtime *r = p->runtime;
++	struct q6voice_session *cvs = r->sessions[Q6VOICE_SERVICE_CVS];
++	int ret = 0, err;
++
++	if (r->recording != record) {
++		ret = q6cvs_record(cvs, record);
++		if (ret)
++			dev_warn(p->v->dev, "failed to %s in-call record: %d\n",
++				 record ? "start" : "stop", ret);
++		else
++			r->recording = record;
++	}
++	if (r->playing != music) {
++		err = q6cvs_playback(cvs, music);
++		if (err)
++			dev_warn(p->v->dev, "failed to %s in-call music: %d\n",
++				 music ? "start" : "stop", err);
++		else
++			r->playing = music;
++		ret = ret ?: err;
++	}
++
++	return ret;
++}
++
++/* the DSP's own mute leaves the music in: a muted call gets none */
++static int q6voice_path_incall_sync(struct q6voice_path *p)
++{
++	return q6voice_path_incall(p, p->record, p->music && !p->tx_mute);
++}
++
+ static int q6voice_path_start(struct q6voice_path *p)
+ {
+ 	struct device *dev = p->v->dev;
+@@ -451,6 +486,9 @@
+ 		goto start_err;
+ 	}
+ 
++	/* the call goes on without them */
++	q6voice_path_incall_sync(p);
++
+ 	p->vol_tries = 0;
+ 	mod_delayed_work(system_percpu_wq, &p->vol_work, 0);
+ 
+@@ -523,6 +561,8 @@
+ 	/* not _sync: it takes the lock held here, and then finds the path stopped */
+ 	cancel_delayed_work(&p->vol_work);
+ 
++	q6voice_path_incall(p, false, false);
++
+ 	ret = q6mvm_start(mvm, false);
+ 	if (ret)
+ 		dev_err(dev, "failed to stop voice: %d\n", ret);
+@@ -757,15 +797,45 @@
+ 
+ 	mutex_lock(&p->lock);
+ 	p->tx_mute = mute;
+-	if (p->runtime && p->runtime->started == 3)
++	if (p->runtime && p->runtime->started == 3) {
++		int err = q6voice_path_incall_sync(p);
++
+ 		ret = q6cvs_set_mute(p->runtime->sessions[Q6VOICE_SERVICE_CVS],
+-				     true, mute);
++				     true, mute) ?: err;
++	}
+ 	mutex_unlock(&p->lock);
+ 
+ 	return ret;
+ }
+ EXPORT_SYMBOL_GPL(q6voice_set_tx_mute);
+ 
++bool q6voice_get_incall(struct q6voice *v, enum q6voice_path_type path, bool music)
++{
++	struct q6voice_path *p = &v->paths[path];
++
++	return music ? p->music : p->record;
++}
++EXPORT_SYMBOL_GPL(q6voice_get_incall);
++
++int q6voice_set_incall(struct q6voice *v, enum q6voice_path_type path, bool music, bool on)
++{
++	struct q6voice_path *p = &v->paths[path];
++	bool *want = music ? &p->music : &p->record;
++	int ret = 0;
++
++	mutex_lock(&p->lock);
++	*want = on;
++	if (p->runtime && p->runtime->started == 3)
++		ret = q6voice_path_incall_sync(p);
++	/* refused: off, as user space will take it */
++	if (ret && on)
++		*want = false;
++	mutex_unlock(&p->lock);
++
++	return ret;
++}
++EXPORT_SYMBOL_GPL(q6voice_set_incall);
++
+ MODULE_AUTHOR("Stephan Gerhold <stephan@gerhold.net>");
+ MODULE_DESCRIPTION("Q6Voice driver");
+ MODULE_LICENSE("GPL");
+--- a/sound/soc/qcom/qdsp6/q6voice-dai.c
++++ b/sound/soc/qcom/qdsp6/q6voice-dai.c
+@@ -275,6 +275,45 @@
+ 	return ret ? ret : 1;
+ }
+ 
++/* shift: 0 = the far end's voice to the record port, 1 = the music port to the far end */
++static int q6voice_get_incall_switch(struct snd_kcontrol *kcontrol,
++				     struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
++	struct soc_mixer_control *mc =
++		(struct soc_mixer_control *)kcontrol->private_value;
++	struct q6voice *v = snd_soc_component_get_drvdata(c);
++	enum q6voice_path_type path = q6voice_get_path(mc->reg);
++
++	if (path >= Q6VOICE_PATH_COUNT)
++		return -EINVAL;
++
++	ucontrol->value.integer.value[0] = q6voice_get_incall(v, path, mc->shift);
++
++	return 0;
++}
++
++static int q6voice_put_incall_switch(struct snd_kcontrol *kcontrol,
++				     struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
++	struct soc_mixer_control *mc =
++		(struct soc_mixer_control *)kcontrol->private_value;
++	struct q6voice *v = snd_soc_component_get_drvdata(c);
++	enum q6voice_path_type path = q6voice_get_path(mc->reg);
++	bool on = ucontrol->value.integer.value[0];
++	int ret;
++
++	if (path >= Q6VOICE_PATH_COUNT)
++		return -EINVAL;
++	if (q6voice_get_incall(v, path, mc->shift) == on)
++		return 0;
++
++	ret = q6voice_set_incall(v, path, mc->shift, on);
++
++	return ret ? ret : 1;
++}
++
+ static const char *const q6voice_cal_set_texts[] = { "None", "Handset", "Speaker" };
+ static SOC_ENUM_SINGLE_DECL(q6voice_mmode1_cal_enum, VOICEMMODE1, 0, q6voice_cal_set_texts);
+ 
+@@ -317,6 +356,10 @@
+ 		     q6voice_get_cal_kctrl, q6voice_put_cal_kctrl),
+ 	SOC_SINGLE_EXT("VoiceMMode1 Capture Switch", VOICEMMODE1, 0, 1, 0,
+ 		       q6voice_get_tx_switch, q6voice_put_tx_switch),
++	SOC_SINGLE_EXT("VoiceMMode1 In-call Record", VOICEMMODE1, 0, 1, 0,
++		       q6voice_get_incall_switch, q6voice_put_incall_switch),
++	SOC_SINGLE_EXT("VoiceMMode1 In-call Music", VOICEMMODE1, 1, 1, 0,
++		       q6voice_get_incall_switch, q6voice_put_incall_switch),
+ 	SOC_SINGLE_EXT("VoiceMMode1 TX Topology", VOICEMMODE1, 1, S32_MAX, 0,
+ 		       q6voice_get_topology_kctrl, q6voice_put_topology_kctrl),
+ 	SOC_SINGLE_EXT("VoiceMMode1 RX Topology", VOICEMMODE1, 0, S32_MAX, 0,
+--- a/sound/soc/qcom/qdsp6/q6voice.h
++++ b/sound/soc/qcom/qdsp6/q6voice.h
+@@ -33,6 +33,9 @@
+ /* calibration sets: 0 none, 1 handset, 2 speaker; a change during a call applies at once */
+ unsigned int q6voice_get_cal_set(struct q6voice *v, enum q6voice_path_type path);
+ int q6voice_set_cal_set(struct q6voice *v, enum q6voice_path_type path, unsigned int set);
++/* the in-call ports: the far end's voice out (record), sound to the far end in (music) */
++bool q6voice_get_incall(struct q6voice *v, enum q6voice_path_type path, bool music);
++int q6voice_set_incall(struct q6voice *v, enum q6voice_path_type path, bool music, bool on);
+ bool q6voice_get_tx_mute(struct q6voice *v, enum q6voice_path_type path);
+ int q6voice_set_tx_mute(struct q6voice *v, enum q6voice_path_type path, bool mute);
+ 
+--- a/sound/soc/qcom/sm8250.c
++++ b/sound/soc/qcom/sm8250.c
+@@ -172,6 +172,9 @@
+ 	/* the ultrasound ports (vendor proximity): mono, 96 kHz */
+ 	else if (cpu_dai->id == TERTIARY_TDM_RX_1 || cpu_dai->id == TX_CODEC_DMA_TX_4)
+ 		channels->min = channels->max = 1;
++	/* one voice each way */
++	else if (cpu_dai->id == INCALL_RECORD_RX || cpu_dai->id == INCALL_MUSIC_TX)
++		channels->min = channels->max = 1;
+ 	else
+ 		channels->min = channels->max = 2;
+ 	/*

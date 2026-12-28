@@ -7,7 +7,7 @@ arch=(aarch64)
 url="https://github.com/omamobile/omamobile"
 license=(MIT)
 # Arch Linux ARM's Mesa: Omamobile's (1:26.2) has no freedreno, the Adreno 650's driver
-depends=('mesa>=1:26.3' vulkan-freedreno bash systemd omamobile-keyring alsa-ucm-conf alsa-utils linux-firmware-qcom
+depends=('mesa>=1:26.3' vulkan-freedreno bash systemd omamobile-keyring alsa-ucm-conf alsa-utils libpulse jq linux-firmware-qcom
          linux-firmware-atheros python device-mapper lz4 util-linux
          # for call audio (ours: the speaker is a voice profile of its own) and,
          # from Arch Linux ARM, the sensors (off until switched on)
@@ -109,7 +109,7 @@ package() {
   install -Dm644 -t "$pkgdir/usr/share/feedbackd/themes" "$s/feedbackd/qcom,kona-mtp.json"
   install -Dm644 "$s/polkit/50-omamobile-gnss.rules" "$pkgdir/usr/share/polkit-1/rules.d/50-omamobile-gnss.rules"
   install -Dm644 -t "$pkgdir/usr/lib/systemd/user" "$s/systemd/user/omamobile-geoclue-agent.service" \
-    "$s/systemd/user/omamobile-autobrightness.service"
+    "$s/systemd/user/omamobile-autobrightness.service" "$s/systemd/user/apollo-call-headset.service"
   install -d "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"
   ln -s ../omamobile-autobrightness.service "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/omamobile-autobrightness.service"
   # geoclue's XDG autostart of its demo agent would run whatever the switch

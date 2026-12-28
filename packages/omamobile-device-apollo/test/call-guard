@@ -1,0 +1,59 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# wireplumber/scripts/apollo-call-guard.lua in a WirePlumber and PipeWire of its own, with outputs that exist only
+# there: nothing is heard. Exits 77 without them.
+set -euo pipefail
+src=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+for c in pipewire wireplumber pw-cli pw-cat pw-link pw-metadata; do
+  command -v "$c" >/dev/null || { echo "call-guard: no $c" >&2; exit 77; }
+done
+tmp=$(mktemp -d); pids=()
+trap 'kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf -- "$tmp"' EXIT
+mkdir -p "$tmp"/{run,config/wireplumber/wireplumber.conf.d,data/wireplumber/scripts,state,home}; chmod 700 "$tmp/run"
+export XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" XDG_STATE_HOME="$tmp/state" HOME="$tmp/home"
+export DBUS_SESSION_BUS_ADDRESS=disabled: LC_ALL=C PIPEWIRE_DEBUG=0 WIREPLUMBER_DEBUG=2
+unset PIPEWIRE_REMOTE PIPEWIRE_RUNTIME_DIR
+cp "$src"/wireplumber/53-apollo-call-guard.conf "$tmp/config/wireplumber/wireplumber.conf.d/"
+cp "$src"/wireplumber/scripts/apollo-call-guard.lua "$tmp/data/wireplumber/scripts/"
+cat > "$tmp/config/wireplumber/wireplumber.conf.d/90-test.conf" <<'C'
+wireplumber.profiles = { main = {
+  monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled, monitor.bluez-midi = disabled
+  monitor.v4l2 = disabled, monitor.libcamera = disabled, support.dbus = disabled, support.reserve-device = disabled
+  support.portal-permissionstore = disabled, support.logind = disabled
+} }
+C
+exec 3>&2 2>"$tmp/err"
+fail() { echo "FAIL: $*" >&3; grep -v mod.rt "$tmp/wp.log" | tail -20 >&3; exit 1; }
+pipewire >"$tmp/pw.log" 2>&1 & pids+=($!)
+for _ in {1..50}; do [[ -S $tmp/run/pipewire-0 ]] && break; sleep 0.1; done
+wireplumber >"$tmp/wp.log" 2>&1 & pids+=($!); sleep 1.5
+output() { # NAME PRIORITY [BUS]
+  pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=$1 media.class=Audio/Sink object.linger=true priority.session=$2 ${3:+device.bus=$3} audio.position=[FL FR] }" >/dev/null
+  sleep 0.8
+}
+gone() { pw-cli destroy "$(pw-cli ls Node | awk -v n="\"$1\"" '/^\tid/ { sub(",", "", $2); id = $2 } $1 == "node.name" && $3 == n { print id; exit }')" >/dev/null; sleep 0.8; }
+choose() { pw-metadata 0 default.configured.audio.sink "{\"name\":\"$1\"}" Spa:String:JSON >/dev/null; sleep 0.8; }
+head -c 7680000 /dev/zero > "$tmp/quiet.raw" # 40 s
+play() { pw-cat -p --raw --format s16 --rate 48000 --channels 2 --media-role "$2" -P "{ node.name=$1 }" "$tmp/quiet.raw" >"$tmp/$1.log" 2>&1 & pids+=($!); sleep 0.8; }
+# Where NAME plays, from the outputs' side
+where() { pw-link -l | awk -v n="$1:" '/^[^ ]/ { to = $1; sub(":.*", "", to) } $1 == "|<-" && index($2, n) == 1 { print to }' | sort -u; }
+is() { [[ $(where "$1") == "$2" ]] || fail "$3: $1 plays on '$(where "$1")', not '$2'"; }
+call=alsa_output.platform-sound.Voice_Call__Earpiece__sink
+phone=alsa_output.platform-sound.HiFi__Speaker__sink
+
+output $phone 1000; play song Music; is song $phone "before a call"
+# A call as the phone does it: the speaker goes, the earpiece comes and is made the choice
+gone $phone; output $call 500; choose $call
+is song '' "in a call"
+play ding Notification; is ding '' "a sound that starts in a call"
+kill -0 "${pids[-1]}" || fail "the app was told off for playing in a call"
+# Headphones that connect during it, and go
+output ears 800 bluetooth; is song ears "headphones in a call"; is ding ears "headphones in a call"
+choose $call; is song ears "the earpiece chosen again"
+gone ears; is song '' "the headphones gone"
+# After the call it plays on
+gone $call; output $phone 1000; is song $phone "after the call"
+# Headphones all along, as with the call that found this
+output ears 800 bluetooth; choose ears; is song ears "headphones"
+gone $phone; output $call 500; choose $call; is song ears "a call with headphones"
+echo "ok - call guard"

@@ -1,0 +1,150 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# A call on a Bluetooth or USB headset. The voice runs between the modem and
+# the audio DSP, never through PipeWire. The DSP can hand out a copy of the
+# other side's voice and mix a sound into ours (kernel patch 0068): this puts
+# both into PipeWire, linked to the headset, and silences the phone's own
+# earpiece. apollo-call-mute silences the phone's microphone meanwhile.
+#
+# The headset is used when it is the output chosen before the call, which it is
+# from the moment it connects. The speaker button leaves it and comes back to
+# it. A USB output without a microphone gets the voice, and the phone listens.
+#
+# Runs only during a call: the call's sound profile starts and stops it
+# (ucm2/VoiceCall.conf). If anything fails the call stays on the phone.
+set -u
+card=${APOLLO_CARD:-X10T}
+pcm=${APOLLO_PCM:-/proc/asound/$card}
+state=${XDG_STATE_HOME:-$HOME/.local/state}/wireplumber/default-nodes
+on='' nodes='' nodes_in=''
+
+mix() { amixer -c "$card" -q cset name="$1" "$2" >/dev/null 2>&1; }
+log() { echo "$*" >&2; }
+
+# HiFi, "Voice Call (Earpiece, Mic)", ...: what the phone's sound card is set to
+profile() {
+  pactl -f json list cards 2>/dev/null | jq -r '
+    [.[] | select(.name == "alsa_card.platform-sound") | .active_profile][0] // ""'
+}
+
+# The output chosen before the call: a call's own outputs are chosen for it
+chosen() {
+  sed -n 's/^default\.configured\.audio\.sink\(\.[0-9]*\)\?=//p' "$state" 2>/dev/null | grep -v Voice_Call | head -1
+}
+
+# "SINK SOURCE" of a headset that can take the call, SOURCE "-" without a microphone
+headset() {
+  local name=$1 sinks sources
+  case $name in bluez_output.* | alsa_output.usb-*) ;; *) return 1 ;; esac
+  sinks=$(pactl -f json list sinks 2>/dev/null) sources=$(pactl -f json list sources 2>/dev/null)
+  jq -rn --arg name "$name" --argjson sinks "${sinks:-[]}" --argjson sources "${sources:-[]}" '
+    def mac: (.properties["api.bluez5.address"] // (.name | sub("^bluez_(in|out)put\\."; "") | .[0:17]))
+             | gsub("[:_]"; "") | ascii_upcase;
+    ($sinks[] | select(.name == $name)) as $s
+    | ([$sources[] | select(.name | endswith(".monitor") | not)
+        | if ($name | startswith("bluez_"))
+          then select((.name | startswith("bluez_input.")) and mac == ($s | mac))
+          else select(.properties["device.id"] != null
+                      and .properties["device.id"] == $s.properties["device.id"]) end
+        | .name][0]) as $m
+    # Bluetooth without a microphone is for music only, half a second late
+    | if $m then "\($name) \($m)" elif ($name | startswith("bluez_")) then empty else "\($name) -" end'
+}
+
+running() { # DEVICE: its stream runs, waited for: Bluetooth changes to its headset mode first
+  local i
+  for ((i = 0; i < 60; i++)); do
+    grep -qs 'state: RUNNING' "$pcm/$1/sub0/status" && return 0
+    sleep 0.1
+  done
+  return 1
+}
+
+node() { # NAME FACTORY DEVICE CLASS TARGET
+  echo "create-node adapter { factory.name=$2 node.name=apollo-call.$1 node.description=\"Call\" media.class=$4 media.name=\"Call\" media.role=Communication node.autoconnect=true target.object=\"$5\" node.latency=480/48000 api.alsa.path=\"hw:$card,$3\" api.alsa.period-size=480 api.alsa.headroom=480 audio.format=S16LE audio.rate=48000 audio.channels=1 audio.position=[MONO] state.restore-props=false state.restore-target=false }" >&"$nodes_in"
+}
+
+release() {
+  [[ $on ]] || return 0
+  on=''
+  mix 'VoiceMMode1 In-call Music' 0
+  mix 'VoiceMMode1 In-call Record' 0
+  mix 'RCV DSP RX1 Source' ASPRX1
+  # the nodes live as long as the pw-cli that made them
+  if [[ $nodes_in ]]; then exec {nodes_in}>&-; fi
+  [[ $nodes ]] && { kill "$nodes" 2>/dev/null; wait "$nodes" 2>/dev/null; }
+  nodes='' nodes_in=''
+  mix 'MultiMedia6 Mixer INCALL_RECORD_RX' 0
+  mix 'INCALL_MUSIC_TX Audio Mixer MultiMedia5' 0
+}
+
+take() { # SINK SOURCE
+  local ok=1
+  on="$1 $2"
+  mix 'MultiMedia6 Mixer INCALL_RECORD_RX' 1 && mix 'INCALL_MUSIC_TX Audio Mixer MultiMedia5' 1 || return 1
+  exec {nodes_in}> >(exec pw-cli >/dev/null 2>&1)
+  nodes=$!
+  if [[ $2 != - ]]; then node mic api.alsa.pcm.sink 5 Stream/Input/Audio "$2"; fi
+  node voice api.alsa.pcm.source 6 Stream/Output/Audio "$1"
+  running pcm6c && mix 'VoiceMMode1 In-call Record' 1 || ok=''
+  if [[ $ok && $2 != - ]]; then running pcm5p && mix 'VoiceMMode1 In-call Music' 1 || ok=''; fi
+  [[ $ok ]] || return 1
+  # The call is on the headset: only now is the earpiece silenced. Its other
+  # input goes to the ultrasound (or nothing), as apollo-proximityd has it in a
+  # call: the amp keeps running, and the proximity sensor working
+  mix 'RCV DSP RX2 Source' ASPRX2
+  mix 'RCV DSP RX1 Source' Zero
+  # the volume keys turn the default output
+  pactl set-default-sink "$1" 2>/dev/null
+  log "the call is on the headset"
+}
+
+phone_default() { # back to the call's own output, for the volume keys
+  local s
+  s=$(pactl -f json list sinks 2>/dev/null | jq -r '[.[].name | select(test("Voice_Call"))][0] // ""')
+  [[ $s ]] && pactl set-default-sink "$s" 2>/dev/null
+}
+
+wanted() {
+  case $1 in *Speaker*) return ;; esac
+  [[ $choice ]] && headset "$choice"
+}
+
+failed=''
+update() {
+  local p want
+  p=$(profile)
+  case $p in
+    *'Voice Call'*) ;;
+    *) release; return 1 ;; # no call any more
+  esac
+  want=$(wanted "$p")
+  [[ $want == "$on" ]] && return 0
+  [[ $want && $want == "$failed" ]] && return 0
+  if [[ $on ]]; then release; [[ $want ]] || { phone_default; log "the call is on the phone"; }; fi
+  if [[ $want ]] && ! take ${want}; then
+    log "the headset could not take the call"
+    failed=$want
+    release
+    phone_default
+  fi
+  return 0
+}
+
+amixer -c "$card" cget name='VoiceMMode1 In-call Record' >/dev/null 2>&1 || exit 0 # an older kernel
+choice=$(chosen)
+trap 'release' EXIT
+trap 'exit 0' TERM INT
+exec {events}< <(exec pactl subscribe 2>/dev/null)
+# the profile is switched while this starts
+for ((i = 0; i < 20; i++)); do
+  [[ $(profile) == *'Voice Call'* ]] && break
+  sleep 0.1
+done
+while update; do
+  while read -r line <&"$events" || exit 1; do
+    case $line in *' on card '* | *"'new' on s"[io]* | *"'remove' on s"[io]*) break ;; esac
+  done
+  # changes come in bunches
+  while read -r -t 0.2 line <&"$events"; do :; done
+done

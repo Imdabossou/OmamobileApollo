@@ -5,11 +5,13 @@
 # the other side still hears everything. So this turns the call microphone's
 # decimator to silence as well, before the DSP gets any of it. Decimator 0 is
 # only that microphone's: the ultrasound proximity uses decimator 2.
+# With the call on a headset (apollo-call-headset) the headset's microphone is
+# the "In-call Music", and this one is silent too.
 # Switching to the speaker sets the level again in the middle of a call, so the
 # level is watched too. Asleep between changes of the mixer: nothing is polled.
 set -u
 card=${APOLLO_CARD:-X10T}
-switch='VoiceMMode1 Capture Switch' level='TX_DEC0 Volume' normal=84
+switch='VoiceMMode1 Capture Switch' headset='VoiceMMode1 In-call Music' level='TX_DEC0 Volume' normal=84
 saved=
 
 get() { amixer -c "$card" cget name="$1" 2>/dev/null | sed -n 's/^  : values=//p'; }
@@ -18,6 +20,7 @@ put() { amixer -c "$card" -q cset name="$level" "$1" >/dev/null 2>&1; }
 sync() {
   local s v
   s=$(get "$switch"); v=$(get "$level")
+  [[ $(get "$headset") == on ]] && s=off
   if [[ $s == off ]]; then
     [[ $v == 0 ]] && return
     [[ $v ]] && saved=$v
@@ -33,7 +36,7 @@ sleep 0.3
 sync
 while read -r line <&"$events"; do
   case $line in
-    *"name='$switch'"* | *"name='$level'"*) sync ;;
+    *"name='$switch'"* | *"name='$headset'"* | *"name='$level'"*) sync ;;
   esac
 done
 exit 1 # the card went away: systemd starts this again

@@ -124,7 +124,7 @@ ColumnLayout {
     }
     SettingsLabel { text: qsTr("Volume"); font.weight: Font.DemiBold; color: backend.foreground; Layout.fillWidth: true }
     Repeater {
-        model: [{ kind: "media", name: qsTr("Media") }, { kind: "ring", name: qsTr("Ringtone and notifications") }, { kind: "alarm", name: qsTr("Alarms") }]
+        model: [{ kind: "media", name: qsTr("Media") }, { kind: "ring", name: qsTr("Ringtone") }, { kind: "alarm", name: qsTr("Alarms") }]
         RowLayout {
             id: volumeRow
             required property var modelData
@@ -152,7 +152,7 @@ ColumnLayout {
     }
     SettingsLabel {
         visible: page.volumes.ring !== undefined || !page.volumesRead
-        text: qsTr("The volume keys change what is sounding: media, or the ringtone or alarm while it rings. A call has its own volume, which they change during the call.")
+        text: qsTr("Notifications use the ringtone's volume. The volume keys change what is sounding: media, or the ringtone or alarm while it rings. A call has its own volume, which they change during the call.")
         color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.fillWidth: true
     }
     SettingsLabel { visible: page.volumeStatus !== ""; text: page.volumeStatus; color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.fillWidth: true }

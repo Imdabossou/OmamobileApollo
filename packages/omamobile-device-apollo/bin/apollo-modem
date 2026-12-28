@@ -132,7 +132,7 @@ start() {
     sleep 0.2
   done
   [[ -e /sys/class/net/mhi_hwip0 ]] || die "the modem didn't reach mission mode (journalctl -k | grep -i -e mhi -e sahara)"
-  # runtime PM (M3) breaks QMI over QRTR
+  # No runtime PM while awake; system sleep does use M3 (kernel patch 0056)
   echo on >"$PCI/power/control"
   # Data runs on MM's QMAP links on top. IPv6 on this one would only queue
   # router solicitations the modem never takes, and with those pending the

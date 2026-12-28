@@ -7,5 +7,6 @@ SUBSYSTEM=="wwan", ENV{ID_MM_PORT_IGNORE}="1"
 SUBSYSTEM=="net", KERNEL=="mhi_hwip0", ENV{ID_MM_QCOM_SOC}="1", ENV{ID_MM_PHYSDEV_UID}="qcom-soc"
 SUBSYSTEM=="net", KERNEL=="mhi_swip0", ENV{ID_MM_PORT_IGNORE}="1"
 # mhi_pci_generic allows runtime PM again at every mission mode (boot and
-# crash recovery); M3 breaks QMI over QRTR, so keep the modem's PCIe device on
-SUBSYSTEM=="net", KERNEL=="mhi_hwip0", ACTION=="add", RUN+="/bin/sh -c 'echo on > /sys/bus/pci/devices/0002:01:00.0/power/control'"
+# crash recovery): keep the modem's PCIe device on while the phone is awake.
+# IPv6 off on the new link each time, too (why: bin/apollo-modem, start)
+SUBSYSTEM=="net", KERNEL=="mhi_hwip0", ACTION=="add", RUN+="/bin/sh -c 'echo on > /sys/bus/pci/devices/0002:01:00.0/power/control; echo 1 > /proc/sys/net/ipv6/conf/mhi_hwip0/disable_ipv6'"

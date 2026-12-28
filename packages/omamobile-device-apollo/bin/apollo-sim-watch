@@ -70,6 +70,14 @@ def look(device):
 	return "started"
 
 
+def start(device):
+	"""look(), and again after a pause when the start failed."""
+	for _ in range(3):
+		if look(device) != "failed":
+			return
+		time.sleep(AGAIN)
+
+
 def changes(stream):
 	"""Once for every change the modem reports, when it has settled."""
 	while os.read(stream.fileno(), 65536):
@@ -87,9 +95,9 @@ def watch():
 			monitor = subprocess.Popen(["qmicli", "-d", device, "--uim-monitor-slot-status"],
 						   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 			try:
-				look(device)
+				start(device)
 				for _ in changes(monitor.stdout):
-					look(device)
+					start(device)
 			finally:
 				monitor.terminate()
 				monitor.wait()

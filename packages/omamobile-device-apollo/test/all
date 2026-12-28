@@ -470,7 +470,7 @@ F
 cat >"$t/systemctl" <<'F'
 #!/bin/sh
 echo "$*" >>"$T/log"
-case $* in restart*) printf "Primary GW:   slot '1', application '1'\nCard state: 'present'\n" >"$T/card" ;; esac
+case $* in restart*) [ ! -e "$T/fail" ] || { rm "$T/fail"; exit 1; }; printf "Primary GW:   slot '1', application '1'\nCard state: 'present'\n" >"$T/card" ;; esac
 F
 chmod +x "$t"/*
 none="Primary GW:   session doesn't exist"
@@ -485,6 +485,7 @@ got=$(w "$none\nCard state: 'present'\nApplication type:  'usim (2)'\n")
 [[ $got == $'restart msm-modem-uim-selection.service ModemManager.service\nstart --no-block apollo-mobile-data.service' ]]
 grep -q 'a SIM went in' "$t/said"; grep -q 'qrtr://3 --uim-monitor-slot-status' "$t/asked"
 [[ -z $(w "Primary GW:   slot '1', application '1'\nCard state: 'present'\nApplication type:  'usim (2)'\n") ]]	# started already
+: >"$t/fail"; [[ $(w "$none\nCard state: 'present'\nApplication type:  'usim (2)'\n" | grep -c '^restart') == 2 ]]	# failed once: tried again
 [[ -z $(w "$none\nCard state: 'absent'\n") ]]			# it was taken out
 [[ -z $(w "$none\nCard state: 'present'\n") ]]			# no USIM on it
 rm -rf "$t"
@@ -493,6 +494,7 @@ echo ok sim-watch
 # IPv6 is off on the modem's link before it comes up, or packets the modem
 # never takes keep it from M3
 [[ $(grep -nE 'conf/mhi_hwip0/disable_ipv6|ip link set mhi_hwip0 up' bin/apollo-modem | sed 's/^[0-9]*: *//' | head -1) == 'echo 1 >'* ]]
+grep -q 'ACTION=="add".*conf/mhi_hwip0/disable_ipv6' udev/80-apollo-modem.rules
 echo ok modem link
 # The Location switch (omamobile-gnss), with stand-ins for systemctl, mmcli,
 # qrtr-lookup and the QRTR sender, as root in a user namespace

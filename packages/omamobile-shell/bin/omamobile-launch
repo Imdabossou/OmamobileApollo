@@ -175,10 +175,17 @@ def shell_command(argv):
     return " ".join(parts)
 
 
+def on_path(program):
+    return any(os.access(os.path.join(directory, program), os.X_OK)
+               for directory in (os.environ.get("PATH") or os.defpath).split(os.pathsep) if directory)
+
+
 def launch(argv):
-    """argv on a new empty workspace, through Hyprland's exec with the rule."""
+    """argv on a new empty workspace, through Hyprland's exec with the rule,
+    with the processor at full speed for its first seconds (omamobile-boost)."""
     ensure_empty_screen()
-    ok, out = hyprctl("eval", exec_lua(shell_command(argv)))
+    boost = ["omamobile-boost"] if on_path("omamobile-boost") else []
+    ok, out = hyprctl("eval", exec_lua(shell_command(boost + argv)))
     if ok:
         return True
     warn("Hyprland exec failed (%s); starting %s directly" % (out, argv[0]))
@@ -372,10 +379,7 @@ def scoped(argv):
     brings its own unit, or uwsm-app isn't installed."""
     if os.path.basename(argv[0]) in SCOPED:
         return argv
-    for directory in (os.environ.get("PATH") or os.defpath).split(os.pathsep):
-        if directory and os.access(os.path.join(directory, "uwsm-app"), os.X_OK):
-            return ["uwsm-app", "--"] + list(argv)
-    return argv
+    return ["uwsm-app", "--"] + list(argv) if on_path("uwsm-app") else argv
 
 
 def cmd_cmd(args):

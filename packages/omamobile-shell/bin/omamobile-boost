@@ -1,0 +1,81 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Start a command with the processor at full speed for its first seconds.
+#
+#   omamobile-boost COMMAND...   run COMMAND, boosted
+#   omamobile-boost --end        take the boost back from everything
+#
+# The CPU governor raises the clock with the load it has seen, and an app's
+# start is many short bursts on many threads: on the Mi 10T Pro, Firefox drew
+# its first window after 2.2 s, and after 1.0 s with the boost. Nothing is kept
+# open or loaded beforehand.
+#
+# The boost is a utilisation clamp (sched(7)): a floor under what the governor
+# and the scheduler take the load to be, only while the task runs. Children
+# inherit it, so it reaches the app through uwsm-app and gtk-launch; 1023
+# rather than 1024 marks it as ours. A sweep takes it back after SECONDS_ON from every
+# thread of this user that has it, so one that a killed sweep left behind goes
+# with the next launch's. Without uclampset, or on a kernel without the clamps,
+# the command just runs.
+
+SECONDS_ON=4
+stamp="${XDG_RUNTIME_DIR:-/tmp}/omamobile-boost"
+
+if [ "$1" = --end ]; then
+  exec python3 -I - "$stamp" "$SECONDS_ON" <<'PY'
+import ctypes, glob, os, platform, struct, sys, time
+
+stamp, seconds = sys.argv[1], float(sys.argv[2])
+try:
+    # A later launch still has its seconds: its own sweep takes both back.
+    if time.time() - os.stat(stamp).st_mtime < seconds - 0.5:
+        sys.exit(0)
+except OSError:
+    pass
+
+SETATTR, GETATTR = {"x86_64": (314, 315)}.get(platform.machine(), (274, 275))
+OURS = 1023
+# size, policy, flags, nice, priority, runtime, deadline, period, util min, max
+ATTR = struct.Struct("=IIQiIQQQII")
+KEEP_ALL, CLAMP_MIN = 0x18, 0x20
+syscall = ctypes.CDLL(None, use_errno=True).syscall
+uid = os.getuid()
+
+
+def sweep():
+    found = 0
+    for proc in glob.iglob("/proc/[0-9]*"):
+        try:
+            if os.stat(proc).st_uid != uid:
+                continue
+            threads = os.listdir(proc + "/task")
+        except OSError:
+            continue
+        for tid in map(int, threads):
+            buf = ctypes.create_string_buffer(ATTR.size)
+            if syscall(GETATTR, tid, buf, ATTR.size, 0) or ATTR.unpack(buf.raw)[8] != OURS:
+                continue
+            found += 1
+            # -1 puts the clamp back to the system's default
+            attr = ATTR.pack(ATTR.size, 0, KEEP_ALL | CLAMP_MIN, 0, 0, 0, 0, 0, 0xFFFFFFFF, 0)
+            syscall(SETATTR, tid, ctypes.create_string_buffer(attr, ATTR.size), 0)
+    return found
+
+
+# A thread started while a pass runs can inherit the boost behind its back.
+for _ in range(10):
+    if not sweep():
+        break
+    time.sleep(0.1)
+else:
+    sys.exit("omamobile-boost: some threads keep the boost")
+PY
+fi
+
+[ $# -gt 0 ] || { echo "usage: omamobile-boost COMMAND... | --end" >&2; exit 2; }
+if uclampset -m 1023 true 2>/dev/null; then
+  : > "$stamp"
+  (trap '' HUP; sleep "$SECONDS_ON"; exec "$0" --end) </dev/null >/dev/null 2>&1 &
+  exec uclampset -m 1023 "$@"
+fi
+exec "$@"

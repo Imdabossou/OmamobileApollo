@@ -9,10 +9,12 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(os.path.dirname(HERE), "bin/omamobile-launch")
@@ -457,6 +459,49 @@ def own_screen_for_a_window_already_alone_only_focuses_it():
     with Sandbox([client("0xa", "foot", workspace=2), client("0xb", "x", workspace=5)]) as s:
         assert s.run("own-screen", "0xa").returncode == 0
         assert s.actions() == [("dispatch", 'hl.dsp.focus({ window = "address:0xa" })')], s.actions()
+
+
+@test
+def a_launch_goes_through_the_boost_when_it_is_installed():
+    with Sandbox() as s:
+        s.write_exe("omamobile-boost", FAKE_LOGGER)
+        s.desktop("foo", Exec="foo")
+        assert s.run("app", "foo").returncode == 0
+        lua = [a[1] for a in s.actions() if a[0] == "eval"][-1]
+        assert "omamobile-boost uwsm-app -- gtk-launch foo.desktop" in lua, lua
+
+
+BOOST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../bin/omamobile-boost")
+
+
+def clamp(pid):
+    out = subprocess.run(["uclampset", "-p", str(pid)], capture_output=True, text=True).stdout
+    found = re.search(r"min: (\d+)", out)
+    return int(found.group(1)) if found else None
+
+
+@test
+def the_boost_reaches_children_and_is_taken_back():
+    with tempfile.TemporaryDirectory() as run:
+        env = dict(os.environ, XDG_RUNTIME_DIR=run)
+        app = subprocess.Popen([BOOST, "sh", "-c", "sleep 20 & echo $!; wait"], env=env, stdout=subprocess.PIPE, text=True)
+        try:
+            child = int(app.stdout.readline())
+            if subprocess.run(["uclampset", "-m", "1023", "true"], capture_output=True).returncode:
+                return  # no clamps in this kernel: the command ran, all there is to check
+            assert (clamp(app.pid), clamp(child)) == (1023, 1023), (clamp(app.pid), clamp(child))
+            # a sweep that a later launch has overtaken leaves its boost alone
+            assert subprocess.run([BOOST, "--end"], env=env).returncode == 0
+            assert clamp(child) == 1023
+            deadline = time.monotonic() + 12
+            while time.monotonic() < deadline and (clamp(app.pid) or clamp(child)):
+                time.sleep(0.2)
+            assert (clamp(app.pid), clamp(child)) == (0, 0), (clamp(app.pid), clamp(child))
+        finally:
+            subprocess.run(["kill", str(child)])
+            app.wait()
+    assert subprocess.run([BOOST, "sh", "-c", "exit 7"]).returncode == 7
+    assert subprocess.run([BOOST], capture_output=True).returncode == 2
 
 
 def main():

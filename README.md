@@ -10,7 +10,7 @@ run on a real Mi 10T Pro since 24 December 2026.
 
 ## Where it stands
 
-**31 of 35 parts work** on the phone; the others say what is missing, and [what is next](#what-is-next) lists the rest. Each row
+**30 of 35 parts work** on the phone; the others say what is missing, and [what is next](#what-is-next) lists the rest. Each row
 links to the notes behind it. Parts with a command in the last column ship
 switched off: run it as root, one per boot, so a fault points at one thing.
 
@@ -25,7 +25,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | USB networking | ✅ Works | SSH over the cable to a computer | |
 | Wi-Fi | ✅ Works | About 100 MB/s each way; power saving on, with the chip on the board's own sleep clock ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
 | Wi-Fi hotspot | ✅ Works | With the Wi-Fi firmware from the phone's own partition; not yet with mobile data behind it ([notes](device/apollo/NOTES.md#wi-fi-hotspot-2026-12-26)) | |
-| Bluetooth | ✅ Works | Low Energy, aptX HD sound and headset calls' LC3-SWB, mSBC and CVSD, measured against a computer; not yet with real headphones ([notes](device/apollo/NOTES.md#bluetooth-on-the-phone-2026-12-25)) | |
+| Bluetooth | 🟡 Partly | Real headphones connect and play. Missing: sound moving to them by itself when they connect (the speakers kept it, as a saved choice), a switch for the output, and a call on a real headset. Low Energy, aptX HD and the headset calls' LC3-SWB, mSBC and CVSD were measured against a computer ([notes](device/apollo/NOTES.md#bluetooth-on-the-phone-2026-12-25)) | |
 | Battery | ✅ Works | Level, a charge limit in Settings; set to power off cleanly at 3 % (not reached yet) ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
 | Charging | ✅ Works | About 1 A at 5 V, under the battery's limit and stopping by itself at the charge limit ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
 | Fast charging | ✅ Works | 33 W with a USB-PD PPS charger (10 V, 3 A or more), through the charge pump: about 27 W from the charger and 5 A into the battery, and from 42 % to 67 % in 13 minutes. Held at the battery's limit of 4.45 V, and easing off from 40 °C; off until switched on ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | `apollo-fastcharge enable` |
@@ -59,6 +59,8 @@ In this order, as far as it is planned:
 - **Volumes of their own** for media, calls, ringtone and notifications, and
   alarms, with the volume keys following what plays; later one for each app, as
   MIUI has. Now one volume serves everything but calls.
+- **Choosing where sound plays**: headphones on Bluetooth or USB take over when
+  they connect, and a switch for the output.
 - **Both SIMs at once**: first choosing the SIM in Settings, then calls and
   texts on either, with the SIM for each picked in Settings too.
 - **The deepest sleep.** Tried next: a boot without `clk_ignore_unused`, which

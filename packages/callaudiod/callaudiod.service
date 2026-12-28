@@ -1,0 +1,18 @@
+# Runs from login on: the Phone app only uses callaudiod when it is running
+# already, and one started by its first request loses that request, as it isn't
+# connected to the sound server yet. Without it a call can't use the speaker.
+[Unit]
+Description=Call audio routing (speaker, earpiece, mute)
+Wants=pipewire-pulse.service
+After=pipewire-pulse.service wireplumber.service
+PartOf=pipewire-pulse.service wireplumber.service
+
+[Service]
+Type=dbus
+BusName=org.mobian_project.CallAudio
+ExecStart=/usr/bin/callaudiod
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

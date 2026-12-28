@@ -1,0 +1,57 @@
+Only a call's own output is made the default
+
+callaudiod made the phone's sink and source the default whenever they
+appeared: at its start and at the start and end of every call. PipeWire's
+session manager saves that as the user's choice, so the sound went back to the
+speakers from connected headphones, and stayed there.
+
+---
+--- a/src/cad-pulse.c
++++ b/src/cad-pulse.c
+@@ -179,6 +179,16 @@
+     g_debug("SOURCE: idx=%u name='%s'", info->index, info->name);
+ }
+ 
++/*
++ * Setting the default is remembered as the user's choice, ahead of headphones
++ * that connect later. Where calls have a profile of their own, only its devices
++ * need it: they are gone after the call, and the last choice counts again.
++ */
++static gboolean should_be_default(CadPulse *self, const gchar *name)
++{
++    return !self->has_voice_profile || (name && strstr(name, "Voice_Call"));
++}
++
+ static void init_source_info(pa_context *ctx, const pa_source_info *info, int eol, void *data)
+ {
+     CadPulse *self = data;
+@@ -197,9 +207,11 @@
+     if (self->source_id < 0 || self->source_id != info->index)
+         return;
+ 
+-    op = pa_context_set_default_source(ctx, info->name, NULL, NULL);
+-    if (op)
+-        pa_operation_unref(op);
++    if (should_be_default(self, info->name)) {
++        op = pa_context_set_default_source(ctx, info->name, NULL, NULL);
++        if (op)
++            pa_operation_unref(op);
++    }
+ 
+     if (self->mic_state == CALL_AUDIO_MIC_UNKNOWN) {
+         if (info->mute)
+@@ -375,9 +387,11 @@
+     if (self->sink_id < 0 || self->sink_id != info->index)
+         return;
+ 
+-    op = pa_context_set_default_sink(ctx, info->name, NULL, NULL);
+-    if (op)
+-        pa_operation_unref(op);
++    if (should_be_default(self, info->name)) {
++        op = pa_context_set_default_sink(ctx, info->name, NULL, NULL);
++        if (op)
++            pa_operation_unref(op);
++    }
+ 
+     if (self->speaker_state == CALL_AUDIO_SPEAKER_UNKNOWN) {
+         self->speaker_state = CALL_AUDIO_SPEAKER_OFF;

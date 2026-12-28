@@ -160,6 +160,10 @@ done
 grep -q 'firefox/omamobile-apollo.js" "$pkgdir/etc/firefox/defaults/pref/omamobile-apollo.js"' PKGBUILD
 grep -q 'bar-cutout.json" "$pkgdir/usr/share/omamobile/shell/bar-cutout.json"' PKGBUILD
 grep -q 'wireplumber.conf.d.*wireplumber/\*.conf' PKGBUILD
+grep -q 'wireplumber/scripts.*wireplumber/scripts/\*.lua' PKGBUILD
+# headphones take over: the script the config names is there, and parses
+[[ -f wireplumber/scripts/$(sed -nE 's/.*name = ([a-z-]+\.lua).*/\1/p' wireplumber/52-apollo-connected-output.conf) ]]
+if command -v luac >/dev/null; then luac -p wireplumber/scripts/*.lua; fi
 # the cameras: one main, one ultra-wide, one macro, one front, and room for their buffers
 python3 - <<'P'
 import tomllib

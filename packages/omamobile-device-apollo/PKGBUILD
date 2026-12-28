@@ -11,7 +11,7 @@ depends=('mesa>=1:26.3' vulkan-freedreno bash systemd omamobile-keyring alsa-ucm
          linux-firmware-atheros python device-mapper lz4 util-linux
          # for call audio (ours: the speaker is a voice profile of its own) and,
          # from Arch Linux ARM, the sensors (off until switched on)
-         'callaudiod>=0.1.99-3.1' iio-sensor-proxy geoclue curl iproute2
+         'callaudiod>=0.1.99-3.2' iio-sensor-proxy geoclue curl iproute2
          # the fingerprint (off until apollo-fingerprint enable)
          fprintd e2fsprogs
          # btmgmt, for the Bluetooth address (apollo-addr)
@@ -117,6 +117,7 @@ package() {
   ln -s ../../Xiaomi/apollo/apollo.conf "$pkgdir/usr/share/alsa/ucm2/conf.d/sm8250/Xiaomi Mi 10T.conf"
   install -Dm644 -t "$pkgdir/usr/share/pipewire/pipewire.conf.d" "$s"/pipewire/*.conf
   install -Dm644 -t "$pkgdir/usr/share/wireplumber/wireplumber.conf.d" "$s"/wireplumber/*.conf
+  install -Dm644 -t "$pkgdir/usr/share/wireplumber/scripts" "$s"/wireplumber/scripts/*.lua
   # the camera app's own table is a Pixel's; it reads another only from the
   # user's folder, so firstboot's useradd -m copies this one there; the
   # install script gives it to the user of a phone already set up

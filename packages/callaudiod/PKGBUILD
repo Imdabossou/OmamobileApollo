@@ -6,7 +6,7 @@
 
 pkgname=callaudiod
 pkgver=0.1.99
-pkgrel=3.1
+pkgrel=3.2
 pkgdesc='Call audio routing daemon (speakerphone fix for separate voice profiles)'
 arch=(aarch64)
 url='https://gitlab.com/mobian1/callaudiod'
@@ -14,15 +14,20 @@ license=(GPL-3.0-or-later)
 depends=(appstream glib2 glibc libgcc libpulse)
 makedepends=(git glib2-devel meson)
 source=("git+https://gitlab.com/mobian1/callaudiod.git#tag=$pkgver"
-        0001-speaker-in-a-voice-profile-of-its-own.patch)
+        0001-speaker-in-a-voice-profile-of-its-own.patch
+        0002-only-a-calls-own-output-is-the-default.patch
+        callaudiod.service)
 sha256sums=('SKIP'
-            'c5cec298498ed97b33a28ffcde4a312ae6fa71b9ca0a42a84a53dd1f04b52e24')
+            'c5cec298498ed97b33a28ffcde4a312ae6fa71b9ca0a42a84a53dd1f04b52e24'
+            '9543c4095b2f4f508635953518a192b2749d26a866461a24d73df550670ec239'
+            '3d579cd21220180b579d40a2ca4036089db39fcc40978f93dc6969b4e94a47f3')
 
 prepare() {
   cd "$pkgname"
   # crash on logout (merged upstream after the tag), as Arch does
   git cherry-pick -n fe87a9267f1e074d19055d7a236e6b6f759af11d
   patch -Np1 -i ../0001-speaker-in-a-voice-profile-of-its-own.patch
+  patch -Np1 -i ../0002-only-a-calls-own-output-is-the-default.patch
 }
 
 build() {
@@ -32,4 +37,9 @@ build() {
 
 package() {
   meson install -C build --destdir "$pkgdir"
+  # running from login on: see the unit
+  install -Dm644 callaudiod.service "$pkgdir/usr/lib/systemd/user/callaudiod.service"
+  install -d "$pkgdir/usr/lib/systemd/user/default.target.wants"
+  ln -s ../callaudiod.service "$pkgdir/usr/lib/systemd/user/default.target.wants/callaudiod.service"
+  echo SystemdService=callaudiod.service >> "$pkgdir/usr/share/dbus-1/services/org.mobian_project.CallAudio.service"
 }

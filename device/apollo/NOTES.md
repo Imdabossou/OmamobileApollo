@@ -1071,6 +1071,8 @@ and all of them were found on the phone. The patches run on it since
 | Modem | kept in M0 with its link up | 0056: M3, link off, wakes through WAKE# |
 | Camera clock controller | a critical clock with the crystal as parent | 0059 |
 | DSI PHY's bus clock | only when it freezes with the screen on | 0060 |
+| DSI PHY's bus clock, again | `pm_clk` disables it but leaves it prepared, and on RPMh prepared is what votes for the crystal | 0062 |
+| ADSP, again | the amps' TDM bit clock (0x204) was switched on with every speaker stream and never off: awake from the first one until power-off | 0063 |
 
 - **M3 does keep QMI.** The earlier note that it is lost was wrong: six rounds
   in s2idle, same ModemManager modem after each. With the link off, a network
@@ -1089,10 +1091,22 @@ and all of them were found on the phone. The patches run on it since
   turns IPv6 off on it, and the modem reaches M3 in each sleep. Setting the
   link down does not clear the queue. ModemManager drops the modem and finds
   it again after each sleep (not so in the six rounds before; no SIM in).
-  Next suspect: with DPMS off, `mmcx`, `disp_cc_pll0` and
-  `disp_cc_mdss_mdp_clk` stay on; state during the freeze not traced.
+- **Reading `clk_summary` switches the display clocks on**, so it always shows
+  them on. Read `/sys/kernel/debug/clk/<clk>/clk_{enable,prepare}_count`
+  instead. The display was never the holder: `mmcx` is 0 in sleep.
+- **With 0062 and 0063 (2026-12-28):** the CPUs' votes are all 0 in sleep, the
+  cluster enters its deepest state, and ADSP and SLPI sleep right through.
+  With the phone awake and silent the ADSP now sleeps too (before: never).
+  `aosd`/`cxsd`/`ddr` are still 0. Not explained yet; two leads:
+  - `clk_ignore_unused` leaves the bootloader's clocks on. Try without it.
+  - The CDSP has never run (its node is disabled), and may count as awake.
+    Enabling it with the phone's own firmware fails, at boot and later: TZ
+    refuses `auth_and_reset` with -22, though the files are complete and the
+    memory region matches.
+- `cs35l41 Enable(0) failed: -110` at each amp power-down is older than 0063
+  and as frequent without it. Sound works.
 - Left for after the first measurement: the regulators stay in high-power mode
-  in sleep, and `clk_ignore_unused` leaves the bootloader's clocks on.
+  in sleep.
 
 ## Camera start-up and the way up (2026-12-24)
 

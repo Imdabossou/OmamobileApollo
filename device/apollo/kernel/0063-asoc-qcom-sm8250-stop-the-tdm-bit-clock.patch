@@ -1,0 +1,107 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 02:20:00 +0000
+Subject: [PATCH] ASoC: qcom: sm8250: stop the TDM bit clock with its last stream
+
+It was switched on with every speaker stream and never off, so from the first
+one on the ADSP never slept again, sound or no sound.
+
+---
+--- a/sound/soc/qcom/sm8250.c
++++ b/sound/soc/qcom/sm8250.c
+@@ -33,6 +33,7 @@
+ 	struct snd_soc_jack dp_jack;
+ 	bool jack_setup;
+ 	unsigned int tx3_channels;
++	unsigned int tert_tdm_users;
+ };
+ 
+ static int sm8250_snd_init(struct snd_soc_pcm_runtime *rtd)
+@@ -187,6 +188,32 @@
+ 	return 0;
+ }
+ 
++/*
++ * RX_0 and RX_1 run off one bit clock. The ADSP keeps it going, and itself
++ * awake, until told otherwise: stop it with the last stream. Startup and
++ * shutdown of the back ends are serialised by the card's DPCM mutex.
++ */
++static void sm8250_tert_tdm_clk_get(struct snd_soc_pcm_runtime *rtd)
++{
++	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
++
++	data->tert_tdm_users++;
++	snd_soc_dai_set_sysclk(snd_soc_rtd_to_cpu(rtd, 0),
++			       Q6AFE_LPASS_CLK_ID_TER_TDM_IBIT,
++			       TERT_TDM_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
++}
++
++static void sm8250_tert_tdm_clk_put(struct snd_soc_pcm_runtime *rtd)
++{
++	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
++
++	if (--data->tert_tdm_users)
++		return;
++	snd_soc_dai_set_sysclk(snd_soc_rtd_to_cpu(rtd, 0),
++			       Q6AFE_LPASS_CLK_ID_TER_TDM_IBIT,
++			       0, SNDRV_PCM_STREAM_PLAYBACK);
++}
++
+ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
+ {
+ 	unsigned int fmt = SND_SOC_DAIFMT_BP_FP;
+@@ -231,15 +258,11 @@
+ 		break;
+ 	case TERTIARY_TDM_RX_1:
+ 		/* same interface and bit clock as RX_0; no codec */
+-		snd_soc_dai_set_sysclk(cpu_dai,
+-			Q6AFE_LPASS_CLK_ID_TER_TDM_IBIT,
+-			TERT_TDM_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
++		sm8250_tert_tdm_clk_get(rtd);
+ 		break;
+ 	case TERTIARY_TDM_RX_0:
+ 		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_DSP_A;
+-		snd_soc_dai_set_sysclk(cpu_dai,
+-			Q6AFE_LPASS_CLK_ID_TER_TDM_IBIT,
+-			TERT_TDM_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
++		sm8250_tert_tdm_clk_get(rtd);
+ 
+ 		for_each_rtd_codec_dais(rtd, j, codec_dai) {
+ 			ret = snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
+@@ -248,6 +271,7 @@
+ 						     TERT_TDM_BCLK_RATE, SND_SOC_CLOCK_IN);
+ 			if (ret < 0) {
+ 				dev_err(rtd->dev, "TDM fmt err:%d\n", ret);
++				sm8250_tert_tdm_clk_put(rtd);
+ 				return ret;
+ 			}
+ 		}
+@@ -275,6 +299,20 @@
+ 	return qcom_snd_sdw_startup(substream);
+ }
+ 
++static void sm8250_snd_shutdown(struct snd_pcm_substream *substream)
++{
++	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
++
++	switch (snd_soc_rtd_to_cpu(rtd, 0)->id) {
++	case TERTIARY_TDM_RX_0:
++	case TERTIARY_TDM_RX_1:
++		sm8250_tert_tdm_clk_put(rtd);
++		break;
++	}
++
++	qcom_snd_sdw_shutdown(substream);
++}
++
+ static int sm8250_snd_hw_params(struct snd_pcm_substream *substream,
+ 				struct snd_pcm_hw_params *params)
+ {
+@@ -315,7 +353,7 @@
+ 
+ static const struct snd_soc_ops sm8250_be_ops = {
+ 	.startup = sm8250_snd_startup,
+-	.shutdown = qcom_snd_sdw_shutdown,
++	.shutdown = sm8250_snd_shutdown,
+ 	.hw_params = sm8250_snd_hw_params,
+ 	.hw_free = sm8250_snd_hw_free,
+ 	.prepare = sm8250_snd_prepare,

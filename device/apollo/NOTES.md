@@ -1206,6 +1206,36 @@ wasn't asleep ("Stay awake" was on).
 To check: `mmcli -b` shows the `ims` bearer connected after a sleep, and a call
 wakes the phone. `modem-wake` in `/proc/interrupts` counts the modem's wakes.
 
+## A silent call, and where sound plays (2026-12-28)
+
+A call connected with no sound from either speaker, the speaker button did
+nothing, and the volume keys jumped back to 68 %. Three causes:
+
+- **Silent.** Both amps logged `Enable(1) failed: -110` as the call began: they
+  were switched on before their bit clock ran. Since 0063 that clock stops when
+  nothing plays, and since 0064 an amp whose start failed stays silent. Earlier
+  calls had neither. 0066 looks for the clock for 10 s and finishes the start,
+  with the input cut until then. Tested without sound by a build that skips the
+  wait for the clock: both amps started each time, also when stopped early.
+  **What starts them early isn't known**: the sound profile, the voice PCM and a
+  ringing stream in 26 orders didn't do it without a real call. A real call
+  with 0066 is still to be made.
+- **The speaker button.** The Phone app only uses callaudiod if it runs, and
+  after a restart nothing had started it (`applied: false` in omatel-agent's
+  log). callaudiod 3.2 runs from login on.
+- **The volume.** `apollo-proximityd` holds the earpiece at 0 dB or less, as the
+  ultrasound turns into a buzz above it, and 0 dB was 63 % of the slider. 0067
+  makes it 100 %. `snd_soc_limit_volume()` refuses this control (its minimum is
+  1231, its number of steps 913), and the scale is split at 0 dB, or PipeWire
+  still takes the end for 12 dB.
+
+Headphones on Bluetooth connected, but Firefox stayed on the speakers.
+WirePlumber plays on the output chosen last, and callaudiod chose the phone's
+own at the start and end of every call. Now it only chooses a call's own, and
+`apollo-connected-output.lua` chooses a Bluetooth or USB output as it connects,
+once per connection. Settings > Sound picks another, and the microphone; a
+headset's is never picked by itself, as its sound drops to call quality.
+
 ## Two SIMs (2026-12-28)
 
 The phone has two slots. The modem has run with the Three UK SIM in the first;

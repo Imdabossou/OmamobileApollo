@@ -1,0 +1,143 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 04:00:00 +0000
+Subject: [PATCH] ASoC: cs35l41: finish a start the clock was late for
+
+At the start of a call the amp can be switched on before its bit clock runs.
+Its start then timed out, and a call was silent on both speakers to its end.
+Look for the clock for 10 s and finish the start, silent until then.
+
+---
+--- a/sound/soc/codecs/cs35l41.c
++++ b/sound/soc/codecs/cs35l41.c
+@@ -313,6 +313,57 @@
+ 	return -EIO;
+ }
+ 
++/* With the amp on: its firmware, then its input */
++static int cs35l41_finish_start(struct cs35l41_private *cs35l41)
++{
++	int ret;
++
++	if (cs35l41->pcm_src == CS35L41_SRC_DSP) {
++		ret = cs35l41_dsp_start(cs35l41);
++		if (ret) {
++			dev_err(cs35l41->dev,
++				"Firmware not in step, kept silent: %d\n", ret);
++			return ret;
++		}
++	}
++	cs35l41_connect(cs35l41);
++
++	return 0;
++}
++
++/*
++ * DAPM can switch the amp on before the bit clock runs, as at the start of a
++ * call. It then powers up by itself when the clock comes, and only the rest
++ * of the start is missing.
++ */
++#define CS35L41_LATE_PERIOD_MS	50
++#define CS35L41_LATE_TRIES	200
++
++static void cs35l41_late_start(struct work_struct *work)
++{
++	struct cs35l41_private *cs35l41 =
++		container_of(to_delayed_work(work), struct cs35l41_private, late_start);
++	unsigned int sts;
++
++	if (regmap_read(cs35l41->regmap, CS35L41_IRQ1_STATUS1, &sts) ||
++	    !(sts & CS35L41_PUP_DONE_MASK)) {
++		if (++cs35l41->late_tries < CS35L41_LATE_TRIES)
++			schedule_delayed_work(&cs35l41->late_start,
++					      msecs_to_jiffies(CS35L41_LATE_PERIOD_MS));
++		else
++			dev_err(cs35l41->dev, "No clock, kept silent\n");
++		return;
++	}
++	regmap_write(cs35l41->regmap, CS35L41_IRQ1_STATUS1, CS35L41_PUP_DONE_MASK);
++
++	/* the mixer may have set the input meanwhile */
++	if (cs35l41_silence(cs35l41))
++		return;
++	if (!cs35l41_finish_start(cs35l41))
++		dev_info(cs35l41->dev, "Started once the clock ran (%u)\n",
++			 cs35l41->late_tries);
++}
++
+ static int cs35l41_dsp_audio_ev(struct snd_soc_dapm_widget *w,
+ 				struct snd_kcontrol *kcontrol, int event)
+ {
+@@ -353,6 +404,7 @@
+ 		return cs35l41_set_cspl_mbox_cmd(cs35l41->dev, cs35l41->regmap,
+ 						 CSPL_MBOX_CMD_RESUME);
+ 	case SND_SOC_DAPM_PRE_PMD:
++		cancel_delayed_work_sync(&cs35l41->late_start);
+ 		/* no pause unless the input is cut: the next start copes */
+ 		ret = cs35l41_silence(cs35l41);
+ 		if (ret)
+@@ -628,6 +680,7 @@
+ 
+ 	switch (event) {
+ 	case SND_SOC_DAPM_PRE_PMU:
++		cancel_delayed_work_sync(&cs35l41->late_start);
+ 		ret = cs35l41_silence(cs35l41);
+ 		if (ret)
+ 			return ret;
+@@ -638,20 +691,18 @@
+ 
+ 		ret = cs35l41_global_enable(cs35l41->dev, cs35l41->regmap, cs35l41->hw_cfg.bst_type,
+ 					    1, &cs35l41->dsp.cs_dsp);
+-		if (ret)
++		if (ret == -ETIMEDOUT) {
++			cs35l41->late_tries = 0;
++			schedule_delayed_work(&cs35l41->late_start,
++					      msecs_to_jiffies(CS35L41_LATE_PERIOD_MS));
++			ret = 0;
+ 			break;
+-
+-		if (cs35l41->pcm_src == CS35L41_SRC_DSP) {
+-			ret = cs35l41_dsp_start(cs35l41);
+-			if (ret) {
+-				dev_err(cs35l41->dev,
+-					"Firmware not in step, kept silent: %d\n", ret);
+-				break;
+-			}
+ 		}
+-		cs35l41_connect(cs35l41);
++		if (!ret)
++			ret = cs35l41_finish_start(cs35l41);
+ 		break;
+ 	case SND_SOC_DAPM_POST_PMD:
++		cancel_delayed_work_sync(&cs35l41->late_start);
+ 		ret = cs35l41_global_enable(cs35l41->dev, cs35l41->regmap, cs35l41->hw_cfg.bst_type,
+ 					    0, &cs35l41->dsp.cs_dsp);
+ 		/* the mixer shows this register: hand it back with the amp off */
+@@ -1337,6 +1388,8 @@
+ 	int irq_pol = 0;
+ 	int ret;
+ 
++	INIT_DELAYED_WORK(&cs35l41->late_start, cs35l41_late_start);
++
+ 	if (hw_cfg) {
+ 		cs35l41->hw_cfg = *hw_cfg;
+ 	} else {
+@@ -1507,6 +1560,7 @@
+ 
+ void cs35l41_remove(struct cs35l41_private *cs35l41)
+ {
++	cancel_delayed_work_sync(&cs35l41->late_start);
+ 	pm_runtime_get_sync(cs35l41->dev);
+ 	pm_runtime_dont_use_autosuspend(cs35l41->dev);
+ 	pm_runtime_disable(cs35l41->dev);
+--- a/sound/soc/codecs/cs35l41.h
++++ b/sound/soc/codecs/cs35l41.h
+@@ -36,6 +36,9 @@
+ 	/* amp input cut while its firmware is started or stopped */
+ 	unsigned int pcm_src;
+ 	bool silent;
++	/* powered up before its clock: the start is finished once that runs */
++	struct delayed_work late_start;
++	unsigned int late_tries;
+ };
+ 
+ int cs35l41_probe(struct cs35l41_private *cs35l41, const struct cs35l41_hw_cfg *hw_cfg);

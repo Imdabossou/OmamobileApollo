@@ -1,0 +1,61 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 04:00:00 +0000
+Subject: [PATCH] ASoC: sm8250, cs35l41: the earpiece's volume ends at 0 dB
+
+A service set it back to 0 dB whenever it was above, so the volume keys jumped
+back to 63 % in a call. Now 0 dB is 100 %. The amp's scale is split there, or
+user space would still take the end for 12 dB.
+
+---
+--- a/sound/soc/codecs/cs35l41.c
++++ b/sound/soc/codecs/cs35l41.c
+@@ -167,7 +167,8 @@
+ 
+ static const DECLARE_TLV_DB_RANGE(dig_vol_tlv,
+ 		0, 0, TLV_DB_SCALE_ITEM(TLV_DB_GAIN_MUTE, 0, 1),
+-		1, 913, TLV_DB_MINMAX_ITEM(-10200, 1200));
++		1, 817, TLV_DB_MINMAX_ITEM(-10200, 0),
++		818, 913, TLV_DB_MINMAX_ITEM(13, 1200));
+ static DECLARE_TLV_DB_SCALE(amp_gain_tlv, 50, 100, 0);
+ 
+ static const struct snd_kcontrol_new dre_ctrl =
+--- a/sound/soc/qcom/sm8250.c
++++ b/sound/soc/qcom/sm8250.c
+@@ -410,6 +410,29 @@
+ 		     sm8250_tx3_channels_get, sm8250_tx3_channels_put),
+ };
+ 
++/*
++ * Xiaomi Mi 10T: above 0 dB the earpiece amp distorts the ultrasound of the
++ * proximity sensor into a buzz one can hear. Cards without the control are
++ * left alone. snd_soc_limit_volume() refuses controls like this one, whose
++ * minimum is a register value above its number of steps.
++ */
++#define RCV_DIGITAL_0DB		817
++
++static int sm8250_late_probe(struct snd_soc_card *card)
++{
++	struct snd_kcontrol *kctl;
++
++	kctl = snd_soc_card_get_kcontrol(card, "RCV Digital PCM Volume");
++	if (kctl) {
++		struct soc_mixer_control *mc =
++			(struct soc_mixer_control *)kctl->private_value;
++
++		mc->platform_max = RCV_DIGITAL_0DB;
++	}
++
++	return 0;
++}
++
+ static int sm8250_platform_probe(struct platform_device *pdev)
+ {
+ 	struct snd_soc_card *card;
+@@ -438,6 +461,7 @@
+ 	data->tx3_channels = 1;
+ 	card->controls = sm8250_controls;
+ 	card->num_controls = ARRAY_SIZE(sm8250_controls);
++	card->late_probe = sm8250_late_probe;
+ 	sm8250_add_be_ops(card);
+ 	return devm_snd_soc_register_card(dev, card);
+ }

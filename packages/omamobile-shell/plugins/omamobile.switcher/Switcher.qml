@@ -748,6 +748,18 @@ Item {
           border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.25)
           opacity: 1 - Math.min(0.8, Math.abs(drag.lift) / height)
 
+          // The last picture stays, at its own height, until the next one is
+          // there: this stops following the copy the moment it is lost.
+          ShaderEffectSource {
+            id: kept
+            objectName: "keptPicture"
+            x: copy.x
+            y: copy.y
+            width: copy.width
+            sourceItem: copy
+            live: copy.hasContent
+          }
+
           ScreencopyView {
             id: copy
             objectName: "appPicture"
@@ -770,18 +782,32 @@ Item {
             // Quickshell doesn't start it again: the card stayed empty. So ask
             // again, soon for a picture that was lost, later for one that has
             // yet to come (asking again would only put it off).
+            // Asking again is not a new start: a picture still lost after the
+            // first time is asked for again soon, less often each time, and
+            // not only after 600 ms (both cards stayed empty for that long).
             property bool lost: false
             property bool again: false
+            property bool asking: false
+            property int asked: 0
             onHasContentChanged: {
-              if (!hasContent) lost = true
-              else if (!card.closing) still.source = ""
+              if (!hasContent) { lost = true; return }
+              asked = 0
+              kept.height = height
+              if (!card.closing) still.source = ""
             }
-            onCaptureSourceChanged: lost = false
+            onHeightChanged: if (hasContent) kept.height = height
+            onCaptureSourceChanged: if (!asking) { lost = false; asked = 0 }
             Timer {
-              interval: copy.lost ? 50 : 600
+              interval: copy.lost ? 50 << Math.min(3, copy.asked) : 600
               repeat: true
               running: copy.captureSource !== null && !copy.hasContent
-              onTriggered: { copy.again = true; copy.again = false }
+              onTriggered: {
+                copy.asked++
+                copy.asking = true
+                copy.again = true
+                copy.again = false
+                copy.asking = false
+              }
             }
           }
 

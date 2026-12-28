@@ -689,6 +689,15 @@ Item {
       tryVerify(function() { copies = []; collect(overlay.contentItem); return copies.length === 2 }, 2000)
       for (var i = 0; i < 2; i++) { copies[i].failed = true; verify(!copies[i].hasContent) }
       tryVerify(function() { return copies[0].hasContent && copies[1].hasContent }, 400, "both show their app again")
+      // The apps still change size as they are asked for again: soon again,
+      // with the last picture on the card meanwhile.
+      for (i = 0; i < 2; i++) { copies[i].refuse = 2; copies[i].failed = true }
+      var kept = find(copies[0].parent, "keptPicture")
+      verify(kept.visible && !kept.live && kept.height > 0, "the last picture stays")
+      wait(80)
+      verify(!copies[0].hasContent, "the first new copy was ended too")
+      tryVerify(function() { return copies[0].hasContent && copies[1].hasContent }, 420, "both are back well before 600 ms")
+      verify(kept.live, "and it follows the app again")
       var starts = copies[0].starts
       wait(700)
       compare(copies[0].starts, starts, "a picture that is there is left alone")

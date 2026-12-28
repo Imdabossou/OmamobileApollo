@@ -1,0 +1,169 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 23:58:00 +0000
+Subject: [PATCH] bus: mhi: host: pci_generic: park a modem in system sleep
+
+A modem marked no_m3 stayed in M0 with its link up through suspend-to-idle,
+which held the SoC out of its deepest state. Where the root port may go to
+D3 and the host bridge names the WAKE# line, enter M3, let the link go and
+wake on that line. Otherwise keep the device on as before.
+
+---
+--- a/drivers/bus/mhi/host/pci_generic.c
++++ b/drivers/bus/mhi/host/pci_generic.c
+@@ -10,10 +10,13 @@
+ 
+ #include <linux/delay.h>
+ #include <linux/device.h>
++#include <linux/gpio/consumer.h>
++#include <linux/interrupt.h>
+ #include <linux/mhi.h>
+ #include <linux/module.h>
+ #include <linux/pci.h>
+ #include <linux/pm_runtime.h>
++#include <linux/pm_wakeup.h>
+ #include <linux/property.h>
+ #include <linux/suspend.h>
+ #include <linux/timer.h>
+@@ -1191,6 +1194,7 @@
+ 	MHI_PCI_DEV_STARTED,
+ 	MHI_PCI_DEV_SUSPENDED,
+ 	MHI_PCI_DEV_KEPT_ON,
++	MHI_PCI_DEV_PARKED,
+ };
+ 
+ struct mhi_pci_device {
+@@ -1201,6 +1205,7 @@
+ 	unsigned long status;
+ 	bool reset_on_remove;
+ 	bool no_m3;
++	int wake_irq;
+ };
+ 
+ static int mhi_pci_read_reg(struct mhi_controller *mhi_cntrl,
+@@ -1465,6 +1470,51 @@
+ 	return ret;
+ }
+ 
++static irqreturn_t mhi_pci_wake_irq(int irq, void *data)
++{
++	pm_wakeup_dev_event(data, 0, true);
++
++	return IRQ_HANDLED;
++}
++
++/*
++ * The device's WAKE# line, named in the host bridge's node: with it, a device
++ * whose link is off in system sleep can still wake the system.
++ */
++static void mhi_pci_init_wake(struct mhi_pci_device *mhi_pdev)
++{
++	struct device *dev = mhi_pdev->mhi_cntrl.cntrl_dev;
++	struct pci_host_bridge *bridge = pci_find_host_bridge(to_pci_dev(dev)->bus);
++	struct gpio_desc *wake;
++	int irq, err;
++
++	if (!bridge->dev.parent || !dev_fwnode(bridge->dev.parent))
++		return;
++
++	wake = devm_fwnode_gpiod_get(dev, dev_fwnode(bridge->dev.parent), "wake",
++				     GPIOD_IN, "modem-wake");
++	if (IS_ERR(wake)) {
++		if (PTR_ERR(wake) != -ENOENT)
++			dev_warn(dev, "no WAKE# line: %pe\n", wake);
++		return;
++	}
++
++	irq = gpiod_to_irq(wake);
++	if (irq < 0)
++		return;
++
++	err = devm_request_irq(dev, irq, mhi_pci_wake_irq,
++			       IRQF_TRIGGER_FALLING | IRQF_NO_AUTOEN,
++			       "modem-wake", dev);
++	if (err) {
++		dev_warn(dev, "no WAKE# interrupt: %d\n", err);
++		return;
++	}
++
++	device_init_wakeup(dev, true);
++	mhi_pdev->wake_irq = irq;
++}
++
+ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+ {
+ 	const struct mhi_pci_dev_info *info = (struct mhi_pci_dev_info *) id->driver_data;
+@@ -1576,6 +1626,9 @@
+ 		pm_runtime_put_noidle(&pdev->dev);
+ 	}
+ 
++	if (info->no_m3)
++		mhi_pci_init_wake(mhi_pdev);
++
+ 	return 0;
+ 
+ err_unprepare:
+@@ -1812,9 +1865,39 @@
+ }
+ 
+ /*
+- * A device without M3 (no_m3) loses its state across M3 or D3, so for
+- * suspend-to-idle keep it in M0 and D0, with the link up, and let its data
+- * wake the system: an incoming call or message on a phone's modem.
++ * M3, D3 and the link off, and the device's WAKE# to wake the system: only
++ * this lets a phone's SoC reach its deepest state with the modem on.
++ */
++static bool mhi_pci_park(struct mhi_pci_device *mhi_pdev)
++{
++	struct device *dev = mhi_pdev->mhi_cntrl.cntrl_dev;
++	struct pci_dev *port = pcie_find_root_port(to_pci_dev(dev));
++	int err;
++
++	/* A port that must stay in D0 keeps the link up, and WAKE# silent */
++	if (!mhi_pdev->wake_irq || !device_may_wakeup(dev) || !port || !port->bridge_d3)
++		return false;
++
++	enable_irq(mhi_pdev->wake_irq);
++	enable_irq_wake(mhi_pdev->wake_irq);
++
++	err = mhi_pci_runtime_suspend(dev);
++	if (!err) {
++		set_bit(MHI_PCI_DEV_PARKED, &mhi_pdev->status);
++		return true;
++	}
++
++	disable_irq_wake(mhi_pdev->wake_irq);
++	disable_irq(mhi_pdev->wake_irq);
++	dev_warn(dev, "can't park the device, keeping it on: %d\n", err);
++
++	return false;
++}
++
++/*
++ * Without that, for suspend-to-idle keep such a device in M0 and D0, with the
++ * link up, and let its data wake the system: an incoming call or message on a
++ * phone's modem.
+  */
+ static bool mhi_pci_keep_on(struct mhi_pci_device *mhi_pdev)
+ {
+@@ -1830,6 +1913,9 @@
+ 
+ 	pm_runtime_disable(dev);
+ 	if (mhi_pci_keep_on(mhi_pdev)) {
++		if (mhi_pci_park(mhi_pdev))
++			return 0;
++
+ 		if (!pdev->is_virtfn)
+ 			timer_delete_sync(&mhi_pdev->health_check_timer);
+ 		cancel_work_sync(&mhi_pdev->recovery_work);
+@@ -1848,6 +1934,11 @@
+ 	struct mhi_pci_device *mhi_pdev = dev_get_drvdata(dev);
+ 	int ret;
+ 
++	if (test_and_clear_bit(MHI_PCI_DEV_PARKED, &mhi_pdev->status)) {
++		disable_irq_wake(mhi_pdev->wake_irq);
++		disable_irq(mhi_pdev->wake_irq);
++	}
++
+ 	if (test_and_clear_bit(MHI_PCI_DEV_KEPT_ON, &mhi_pdev->status)) {
+ 		WRITE_ONCE(mhi_pdev->mhi_cntrl.wake_on_event, false);
+ 		mhi_resume_events(&mhi_pdev->mhi_cntrl);

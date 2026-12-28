@@ -1,0 +1,55 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 23:15:00 +0000
+Subject: [PATCH] Input: aw8695-haptics - change the strength while it plays
+
+ff-memless sends a fade as a new level every 50 ms (feedbackd's periodic
+effect: the vibration of an incoming call). The driver stopped and started
+the waveform for each, ten times in half a second with 10 to 20 ms between
+them, and the motor rattled loudly. Write the new gain only.
+
+---
+--- a/drivers/input/misc/aw8695-haptics.c
++++ b/drivers/input/misc/aw8695-haptics.c
+@@ -506,6 +506,7 @@
+ 	bool running;
+ 	u8 gain;
+ 	bool stale;	/* reset, and not yet configured again */
++	bool playing;	/* the waveform loops; only play_work and halt use it */
+ 	struct work_struct play_work;
+ 	/* Parameters from devicetree */
+ 	u32 f0_preset;
+@@ -680,6 +681,7 @@
+ 	unsigned int read_buf = 0;
+ 	struct device *dev = &haptics->client->dev;
+ 
++	haptics->playing = false;
+ 	err = regmap_update_bits(haptics->regmap, AW8695_GO,
+ 		AW8695_GO_ENABLE, 0);
+ 	if (err)
+@@ -777,8 +779,10 @@
+ 		return err;
+ 
+ 	/* Start vibration */
+-	return regmap_update_bits(haptics->regmap, AW8695_GO,
++	err = regmap_update_bits(haptics->regmap, AW8695_GO,
+ 		AW8695_GO_ENABLE, AW8695_GO_ENABLE);
++	haptics->playing = !err;
++	return err;
+ }
+ 
+ static void aw8695_close(struct input_dev *input)
+@@ -800,7 +804,13 @@
+ 	struct device *dev = &haptics->client->dev;
+ 	int err;
+ 
+-	if (haptics->running)
++	/*
++	 * A fade comes as a new level every 50 ms. Starting the motor again for
++	 * each makes it rattle, so change the strength of what plays.
++	 */
++	if (haptics->running && haptics->playing)
++		err = regmap_write(haptics->regmap, AW8695_DATDBG, haptics->gain);
++	else if (haptics->running)
+ 		err = aw8695_haptics_start(haptics);
+ 	else
+ 		err = aw8695_haptics_stop(haptics);

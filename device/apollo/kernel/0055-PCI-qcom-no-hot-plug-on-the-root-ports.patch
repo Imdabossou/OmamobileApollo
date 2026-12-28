@@ -1,0 +1,45 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 23:58:00 +0000
+Subject: [PATCH] PCI: qcom: do not advertise hot-plug
+
+The root ports of the 2.7.0 family (SM8250) advertise hot-plug, which this
+controller does not have. The PCI core never puts such a port in D3, so its
+link stayed up in system sleep and held the SoC out of its deepest state.
+Clear the bit.
+
+---
+--- a/drivers/pci/controller/dwc/pcie-qcom.c
++++ b/drivers/pci/controller/dwc/pcie-qcom.c
+@@ -1070,6 +1070,24 @@
+ 	return ret;
+ }
+ 
++/*
++ * This controller has no hot-plug, yet its slot register advertises it, and
++ * the PCI core keeps such a port, and with it the link, up in system sleep.
++ */
++static void qcom_pcie_clear_hpc(struct dw_pcie *pci)
++{
++	u16 offset = dw_pcie_find_capability(pci, PCI_CAP_ID_EXP);
++	u32 val;
++
++	dw_pcie_dbi_ro_wr_en(pci);
++
++	val = readl(pci->dbi_base + offset + PCI_EXP_SLTCAP);
++	val &= ~PCI_EXP_SLTCAP_HPC;
++	writel(val, pci->dbi_base + offset + PCI_EXP_SLTCAP);
++
++	dw_pcie_dbi_ro_wr_dis(pci);
++}
++
+ static int qcom_pcie_post_init_2_7_0(struct qcom_pcie *pcie)
+ {
+ 	const struct qcom_pcie_cfg *pcie_cfg = pcie->cfg;
+@@ -1078,6 +1096,7 @@
+ 		writel(WR_NO_SNOOP_OVERRIDE_EN | RD_NO_SNOOP_OVERRIDE_EN,
+ 				pcie->parf + PARF_NO_SNOOP_OVERRIDE);
+ 
++	qcom_pcie_clear_hpc(pcie->pci);
+ 	qcom_pcie_set_slot_nccs(pcie->pci);
+ 
+ 	return 0;

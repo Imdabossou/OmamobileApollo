@@ -1,0 +1,22 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 23:45:00 +0000
+Subject: [PATCH] scsi: ufs: qcom: do not leak the clocks on every resume
+
+On a resume with the link in hibern8 the clocks are taken twice, once by
+ufs_qcom_setup_clocks() and once by ufs_qcom_resume(), and given back once.
+Every sleep of the storage leaked a reference, the main crystal's too, so
+the SoC could never reach its deepest sleep.
+
+---
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
+@@ -356,6 +356,9 @@
+ {
+ 	int err;
+ 
++	if (host->is_lane_clks_enabled)
++		return 0;
++
+ 	err = clk_bulk_prepare_enable(host->num_clks, host->clks);
+ 	if (err)
+ 		return err;

@@ -1,0 +1,128 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 00:05:00 +0000
+Subject: [PATCH] scsi: ufs: qcom: hold one vote on the PHY, not two
+
+On the Mi 10T Pro the PHY's power count went between one and two and never
+reached zero, so its supplies, its clocks and its vote on the crystal were
+on for good, awake and asleep. Keep track of the one vote this driver needs.
+
+---
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
+@@ -368,6 +368,42 @@
+ 	return 0;
+ }
+ 
++/*
++ * One vote on the PHY however often the clocks are turned on: with a second
++ * one it, its supplies and its reference clock would never be off again.
++ */
++static int ufs_qcom_phy_power_on(struct ufs_qcom_host *host)
++{
++	int err;
++
++	if (host->is_phy_powered)
++		return 0;
++
++	err = phy_power_on(host->generic_phy);
++	if (err)
++		return err;
++
++	host->is_phy_powered = true;
++
++	return 0;
++}
++
++static int ufs_qcom_phy_power_off(struct ufs_qcom_host *host)
++{
++	int err;
++
++	if (!host->is_phy_powered)
++		return 0;
++
++	err = phy_power_off(host->generic_phy);
++	if (err)
++		return err;
++
++	host->is_phy_powered = false;
++
++	return 0;
++}
++
+ static int ufs_qcom_init_lane_clks(struct ufs_qcom_host *host)
+ {
+ 	int err;
+@@ -511,9 +547,7 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	if (phy->power_count)
+-		phy_power_off(phy);
+-
++	ufs_qcom_phy_power_off(host);
+ 
+ 	/* phy initialization - calibrate the phy */
+ 	ret = phy_init(phy);
+@@ -528,7 +562,7 @@
+ 		goto out_disable_phy;
+ 
+ 	/* power on phy - start serdes and phy's power and clocks */
+-	ret = phy_power_on(phy);
++	ret = ufs_qcom_phy_power_on(host);
+ 	if (ret) {
+ 		dev_err(hba->dev, "%s: phy power on failed, ret = %d\n",
+ 			__func__, ret);
+@@ -1433,7 +1467,6 @@
+ 				 enum ufs_notify_change_status status)
+ {
+ 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+-	struct phy *phy;
+ 	int err;
+ 
+ 	/*
+@@ -1444,8 +1477,6 @@
+ 	if (!host)
+ 		return 0;
+ 
+-	phy = host->generic_phy;
+-
+ 	switch (status) {
+ 	case PRE_CHANGE:
+ 		if (on) {
+@@ -1463,7 +1494,7 @@
+ 				ufs_qcom_dev_ref_clk_ctrl(host, false);
+ 			}
+ 
+-			err = phy_power_off(phy);
++			err = ufs_qcom_phy_power_off(host);
+ 			if (err) {
+ 				dev_err(hba->dev, "phy power off failed, ret=%d\n", err);
+ 				return err;
+@@ -1472,7 +1503,7 @@
+ 		break;
+ 	case POST_CHANGE:
+ 		if (on) {
+-			err = phy_power_on(phy);
++			err = ufs_qcom_phy_power_on(host);
+ 			if (err) {
+ 				dev_err(hba->dev, "phy power on failed, ret = %d\n", err);
+ 				return err;
+@@ -1666,7 +1697,7 @@
+ 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+ 
+ 	ufs_qcom_disable_lane_clks(host);
+-	phy_power_off(host->generic_phy);
++	ufs_qcom_phy_power_off(host);
+ 	phy_exit(host->generic_phy);
+ }
+ 
+--- a/drivers/ufs/host/ufs-qcom.h
++++ b/drivers/ufs/host/ufs-qcom.h
+@@ -333,6 +333,7 @@
+ 	struct clk_bulk_data *clks;
+ 	u32 num_clks;
+ 	bool is_lane_clks_enabled;
++	bool is_phy_powered;
+ 
+ 	struct icc_path *icc_ddr;
+ 	struct icc_path *icc_cpu;

@@ -477,6 +477,19 @@
 	gpio-reserved-ranges = <28 4>, <40 4>;
 };
 
+/*
+ * No driver is built for the crypto engine (the CPU's own instructions are
+ * faster), and a device that never probes keeps every bus, DDR included, at
+ * the full speed of the boot: awake and asleep.
+ */
+&crypto {
+	status = "disabled";
+};
+
+&cryptobam {
+	status = "disabled";
+};
+
 &ufs_mem_hc {
 	vcc-supply = <&vreg_l17a_3p0>;
 	vcc-max-microamp = <800000>;

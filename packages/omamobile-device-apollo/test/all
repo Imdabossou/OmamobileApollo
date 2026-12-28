@@ -450,6 +450,50 @@ SH
 grep -q 'Wants=.*apollo-mobile-data.service' systemd/apollo-modem.service
 grep -qx 'net.ipv4.conf.all.ignore_routes_with_linkdown = 1' sysctl/60-apollo-linkdown.conf
 echo ok mobile-data
+# A SIM put in while the phone is on (apollo-sim-watch), with stand-ins for
+# the modem: started once, and only a card that nobody has started
+t=$(mktemp -d)
+cat >"$t/qrtr-lookup" <<'F'
+#!/bin/sh
+echo "  Service Version Instance Node  Port"; echo "       11       1        0    3    21 User Identity Module service"
+F
+cat >"$t/qmicli" <<'F'
+#!/bin/sh
+echo "$*" >>"$T/asked"
+case $* in
+*monitor*) n=$(cat "$T/monitors" 2>/dev/null || echo 0); echo $((n + 1)) >"$T/monitors"
+	[ "$n" = 0 ] || exec sleep 60
+	sleep 0.6; cp "$T/in" "$T/card"; echo "Physical slot 1:"; echo "Card status: present"; sleep 0.8 ;;
+*card-status*) cat "$T/card" ;;
+esac
+F
+cat >"$t/systemctl" <<'F'
+#!/bin/sh
+echo "$*" >>"$T/log"
+case $* in restart*) printf "Primary GW:   slot '1', application '1'\nCard state: 'present'\n" >"$T/card" ;; esac
+F
+chmod +x "$t"/*
+none="Primary GW:   session doesn't exist"
+w() { # w THE-CARD-THAT-GOES-IN: what was started
+  printf "%s\nCard state: 'error: no-atr-received (3)'\n" "$none" >"$t/card"; printf '%b' "$1" >"$t/in"
+  rm -f "$t/log" "$t/monitors"; : >"$t/log"
+  sed 's|^#!/usr/bin/python3 -I|#!/usr/bin/env -S python3 -I|' bin/apollo-sim-watch >"$t/watch"; chmod +x "$t/watch"
+  T=$t PATH=$t:$PATH APOLLO_SIM_SETTLE=0.1 APOLLO_SIM_AGAIN=0.1 timeout 3 "$t/watch" >"$t/said" || true
+  cat "$t/log"
+}
+got=$(w "$none\nCard state: 'present'\nApplication type:  'usim (2)'\n")
+[[ $got == $'restart msm-modem-uim-selection.service ModemManager.service\nstart --no-block apollo-mobile-data.service' ]]
+grep -q 'a SIM went in' "$t/said"; grep -q 'qrtr://3 --uim-monitor-slot-status' "$t/asked"
+[[ -z $(w "Primary GW:   slot '1', application '1'\nCard state: 'present'\nApplication type:  'usim (2)'\n") ]]	# started already
+[[ -z $(w "$none\nCard state: 'absent'\n") ]]			# it was taken out
+[[ -z $(w "$none\nCard state: 'present'\n") ]]			# no USIM on it
+rm -rf "$t"
+grep -q 'Wants=.*apollo-sim-watch.service' systemd/apollo-modem.service
+echo ok sim-watch
+# IPv6 is off on the modem's link before it comes up, or packets the modem
+# never takes keep it from M3
+[[ $(grep -nE 'conf/mhi_hwip0/disable_ipv6|ip link set mhi_hwip0 up' bin/apollo-modem | sed 's/^[0-9]*: *//' | head -1) == 'echo 1 >'* ]]
+echo ok modem link
 # The Location switch (omamobile-gnss), with stand-ins for systemctl, mmcli,
 # qrtr-lookup and the QRTR sender, as root in a user namespace
 t=$(mktemp -d)
@@ -609,6 +653,13 @@ DEV=wlan0 x update 2>/dev/null; [[ ! -s $t/log ]]                 # switched off
 grep -qx 'ASSISTANCE=1' geoclue/gnss.conf
 rm -r "$t"
 echo ok location
+# The call's speaker has a volume of its own (PipeWire keeps one per name)
+grep -q '^SectionDevice."Speaker2"' ucm2/VoiceCall.conf
+if grep -qE '^(SectionDevice\."Speaker"|\t\t"Speaker")' ucm2/VoiceCall.conf; then exit 1; fi
+grep -q '^SectionDevice."Speaker"' ucm2/HiFi.conf
+# The top mic's port is on before a call's audio starts, in both verbs
+[[ $(grep -l "ADC3 Switch' 1" ucm2/HiFi.conf ucm2/VoiceCall.conf | wc -l) == 2 ]]
+if grep -q "ADC3 Switch' 0" ucm2/*.conf; then exit 1; fi
 # The in-call proximity service (apollo-proximityd), against a fake sysfs
 # and /proc/asound, with stand-ins for amixer, aplay and arecord
 t=$(mktemp -d)
@@ -647,7 +698,7 @@ pause=$(awk -v n="$(nproc)" '{ print ($1 > n / 2) ? 1.2 : 0.4 }' /proc/loadavg)
 w() { sleep "$pause"; }
 w; [[ $(cat "$d/enable") == 0 ]]                              # no call: nothing on
 [[ ! -e $t/log ]]
-echo "state: RUNNING" >"$t/asound/X10T/pcm2p/sub0/status"; w   # call audio up
+echo "state: PREPARED" >"$t/asound/X10T/pcm2p/sub0/status"; w  # call audio up (q6voiced never starts the PCM)
 [[ $(cat "$d/enable") == 1 ]]
 grep -q "amixer -q -c X10T cset name=RCV DSP RX2 Source ASPRX2" "$t/log"
 grep -q "aplay -q -D hw:X10T,3 .* -r 96000 /dev/zero" "$t/log"
@@ -687,6 +738,11 @@ echo 100 >"$d/in_proximity_raw"; w
 echo 0 >"$t/vol"; w
 [[ $(cat "$t/sys/class/backlight/bl/bl_power") == 0 ]]
 echo 400 >"$t/vol"; echo 0 >"$d/in_proximity_raw"; w
+# above 0 dB the ultrasound would be heard: held at 0 dB, and only then
+if grep -q 'cset name=RCV Digital PCM Volume' "$t/log"; then exit 1; fi
+echo 913 >"$t/vol"; w; w
+grep -q 'cset name=RCV Digital PCM Volume 817' "$t/log"
+echo 400 >"$t/vol"
 [[ $(grep -c 'ultrasound restarted' "$t/err") == 2 ]]
 # near, then the power key switches the display off: far keeps the screen
 # and touch off until the display is back on

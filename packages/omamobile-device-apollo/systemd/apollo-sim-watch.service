@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# Starts a SIM that is put in while the phone is on; started with the modem
+[Unit]
+Description=Mi 10T SIM put in while running
+ConditionPathExists=/var/lib/omamobile-apollo/modem/enabled
+After=apollo-modem.service msm-modem-uim-selection.service ModemManager.service
+Requires=apollo-modem.service
+
+[Service]
+ExecStart=/usr/lib/omamobile-apollo/apollo-sim-watch
+Restart=on-failure
+RestartSec=10
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

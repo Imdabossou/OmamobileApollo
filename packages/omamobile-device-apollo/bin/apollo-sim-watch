@@ -1,0 +1,104 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""apollo-sim-watch: a SIM put in while the Mi 10T is on works by itself.
+
+The modem doesn't start the SIM's application on its own; the boot does that
+once (msm-modem-uim-selection.service), and a SIM that went in later stayed
+"no SIM" until a restart. The modem says when a card comes or goes (qmicli's
+slot status monitor, no polling); a card that nobody has started is then
+started as at boot, and ModemManager looks at the modem anew.
+
+Never prints the SIM's numbers.
+"""
+import os
+import re
+import select
+import subprocess
+import sys
+import time
+
+SETTLE = float(os.environ.get("APOLLO_SIM_SETTLE", "2"))
+AGAIN = float(os.environ.get("APOLLO_SIM_AGAIN", "10"))
+TRIES = 8
+
+
+def say(text):
+	print("apollo-sim-watch: " + text, flush=True)
+
+
+def run(*command, timeout=20):
+	try:
+		return subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+	except (OSError, subprocess.SubprocessError) as error:
+		return subprocess.CompletedProcess(command, 1, "", str(error))
+
+
+def modem():
+	"""The QRTR address of the modem's SIM service (11), or None."""
+	for line in run("qrtr-lookup").stdout.splitlines():
+		words = line.split()
+		if len(words) > 3 and words[0] == "11":
+			return "qrtr://" + words[3]
+	return None
+
+
+def state(text):
+	"""What `qmicli --uim-get-card-status` says: started, waiting (a card
+	nobody has started), reading (a card that isn't read yet) or none."""
+	if "Card state: 'present'" not in text:
+		return "none"
+	if not re.search(r"Primary GW:\s+session doesn't exist", text):
+		return "started"
+	return "waiting" if "'usim (2)'" in text else "reading"
+
+
+def look(device):
+	"""Start the card if there is one that waits for it."""
+	for _ in range(TRIES):
+		now = state(run("qmicli", "-d", device, "--uim-get-card-status").stdout)
+		if now != "reading":
+			break
+		time.sleep(SETTLE)
+	if now != "waiting":
+		return now
+	say("a SIM went in: starting it")
+	done = run("systemctl", "restart", "msm-modem-uim-selection.service", "ModemManager.service", timeout=120)
+	if done.returncode:
+		say("could not start it: " + done.stderr.strip())
+		return "failed"
+	run("systemctl", "start", "--no-block", "apollo-mobile-data.service")
+	return "started"
+
+
+def changes(stream):
+	"""Once for every change the modem reports, when it has settled."""
+	while os.read(stream.fileno(), 65536):
+		while select.select([stream], [], [], SETTLE)[0]:
+			if not os.read(stream.fileno(), 65536):
+				return
+		yield
+
+
+def watch():
+	while True:
+		device = modem()
+		if device:
+			# Listening first, so a card that goes in during the look counts.
+			monitor = subprocess.Popen(["qmicli", "-d", device, "--uim-monitor-slot-status"],
+						   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+			try:
+				look(device)
+				for _ in changes(monitor.stdout):
+					look(device)
+			finally:
+				monitor.terminate()
+				monitor.wait()
+		# No modem, or it went away
+		time.sleep(AGAIN)
+
+
+if __name__ == "__main__":
+	try:
+		watch()
+	except KeyboardInterrupt:
+		sys.exit(0)

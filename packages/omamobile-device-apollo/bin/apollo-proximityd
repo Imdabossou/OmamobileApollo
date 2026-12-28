@@ -35,7 +35,8 @@ CARD=X10T
 VOICE_PCM=2   # q6voiced: VoiceMMode1, hw:X10T,2
 US_PLAY=3     # MultiMedia3 -> TERT_TDM_RX_1 (earpiece amp, slot 2)
 US_REC=4      # MultiMedia4 <- TX_CODEC_DMA_TX_4 (top mic, decimator 2)
-PERIOD=${APOLLO_PROX_PERIOD:-0.25}
+PERIOD=${APOLLO_PROX_PERIOD:-0.25}   # in a call
+IDLE=${APOLLO_PROX_PERIOD:-1}        # waiting for one
 
 log() { echo "apollo-proximityd: $*" >&2; }
 
@@ -48,13 +49,32 @@ iio() {
   return 1
 }
 
+# q6voiced opens and prepares the voice PCM but never starts it (Linux moves
+# no data on it), so in a call it reads PREPARED, not RUNNING
 call_up() {
-  grep -qs RUNNING "$ASOUND/$CARD/pcm${VOICE_PCM}p/sub0/status"
+  local l
+  { read -r l <"$ASOUND/$CARD/pcm${VOICE_PCM}p/sub0/status"; } 2>/dev/null || return 1
+  [[ $l == "state: PREPARED" || $l == "state: RUNNING" ]]
 }
+
+# Waiting without starting a program (sleep) each time: this runs all day
+exec {never}<> <(:)
+pause() { read -r -t "$1" -u "$never" || true; }
 
 # A control's value as amixer prints it (an enum's item number)
 cget() {
   amixer -c "$CARD" cget "name=$1" 2>/dev/null | sed -n 's/^ *: values=\([0-9]*\).*/\1/p'
+}
+
+# The call volume goes up to +12 dB on the earpiece amp. Its digital volume
+# raises the ultrasound as well, which then distorts into a buzz one can
+# hear. 0 dB, the vendor's value, is the most
+RCV_MAX=817
+cap_volume() {
+  local v
+  v=$(cget "RCV Digital PCM Volume")
+  (( ${v:-0} > RCV_MAX )) && amix "RCV Digital PCM Volume" "$RCV_MAX"
+  return 0
 }
 
 # The earpiece amp isn't playing the ultrasound: the call is on the speaker
@@ -195,20 +215,25 @@ start_session() {
   log "call audio up: ultrasound on"
   mkdir -p "$STATE"
   touch "$STATE/active"
+  cap_volume
   routes 1
   links_start
   engine 1 || log "the engine didn't start; the screen stays on in this call"
 }
 
 run() {
-  local active=0 dark=0 tick=0 deaf=0
-  trap 'restore; exit 0' TERM INT
-  while :; do
+  local active=0 dark=0 tick=0 deaf=0 stop=0
+  # Only a flag: a $(...) in a trap that interrupts "read -t" can hang
+  trap 'stop=1' TERM INT
+  while [[ $stop == 0 ]]; do
     if call_up; then
       [[ $active == 1 ]] || { start_session; active=1; tick=0; deaf=0; }
       # The call's UCM sequence (verb or device switch) sets the earpiece
       # amp's second input back to ASPRX1: about once a second, set it again
-      (( tick++ % 4 == 3 )) && amix "RCV DSP RX2 Source" ASPRX2
+      if (( tick++ % 4 == 3 )); then
+        amix "RCV DSP RX2 Source" ASPRX2
+        cap_volume
+      fi
       if earpiece_silent; then
         [[ $deaf == 1 ]] || { log "earpiece silent (speaker or volume 0): proximity ignored"; deaf=1; }
         if [[ $dark == 1 ]] && ! display_off; then
@@ -229,8 +254,9 @@ run() {
       log "call audio down: ultrasound off"
       restore; active=0; dark=0; deaf=0
     fi
-    sleep "$PERIOD"
+    if [[ $active == 1 ]]; then pause "$PERIOD"; else pause "$IDLE"; fi
   done
+  restore
 }
 
 # No call: also run the earpiece and the mic stream a call would, if free

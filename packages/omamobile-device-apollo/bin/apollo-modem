@@ -134,6 +134,10 @@ start() {
   [[ -e /sys/class/net/mhi_hwip0 ]] || die "the modem didn't reach mission mode (journalctl -k | grep -i -e mhi -e sahara)"
   # runtime PM (M3) breaks QMI over QRTR
   echo on >"$PCI/power/control"
+  # Data runs on MM's QMAP links on top. IPv6 on this one would only queue
+  # router solicitations the modem never takes, and with those pending the
+  # driver refuses M3, so the phone couldn't reach its deepest sleep
+  echo 1 >/proc/sys/net/ipv6/conf/mhi_hwip0/disable_ipv6 || true
   ip link set mhi_hwip0 up
   ims &
   # GPS: engine unlock, then assistance data (orbits, time) for a quick fix

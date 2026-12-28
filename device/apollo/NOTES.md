@@ -1189,6 +1189,23 @@ better photos by itself: Xiaomi's camera software is closed, so ours would have
 to be written for it, through FastRPC. The GPU, which processes the pictures
 now, can also join several frames.
 
+## A call to a sleeping phone (2026-12-28)
+
+First try: the phone slept for 4 minutes, a call got "not available", and
+nothing woke it. The modem itself stayed registered. NetworkManager ends mobile
+data before a sleep with `Simple.Disconnect("/")`, which means every bearer, so
+the `ims` one that 81voltd holds for calls went too. On waking 81voltd tried
+once, ModemManager cancelled it as mobile data came back, and it never tried
+again: **no call came in after the first sleep, awake or not**, until 81voltd
+was restarted. An earlier test with the screen off rang only because the phone
+wasn't asleep ("Stay awake" was on).
+
+- modemmanager 1.24.2-2.4 (0006) leaves `ims` alone there.
+- 81voltd 1.2.0-2 (0002) tries a failed connection again.
+
+To check: `mmcli -b` shows the `ims` bearer connected after a sleep, and a call
+wakes the phone. `modem-wake` in `/proc/interrupts` counts the modem's wakes.
+
 ## Two SIMs (2026-12-28)
 
 The phone has two slots. The modem has run with the Three UK SIM in the first;

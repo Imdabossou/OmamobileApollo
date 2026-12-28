@@ -1,0 +1,55 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] simple: keep IMS when all bearers are disconnected
+
+NetworkManager ends mobile data with Simple.Disconnect("/"), also before each
+sleep. That took down the "ims" bearer, which 81voltd had brought up for the
+modem's own use: from then on the modem couldn't be called, so no call ever
+woke the phone. Leave a bearer for the "ims" APN alone there. Naming it, or
+disabling the modem, still disconnects it.
+
+--- a/src/mm-bearer-list.c
++++ b/src/mm-bearer-list.c
+@@ -257,7 +257,21 @@
+ build_connected_bearer_list (MMBaseBearer             *bearer,
+                              DisconnectBearersContext *ctx)
+ {
++    /* "/" is all but IMS */
++    if (g_strcmp0 (ctx->bearer_path, "/") == 0) {
++        MMBearerProperties *config;
++        const gchar        *apn;
++
++        config = mm_base_bearer_peek_config (bearer);
++        apn = config ? mm_bearer_properties_get_apn (config) : NULL;
++        if (apn && g_ascii_strcasecmp (apn, "ims") == 0) {
++            mm_obj_info (bearer, "kept: IMS is not the user's data connection");
++            return;
++        }
++    }
++
+     if (!ctx->bearer_path ||
++        g_str_equal (ctx->bearer_path, "/") ||
+         g_str_equal (ctx->bearer_path, mm_base_bearer_get_path (bearer)))
+         ctx->pending_to_disconnect = g_list_prepend (ctx->pending_to_disconnect, g_object_ref (bearer));
+ }
+@@ -280,7 +294,7 @@
+      * disconnect all. */
+     mm_bearer_list_foreach (self, (MMBearerListForeachFunc)build_connected_bearer_list, ctx);
+ 
+-    if (ctx->bearer_path && !ctx->pending_to_disconnect) {
++    if (ctx->bearer_path && !g_str_equal (ctx->bearer_path, "/") && !ctx->pending_to_disconnect) {
+         g_task_return_new_error (task, MM_CORE_ERROR, MM_CORE_ERROR_INVALID_ARGS,
+                                  "Couldn't disconnect bearer '%s': not found",
+                                  ctx->bearer_path);
+--- a/src/mm-iface-modem-simple.c
++++ b/src/mm-iface-modem-simple.c
+@@ -1058,8 +1058,9 @@
+     else
+         mm_obj_info (self, "processing user request to disconnect modem: all bearers");
+ 
++    /* Disabling the modem still takes IMS down with the rest */
+     mm_bearer_list_disconnect_bearers (list,
+-                                       ctx->bearer_path,
++                                       ctx->bearer_path ? ctx->bearer_path : "/",
+                                        (GAsyncReadyCallback)bearer_list_disconnect_bearers_ready,
+                                        ctx);
+ }

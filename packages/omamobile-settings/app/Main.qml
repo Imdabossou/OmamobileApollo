@@ -24,7 +24,7 @@ ApplicationWindow {
         if (backend.searching) search.clear()
         backend.back()
     }
-    readonly property var customPages: ({ display: "DisplayPage.qml", battery: "BatteryPage.qml", accessibility: "AccessibilityPage.qml", keyboard: "KeyboardPage.qml", vibration: "VibrationPage.qml", credits: "CreditsPage.qml", disclaimer: "DisclaimerPage.qml" })
+    readonly property var customPages: ({ display: "DisplayPage.qml", battery: "BatteryPage.qml", accessibility: "AccessibilityPage.qml", keyboard: "KeyboardPage.qml", vibration: "VibrationPage.qml", sound: "SoundPage.qml", credits: "CreditsPage.qml", disclaimer: "DisclaimerPage.qml" })
     readonly property string customSource: backend.searching ? "" : (customPages[backend.page] || "")
     readonly property bool showingAbout: backend.page === "about" && !backend.searching
     Connections {
@@ -61,7 +61,26 @@ ApplicationWindow {
             background: Rectangle { radius: Math.min(backend.radius, width / 2, height / 2); color: SettingsStyle.fill("normal") }
         }
         AboutPage { visible: window.showingAbout; Layout.fillWidth: true; Layout.fillHeight: true; controller: deviceInfo; colors: backend }
-        Loader { id: pageLoader; active: window.customSource !== ""; source: window.customSource; visible: active; Layout.fillWidth: true; Layout.fillHeight: true }
+        Flickable {
+            id: pageView
+            objectName: "pageView"
+            // Those two scroll by themselves
+            readonly property bool scrolls: backend.page !== "credits" && backend.page !== "disclaimer"
+            visible: window.customSource !== ""
+            Layout.fillWidth: true; Layout.fillHeight: true
+            Layout.rightMargin: -10 // the scroll bar goes in the window's margin, beside the page
+            clip: true; boundsBehavior: Flickable.StopAtBounds
+            contentWidth: width; contentHeight: pageLoader.height
+            interactive: contentHeight > height
+            ScrollBar.vertical: SettingsScrollBar { visible: pageView.interactive }
+            Loader {
+                id: pageLoader
+                active: window.customSource !== ""; source: window.customSource
+                width: pageView.width - 10
+                height: pageView.scrolls && item ? Math.max(pageView.height, item.implicitHeight) : pageView.height
+                onSourceChanged: pageView.contentY = 0
+            }
+        }
         ListView {
             id: list
             visible: !window.showingAbout && window.customSource === ""

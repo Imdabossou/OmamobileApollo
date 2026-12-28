@@ -31,7 +31,7 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     });
     reloadTheme();
     rebuild();
-    QTimer::singleShot(0, this, [this] { probe("charge"); probe("keyboard"); probe("vibration"); });
+    QTimer::singleShot(0, this, [this] { probe("charge"); probe("keyboard"); probe("vibration"); probe("equalizer"); });
 }
 void Backend::probe(const QString &tool) {
     // The same fixed-argument call the page makes (actionrunner.cpp): bash, no startup file, one `get`.

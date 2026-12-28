@@ -60,6 +60,13 @@ it also turns that on or off, picks the English spelling a swipe gives and wheth
 A fifth page, Vibration, sets how strong the motor plays, from off to 100 % (`backends/vibration.sh`, feedbackd's own
 cap `max-haptic-strength`), and plays a tick at the new strength. Its row shows only where feedbackd has that key and
 the phone has a vibration motor. How finely the steps feel is up to the motor's kernel driver.
+
+A sixth page, Sound, is an equalizer for everything the phone plays: seven levels and eleven presets, those of the
+equalizer in Xiaomi's MIUI, along the curve its screen draws (MIUI makes the sound itself in a closed module, so it can
+differ a little). `backends/equalizer.sh` runs it as a PipeWire filter in front of the output in use, by
+`omamobile-equalizer.service`, and only while a level isn't 0. A phone's own speaker filter
+comes after it if its `filter.smart.after` names `omamobile-equalizer` and its `filter.smart.target` is a node name on one
+line (the Mi 10T Pro's is; the Pixel 7 Pro's isn't yet, so there it only works on other outputs).
 Omarchy's existing tools continue to provide the other settings changes. Network, wallpaper, app management and
 recording controls are separate future contributions with their own runtime
 contracts and tests; this catalog does not offer those routes.

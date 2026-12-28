@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# The equalizer of Settings > Sound, only while it changes the sound
+# (backends/equalizer.sh removes the file when every level is 0).
+[Unit]
+Description=Equalizer for all sound
+ConditionFileNotEmpty=%E/omamobile/equalizer
+BindsTo=pipewire.service
+After=pipewire.service wireplumber.service
+
+[Service]
+ExecStartPre=/usr/lib/omamobile-settings/backends/equalizer.sh write
+ExecStart=/usr/bin/pipewire -c %t/omamobile-equalizer.conf
+Restart=on-failure
+Slice=session.slice
+
+[Install]
+WantedBy=pipewire.service

@@ -26,6 +26,14 @@
         "requires": "keyboard"
       },
       {
+        "id": "sound",
+        "title": "Sound",
+        "detail": "Equalizer and presets",
+        "icon": "sound",
+        "page": "sound",
+        "requires": "equalizer"
+      },
+      {
         "id": "vibration",
         "title": "Vibration",
         "detail": "Vibration strength",
@@ -86,6 +94,10 @@
   },
   "keyboard": {
     "title": "Keyboard",
+    "rows": []
+  },
+  "sound": {
+    "title": "Sound",
     "rows": []
   },
   "vibration": {

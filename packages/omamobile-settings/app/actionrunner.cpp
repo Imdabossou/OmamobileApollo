@@ -27,6 +27,7 @@ const QHash<QString, ToolLimits> &toolLimits() {
         {"accessibility", {}},
         {"keyboard", {}},
         {"vibration", {}},
+        {"equalizer", {}},
     };
     return table;
 }

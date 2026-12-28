@@ -515,6 +515,14 @@ blue 1.2. omacam patch 0011 takes photos past a gain of 32 from the preview's
 mode, a quarter of the pixels with less grain ("Less grain in the dark" in its
 settings). Worked out from the photos' logs; to be seen on new ones.
 
+A black armrest had red dots with an ordinary white balance too (2.4 and 1.4):
+at a gain of 128 such a picture is only noise, and clipping at black keeps its
+upper half, most of it red. libcamera patch 0069 fades the colour of shadows
+under a luminance that grows with the gain, before the clipping. A simulation
+that gives the photo's numbers without the patch (black at 6.6, 3.4, 3.8 of 255)
+gives an even black with it; colours darker than about 25 of 255 pale at that
+gain.
+
 ### The 108 megapixel mode (2026-12-25)
 
 The stock full mode (12032x9024) streams: kernel patch 0040 adds it, offered
@@ -1056,6 +1064,25 @@ Also:
   `max-haptic-strength`: 1.0 and 0.6 give 0x80 (as before), 0.3 0x4c, 0.1 0x19.
   Settings > Vibration sets it. The key taps in `qcom,kona-mtp.json` ask for the
   default theme's level, so they are as strong as they were.
+
+## The equalizer (2026-12-28)
+
+MIUI's "MiSound" has seven levels, -10 to 10 dB, and eleven presets for all sound.
+The levels, presets and band limits are in `MiSound.apk`, and `libmisoundfx.so`
+draws the curve: the first level for everything, then a high shelf of slope 1
+(Q 0.707) at 75, 175, 350, 900, 1750 and 3500 Hz up or down to the next level.
+The sound itself is made in a closed module on the ADSP. Settings, Sound plays
+that curve as a PipeWire filter (`omamobile-settings`' `backends/equalizer.sh`),
+lowered so that nothing goes past 0 dB. In a private PipeWire and WirePlumber
+with this phone's speaker filter it is within 0.2 dB of the curve, for the
+speaker, for another output, and while the speaker's sink is gone.
+
+WirePlumber 0.5 has two traps there. Smart filters are only linked in a row when
+they have the same target, so the speaker needs an equalizer of its own. And a
+filter whose target is gone, as the speaker's is in a call, counts as one without
+a target: a general filter must come after it, or it plays into it. The speaker
+filter now waits for its sink (`node.dont-fallback`, `node.linger`) and can't end
+up on the earpiece.
 
 ## The speaker buzz (2026-12-28)
 

@@ -99,6 +99,8 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | The bar and the quick settings clock laid out around a camera hole in the corner | device |
 | Settings, Display: 144 to 30 Hz, automatic brightness, backlight saving, the notification light | device |
 | Settings, Vibration: on or off, and how strong | general |
+| Settings, Sound: the stock phone's equalizer for everything that plays, with its presets | device |
+| Settings pages taller than the screen scroll | general |
 | Settings, Keyboard: how tall it is, upright and on its side | general |
 | The bar comes back after a full-screen video; no gap or rounded corners around a full-screen app | general |
 | Pop-ups wider than the screen are made to fit, with their buttons in reach | general |

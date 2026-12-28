@@ -55,6 +55,19 @@ private slots:
         QFile noMotor(stubs("off") + "/vibration.sh");
         QVERIFY(noMotor.open(QIODevice::WriteOnly));
         noMotor.write("printf '%s\\n' '{\"available\":false}'\n");
+        // The equalizer: one that takes every set but Rock, logging each call's arguments, and none
+        QFile eq(stubs("on") + "/equalizer.sh");
+        QVERIFY(eq.open(QIODevice::WriteOnly));
+        eq.write("printf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/equalizer-calls\"\n"
+                 "p=flat l=0,0,0,0,0,0,0 e=\n"
+                 "case \"$*\" in 'set preset jazz') p=jazz l=0,0,0,-2,-3,0,0 ;; 'set preset rock') e=',\"error\":\"no\"' ;; 'set levels'*) p=custom l=0,0,0,-2,-3,0,4.5 ;; esac\n"
+                 "printf '{\"available\":true,\"preset\":\"%s\",\"levels\":[%s],\"custom\":[0,0,0,0,0,0,0],\"presets\":[\"flat\",\"rock\",\"jazz\"]%s}\\n' $p $l \"$e\"\n");
+        QFile noEq(stubs("off") + "/equalizer.sh");
+        QVERIFY(noEq.open(QIODevice::WriteOnly));
+        noEq.write("printf '%s\\n' '{\"available\":false}'\n");
+        QFile display(stubs("on") + "/display.sh");
+        QVERIFY(display.open(QIODevice::WriteOnly));
+        display.write("printf '%s\\n' '{\"brightness\":50,\"refresh\":144,\"rates\":[30,48,50,60,90,120,144],\"doubletap\":true,\"auto\":true,\"light\":true,\"saver\":true}'\n");
         // "rec": a charger that starts with no limit, takes every set, and logs each call's arguments
         QVERIFY(QDir(m_stubs.path()).mkpath("rec"));
         QFile rec(stubs("rec") + "/charge.sh");
@@ -67,12 +80,13 @@ private slots:
         Backend on;
         on.setBackendDir(stubs("on"));
         QCOMPARE(on.rows().size(), 3);
-        QTRY_COMPARE(on.rows().size(), 6); // Battery, Keyboard and Vibration
+        QTRY_COMPARE(on.rows().size(), 7); // Battery, Keyboard, Vibration and Sound
         Backend off;
         off.setBackendDir(stubs("off"));
         off.setToolAvailable("charge", true);
         off.setToolAvailable("keyboard", true);
         off.setToolAvailable("vibration", true);
+        off.setToolAvailable("equalizer", true);
         QTRY_COMPARE(off.rows().size(), 3); // the probe's answer clears it
     }
     void navigationRejectsUnknownAndHiddenActions() {
@@ -266,6 +280,88 @@ private slots:
         QTRY_VERIFY(!page->property("busy").toBool());
         QVERIFY(!page->property("available").toBool());
         QCOMPARE(page->property("status").toString(), QString("Settings cannot set the vibration strength on this phone."));
+    }
+    void soundPageSetsPresetsAndLevels() {
+        ActionRunner runner;
+        runner.setBackendDir(stubs("on"));
+        Backend backend; // outlives the engine; its probe gets the other stub, so only the page's calls are logged
+        backend.setBackendDir(stubs("off"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("actions", &runner);
+        QQmlComponent component(&engine, QUrl("qrc:/SoundPage.qml"));
+        QFile::remove(stubs("on") + "/equalizer-calls");
+        std::unique_ptr<QObject> page(component.create());
+        QVERIFY2(page, qPrintable(component.errorString()));
+        const auto idle = [&page] { return !page->property("busy").toBool(); };
+        QTRY_VERIFY(idle());
+        QCOMPARE(page->property("status").toString(), QString());
+        const auto choose = [&page](const char *id) { return QMetaObject::invokeMethod(page.get(), "choose", Q_ARG(QVariant, QString(id))); };
+        const auto commit = [&page](int band, double v) { return QMetaObject::invokeMethod(page.get(), "commit", Q_ARG(QVariant, band), Q_ARG(QVariant, v)); };
+        QVERIFY(choose("jazz"));
+        QTRY_VERIFY(idle());
+        QCOMPARE(page->property("preset").toString(), QString("jazz"));
+        QCOMPARE(page->property("levels").toList().at(4).toDouble(), -3.0);
+        QVERIFY(commit(4, -3)); // let go where it was: nothing to set
+        QVERIFY(idle());
+        QVERIFY(commit(6, 4.6)); // snaps to half a dB, the other bands as they are
+        QTRY_VERIFY(idle());
+        QCOMPARE(page->property("preset").toString(), QString("custom"));
+        QCOMPARE(page->property("levels").toList().at(6).toDouble(), 4.5);
+        QVERIFY(choose("rock")); // a set that didn't take says so
+        QTRY_VERIFY(idle());
+        QCOMPARE(page->property("status").toString(), QString("no"));
+        QCOMPARE(page->property("preset").toString(), QString("flat"));
+        QFile calls(stubs("on") + "/equalizer-calls");
+        QVERIFY(calls.open(QIODevice::ReadOnly));
+        QCOMPARE(calls.readAll(), QByteArray("get\nset preset jazz\nset levels 20202016142029\nset preset rock\n"));
+    }
+    void soundPageSaysWhenThereIsNoEqualizer() {
+        ActionRunner runner;
+        runner.setBackendDir(stubs("off"));
+        Backend backend;
+        backend.setBackendDir(stubs("off"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("actions", &runner);
+        QQmlComponent component(&engine, QUrl("qrc:/SoundPage.qml"));
+        std::unique_ptr<QObject> page(component.create());
+        QVERIFY2(page, qPrintable(component.errorString()));
+        QTRY_VERIFY(!page->property("busy").toBool());
+        QCOMPARE(page->property("status").toString(), QString("Settings cannot change the sound on this phone."));
+    }
+    // A page taller than the screen scrolls to its end: the last rows of Display were out of reach
+    void tallPagesScroll() {
+        ActionRunner runner;
+        runner.setBackendDir(stubs("on"));
+        Backend backend;
+        backend.setBackendDir(stubs("on"));
+        DeviceInfoController device;
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("actions", &runner);
+        engine.rootContext()->setContextProperty("deviceInfo", &device);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QCOMPARE(engine.rootObjects().size(), 1);
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->resize(360, 700);
+        auto *view = window->findChild<QQuickItem *>("pageView");
+        QVERIFY(view);
+        for (const char *name : {"display", "sound", "keyboard", "battery", "accessibility", "vibration"}) {
+            QVERIFY(backend.navigate(name));
+            QTRY_VERIFY(view->property("contentHeight").toDouble() >= view->height() && view->height() > 100);
+            if (qstrcmp(name, "display") == 0) {
+                QTRY_VERIFY(view->property("contentHeight").toDouble() > view->height() + 100);
+                QVERIFY(view->property("interactive").toBool());
+                view->setProperty("contentY", 100);
+            }
+            //SHOT
+            backend.back();
+        }
+        QCOMPARE(view->property("contentY").toDouble(), 0.0); // the next page starts at its top
+        QVERIFY(backend.navigate("credits")); // scrolls by itself
+        QTRY_COMPARE(view->property("contentHeight").toDouble(), view->height());
     }
     void runnerKnowsChargeAndRejectsOthers() {
         ActionRunner runner;

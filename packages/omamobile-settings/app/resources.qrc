@@ -10,6 +10,8 @@
     <file>icons/keyboard.svg</file>
     <file>VibrationPage.qml</file>
     <file>icons/vibration.svg</file>
+    <file>SoundPage.qml</file>
+    <file>icons/sound.svg</file>
     <file>icons/battery.svg</file>
     <file>icons/display.svg</file>
     <file>catalog.json</file>

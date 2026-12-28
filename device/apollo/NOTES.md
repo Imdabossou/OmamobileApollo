@@ -1411,6 +1411,10 @@ words swiped by a script came out right, at about 240 ms of CPU a word and
 
 ## Android apps with Waydroid (2026-12-26)
 
+**Not used for now (2026-12-28):** it works, but drained the battery too fast for
+daily use. It isn't in the image and has been removed from the test phone. The
+package and the notes stay, for whoever wants to try it or pick it up again.
+
 `omamobile-waydroid` (0.1.7) works here with no changes beyond
 `LCD_DENSITY=384` in `/etc/omamobile/waydroid.conf`: Android starts in about
 20 s on the Adreno 650 (freedreno), has network, and can't make device nodes.

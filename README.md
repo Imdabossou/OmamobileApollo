@@ -86,7 +86,7 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | [`omaphone`](packages/omaphone) (Phone) | general | A ringing call stays with the shell's Answer and Decline until it is answered |
 | [`omatel-agent`](packages/omatel) | general | Texts resent from Google Messages lose the tag it adds; the original is kept |
 | [`hyprland`](packages/hyprland) | extra | A workspace that follows the finger, for switching apps |
-| [`omamobile-waydroid`](packages/omamobile-waydroid) | general | The cameras keep working with Waydroid installed |
+| [`omamobile-waydroid`](packages/omamobile-waydroid) | general | The cameras keep working with Waydroid installed. Not in this phone's image: Waydroid drained the battery too fast ([notes](device/apollo/NOTES.md#android-apps-with-waydroid-2026-12-26)) |
 
 ### In Omamobile's shell and Settings
 

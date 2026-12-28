@@ -1353,6 +1353,15 @@ now also turns the call microphone's decimator to silence, before the DSP
 mixer and polls nothing. Confirmed in a real call. Switching to the speaker while
 muted sets the level again: it is silenced again at once, tried without a call.
 
+**Confirmed in a real call (2026-12-28)** with a Bluetooth headset: the music
+paused, the call came through the headset and its microphone, and the speaker
+button moved it to the phone and back. After the call the music played on too
+soon: 1.5 s after it, with the headset in its call mode for 4 s, so it sounded
+like a call, and WirePlumber then paused it as the output changed
+(`linking.pause-playback`). `omamobile-call-watch` now waits until the headset
+is back in its music mode, which takes 1 s instead of 4
+(`54-apollo-headset-mode.conf`).
+
 ## Two SIMs (2026-12-28)
 
 The phone has two slots, and Android has both SIMs on standby. The modem does

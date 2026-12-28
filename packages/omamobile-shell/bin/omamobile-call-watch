@@ -130,15 +130,20 @@ class SleepHold:
 class MediaPause:
     """Pauses the media players (MPRIS) that play while `update(True)`, once
     per call, and has those play on, if they are still paused, on
-    `update(False)`: after a moment, when the call's sound has gone."""
+    `update(False)`: after a moment, when the call's sound has gone, and a
+    Bluetooth headset is back from its call mode. Before that it sounds like
+    a call, and the change of mode pauses the player again."""
 
     PREFIX = "org.mpris.MediaPlayer2."
     PATH = "/org/mpris/MediaPlayer2"
     PLAYER = "org.mpris.MediaPlayer2.Player"
     RESUME_MS = 1500
+    AGAIN_MS = 500
+    TRIES = 16  # then something else records from the headset
 
-    def __init__(self, bus, later):
+    def __init__(self, bus, later, in_call_mode=lambda: False):
         self.bus, self.later, self.paused = bus, later, None
+        self.in_call_mode = in_call_mode
 
     def players(self):
         import dbus
@@ -173,7 +178,13 @@ class MediaPause:
             if names:
                 self.later(self.RESUME_MS, lambda: self.resume(names))
 
-    def resume(self, names):
+    def resume(self, names, tries=0, waited=False):
+        if self.paused is None and tries < self.TRIES:
+            busy = self.in_call_mode()
+            if busy or waited:
+                # and once more after it: the new output has to settle
+                self.later(self.AGAIN_MS, lambda: self.resume(names, tries + 1, busy))
+                return False
         if self.paused is not None:
             # another call came: they play on after that one
             self.paused += [n for n in names if n not in self.paused]
@@ -181,6 +192,16 @@ class MediaPause:
             for name in names:
                 if self.status(name) == "Paused":
                     self.tell(name, "Play")
+        return False
+
+
+def headset_in_call_mode():
+    """Whether a Bluetooth headset is in its call mode (HSP/HFP)."""
+    try:
+        said = subprocess.run(["pactl", "-f", "json", "list", "cards"], capture_output=True, text=True, timeout=3).stdout
+        return any(str(c.get("name", "")).startswith("bluez_card.")
+                   and str(c.get("active_profile", "")).startswith("headset-head-unit") for c in json.loads(said))
+    except (OSError, ValueError, AttributeError, TypeError, subprocess.SubprocessError):
         return False
 
 
@@ -235,7 +256,7 @@ def main(argv):
     if not observe:
         test_log = os.environ.get("OMAMOBILE_CALL_WATCH_HOLD_LOG")
         hold = test_hold(test_log) if test_log else SleepHold()
-    media = None if observe else MediaPause(bus, GLib.timeout_add)
+    media = None if observe else MediaPause(bus, GLib.timeout_add, headset_in_call_mode)
 
     def report():
         """Report the agent's state; returns it, written or not."""

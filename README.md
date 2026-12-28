@@ -25,7 +25,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | USB networking | ✅ Works | SSH over the cable to a computer | |
 | Wi-Fi | ✅ Works | About 100 MB/s each way; power saving on, with the chip on the board's own sleep clock ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
 | Wi-Fi hotspot | ✅ Works | With the Wi-Fi firmware from the phone's own partition; not yet with mobile data behind it ([notes](device/apollo/NOTES.md#wi-fi-hotspot-2026-12-26)) | |
-| Bluetooth | 🟡 Partly | Real headphones connect and play, also Firefox's sound. Settings > Sound picks the output and the microphone. Sound moves to them by itself when they connect. Being tested: a call's sound and microphone on a headset. Low Energy, aptX HD and the headset calls' LC3-SWB, mSBC and CVSD were measured against a computer ([notes](device/apollo/NOTES.md#bluetooth-on-the-phone-2026-12-25)) | |
+| Bluetooth | ✅ Works | Sound moves to a headset by itself when it connects, and calls use it with its microphone; the speaker button moves a call to the phone and back. Settings > Sound picks another output or microphone. Low Energy, aptX HD and the headset calls' LC3-SWB, mSBC and CVSD were measured against a computer ([notes](device/apollo/NOTES.md#bluetooth-on-the-phone-2026-12-25)) | |
 | Battery | ✅ Works | Level, a charge limit in Settings; set to power off cleanly at 3 % (not reached yet) ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
 | Charging | ✅ Works | About 1 A at 5 V, under the battery's limit and stopping by itself at the charge limit ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
 | Fast charging | ✅ Works | 33 W with a USB-PD PPS charger (10 V, 3 A or more), through the charge pump: about 27 W from the charger and 5 A into the battery, and from 42 % to 67 % in 13 minutes. Held at the battery's limit of 4.45 V, and easing off from 40 °C; off until switched on ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | `apollo-fastcharge enable` |
@@ -39,7 +39,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Cameras | ✅ Works | Wide (autofocus), ultrawide, macro and front, processed on the GPU with colour from the stock tuning. The wide takes 27 MP photos, or 108 MP with a button; the lamp lights photos in the dark, and the chip encodes the video, 1080p at up to 60 fps or 4K at 30. They are below stock's ([notes](device/apollo/NOTES.md#cameras-four-sensors-through-camss)) | `apollo-camera enable` |
 | Video codec | ✅ Works | H.264, HEVC, VP8 and VP9 decoding, H.264 and HEVC encoding; 4K60 HEVC plays, and so does HDR (fitted to the screen's normal range). Firefox plays H.264 on the chip and asks sites for it ([notes](device/apollo/NOTES.md#the-video-codec-2026-12-25)) | |
 | Mobile data | ✅ Works | LTE on Three UK, set up from the SIM ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
-| Calls and texts | 🟡 Partly | Calls over VoLTE on the earpiece, with the screen off at the ear. A call rings with the screen off and wakes the phone from sleep. The ringtone, the loudspeaker, the mute button and texts both ways work. Being tested: calls through a headset ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
+| Calls and texts | ✅ Works | Calls over VoLTE on the earpiece, with the screen off at the ear. A call rings with the screen off and wakes the phone from sleep. The ringtone, the loudspeaker, the mute button and texts both ways work, and so do calls on a Bluetooth headset. Not tried: a USB headset, and emergency calls ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
 | Dual SIM | 🟡 Partly | Either slot works. Both at once is built and waits for its test with two SIMs in: calls and texts on each, either one with mobile data. No VoLTE on the second yet, so its calls need 2G or 3G ([notes](device/apollo/NOTES.md#two-sims-2026-12-28)) | `apollo-modem enable` |
 | GPS | ✅ Works | In the modem, also without a SIM: outdoors a first position within about a minute, and apps get it ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | the Location tile |
 | NFC | ✅ Works | Finds cards: a contactless bank card read through the driver, beside the cameras on the back. No app uses it yet, and it can't pay ([notes](device/apollo/NOTES.md#nfc-on-the-phone-2026-12-27)) | `apollo-nfc enable` |
@@ -61,8 +61,8 @@ In this order, as far as it is planned:
 - **A volume for each app**, as MIUI has.
 - **The deepest sleep.** Tried next: a boot without `clk_ignore_unused`, which
   leaves the bootloader's clocks on. Then the CDSP, which may count as awake.
-- **Calls**: through a Bluetooth or USB headset, its microphone too: built, to be
-  tried in a real call. Emergency calls stay untried.
+- **Calls** through a USB headset: built, to be tried in a real call. Emergency
+  calls stay untried.
 - **The battery's use** over a night asleep, to be measured.
 - **Better photos.** Stock's come from Xiaomi's closed software, some of it on
   the CDSP. Starting the CDSP alone changes no photo, but our camera could then

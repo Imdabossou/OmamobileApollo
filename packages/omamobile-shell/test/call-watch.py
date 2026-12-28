@@ -74,6 +74,30 @@ check("a silenced call that rings doesn't pause music", cw.wants_quiet(calls) is
 check("one that rings or was answered does", cw.wants_quiet([{"state": "ringing-in", "silenced": False}])
       and cw.wants_quiet([{"state": "active", "silenced": True}]))
 
+# Music waits for a headset to leave its call mode, and a moment more
+class Player(cw.MediaPause):
+    def __init__(self, modes):
+        self.queue, self.told = [], []
+        super().__init__(None, lambda ms, f: self.queue.append(f), lambda: modes.pop(0) if modes else False)
+    def players(self): return ["song"]
+    def status(self, name): return "Paused" if self.told and self.told[-1] == "Pause" else "Playing"
+    def tell(self, name, what): self.told.append(what)
+    def run(self):
+        n = 0
+        while self.queue:
+            self.queue.pop(0)()
+            n += 1
+        return n
+for modes, turns, what in (([], 1, "no headset: at once"), ([True, True, False], 4, "a headset in its call mode: after it"),
+                           ([True] * 99, cw.MediaPause.TRIES + 1, "one that stays in it: not for ever")):
+    m = Player(modes)
+    m.update(True); m.update(False)
+    n = m.run()
+    check("music plays on, " + what, n == turns and m.told == ["Pause", "Play"], (n, m.told))
+m = Player([True, False])
+m.update(True); m.update(False); m.queue.pop(0)(); m.update(True); m.run()
+check("another call while the headset changes keeps the music for after it", m.told == ["Pause"] and m.paused == ["song"], (m.told, m.paused))
+
 # ---------------------------------------------------------------- on a bus
 
 

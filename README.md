@@ -10,7 +10,7 @@ run on a real Mi 10T Pro since 24 December 2026.
 
 ## Where it stands
 
-**30 of 35 parts work** on the phone; the others say what is missing, and [what is next](#what-is-next) lists the rest. Each row
+**32 of 35 parts work** on the phone; the others say what is missing, and [what is next](#what-is-next) lists the rest. Each row
 links to the notes behind it. Parts with a command in the last column ship
 switched off: run it as root, one per boot, so a fault points at one thing.
 

@@ -126,7 +126,7 @@ cmd_firewall() {
     off)
       ufw --force delete allow in on waydroid0 to any port 67 proto udp || true
       ufw --force delete allow in on waydroid0 to any port 53 || true
-      ufw --force delete route allow in on waydroid0 || true
+      ufw --force route delete allow in on waydroid0 || true
       ;;
     *) die "firewall on|off" ;;
   esac

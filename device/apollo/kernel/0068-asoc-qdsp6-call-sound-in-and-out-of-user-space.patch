@@ -37,17 +37,42 @@ Messages after the vendor's kernel (techpack/audio, dsp/q6voice.c).
  int qcom_snd_wcd_jack_setup(struct snd_soc_pcm_runtime *rtd,
 --- a/sound/soc/qcom/qdsp6/q6afe.c
 +++ b/sound/soc/qcom/qdsp6/q6afe.c
-@@ -144,6 +144,9 @@
+@@ -144,6 +144,10 @@
  #define AFE_PORT_ID_QUINARY_MI2S_TX	    0x1017
  #define AFE_PORT_ID_SENARY_MI2S_RX          0x1018
  #define AFE_PORT_ID_SENARY_MI2S_TX          0x1019
 +/* no hardware: the voice stream reads and writes these in a call */
 +#define AFE_PORT_ID_VOICE_RECORD_RX         0x8003
 +#define AFE_PORT_ID_VOICE_PLAYBACK_TX       0x8005
++#define AFE_PARAM_ID_PSEUDO_PORT_CONFIG	    0x00010219
  
  /* Start of the range of port IDs for TDM devices. */
  #define AFE_PORT_ID_TDM_PORT_RANGE_START	0x9000
-@@ -766,6 +769,10 @@
+@@ -647,6 +651,15 @@
+ 	u32	svc_interval;
+ } __packed;
+ 
++struct afe_param_id_pseudo_port_cfg {
++	u32 minor_version;
++	u16 bit_width;
++	u16 num_channels;
++	u16 data_format;
++	u16 timing_mode;
++	u32 sample_rate;
++} __packed;
++
+ union afe_port_config {
+ 	struct afe_param_id_hdmi_multi_chan_audio_cfg hdmi_multi_ch;
+ 	struct afe_param_id_slimbus_cfg           slim_cfg;
+@@ -654,6 +667,7 @@
+ 	struct afe_param_id_tdm_cfg	tdm_cfg;
+ 	struct afe_param_id_cdc_dma_cfg	dma_cfg;
+ 	struct afe_param_id_usb_cfg usb_cfg;
++	struct afe_param_id_pseudo_port_cfg pseudo_cfg;
+ } __packed;
+ 
+ 
+@@ -766,6 +780,10 @@
  				SENARY_MI2S_RX, 1, 1},
  	[SENARY_MI2S_TX] =   { AFE_PORT_ID_SENARY_MI2S_TX,
  				SENARY_MI2S_TX, 0, 1},
@@ -58,63 +83,57 @@ Messages after the vendor's kernel (techpack/audio, dsp/q6voice.c).
  	[PRIMARY_TDM_RX_0] =  { AFE_PORT_ID_PRIMARY_TDM_RX,
  				PRIMARY_TDM_RX_0, 1, 1},
  	[PRIMARY_TDM_TX_0] =  { AFE_PORT_ID_PRIMARY_TDM_TX,
-@@ -1277,6 +1284,12 @@
- }
- EXPORT_SYMBOL_GPL(q6afe_us_register);
+@@ -1539,6 +1557,26 @@
+ EXPORT_SYMBOL_GPL(q6afe_slim_port_prepare);
  
-+static bool q6afe_is_pseudo_port(int port_id)
-+{
-+	return port_id == AFE_PORT_ID_VOICE_RECORD_RX ||
-+	       port_id == AFE_PORT_ID_VOICE_PLAYBACK_TX;
-+}
-+
  /**
-  * q6afe_pseudo_port() - start or stop an AFE pseudo port
++ * q6afe_incall_port_prepare() - Prepare a voice call's record or music port
++ *
++ * @port: Instance of afe port
++ *
++ * One voice: mono, 16 bit, 48 kHz, paced by the DSP's timer.
++ */
++void q6afe_incall_port_prepare(struct q6afe_port *port)
++{
++	struct afe_param_id_pseudo_port_cfg *cfg = &port->port_cfg.pseudo_cfg;
++
++	cfg->minor_version = 1;
++	cfg->bit_width = 16;
++	cfg->num_channels = 1;
++	cfg->data_format = 0;
++	cfg->timing_mode = 1;
++	cfg->sample_rate = 48000;
++}
++EXPORT_SYMBOL_GPL(q6afe_incall_port_prepare);
++
++/**
+  * q6afe_tdm_port_prepare() - Prepare tdm afe port.
   *
-@@ -1486,6 +1499,9 @@
- 		return -EINVAL;
- 	}
- 
-+	if (q6afe_is_pseudo_port(port_id))
-+		return q6afe_pseudo_port(afe->dev, port_id, false);
-+
- 	pkt_size = APR_HDR_SIZE + sizeof(*stop);
- 	void *p __free(kfree) = kzalloc(pkt_size, GFP_KERNEL);
- 	if (!p)
-@@ -1945,6 +1961,9 @@
- 	struct apr_pkt *pkt;
- 	int pkt_size;
- 
-+	if (q6afe_is_pseudo_port(port_id))
-+		return q6afe_pseudo_port(afe->dev, port_id, true);
-+
- 	ret  = q6afe_port_set_param_v2(port, &port->port_cfg, param_id,
- 				       AFE_MODULE_AUDIO_DEV_INTERFACE,
- 				       sizeof(port->port_cfg));
-@@ -2068,6 +2087,11 @@
+  * @port: Instance of afe port
+@@ -2068,6 +2106,10 @@
  	case AFE_PORT_ID_USB_RX:
  		cfg_type = AFE_PARAM_ID_USB_AUDIO_CONFIG;
  		break;
 +	case AFE_PORT_ID_VOICE_RECORD_RX:
 +	case AFE_PORT_ID_VOICE_PLAYBACK_TX:
-+		/* takes no configuration: started with its own command */
-+		cfg_type = 0;
++		cfg_type = AFE_PARAM_ID_PSEUDO_PORT_CONFIG;
 +		break;
  	default:
  		dev_err(dev, "Invalid port id 0x%x\n", port_id);
  		return ERR_PTR(-EINVAL);
 --- a/sound/soc/qcom/qdsp6/q6afe-dai.c
 +++ b/sound/soc/qcom/qdsp6/q6afe-dai.c
-@@ -501,6 +501,8 @@
+@@ -501,6 +501,9 @@
  		q6afe_usb_port_prepare(dai_data->port[dai->id],
  				       &dai_data->port_config[dai->id].usb_audio);
  		break;
 +	case INCALL_RECORD_RX ... INCALL_MUSIC_TX:
++		q6afe_incall_port_prepare(dai_data->port[dai->id]);
 +		break;
  	default:
  		return -EINVAL;
  	}
-@@ -728,6 +730,8 @@
+@@ -728,6 +731,8 @@
  	{"TX_CODEC_DMA_TX_4", NULL, "TX_CODEC_DMA_TX_4 Capture"},
  	{"RX_CODEC_DMA_RX_5 Playback", NULL, "RX_CODEC_DMA_RX_5"},
  	{"TX_CODEC_DMA_TX_5", NULL, "TX_CODEC_DMA_TX_5 Capture"},
@@ -123,7 +142,7 @@ Messages after the vendor's kernel (techpack/audio, dsp/q6voice.c).
  	{"RX_CODEC_DMA_RX_6 Playback", NULL, "RX_CODEC_DMA_RX_6"},
  	{"RX_CODEC_DMA_RX_7 Playback", NULL, "RX_CODEC_DMA_RX_7"},
  
-@@ -825,7 +829,16 @@
+@@ -825,7 +830,16 @@
  	.hw_params		= q6dma_hw_params,
  };
  
@@ -140,7 +159,7 @@ Messages after the vendor's kernel (techpack/audio, dsp/q6voice.c).
  	SND_SOC_DAPM_AIF_IN("HDMI_RX", NULL, 0, SND_SOC_NOPM, 0, 0),
  	SND_SOC_DAPM_AIF_IN("SLIMBUS_0_RX", NULL, 0, SND_SOC_NOPM, 0, 0),
  	SND_SOC_DAPM_AIF_IN("SLIMBUS_1_RX", NULL, 0, SND_SOC_NOPM, 0, 0),
-@@ -1198,6 +1211,7 @@
+@@ -1198,6 +1212,7 @@
  	cfg.q6tdm_ops = &q6tdm_ops;
  	cfg.q6dma_ops = &q6dma_ops;
  	cfg.q6usb_ops = &q6afe_usb_ops;
@@ -148,6 +167,16 @@ Messages after the vendor's kernel (techpack/audio, dsp/q6voice.c).
  	dais = q6dsp_audio_ports_set_config(dev, &cfg, &num_dais);
  
  	return devm_snd_soc_register_component(dev, &q6afe_dai_component, dais, num_dais);
+--- a/sound/soc/qcom/qdsp6/q6afe.h
++++ b/sound/soc/qcom/qdsp6/q6afe.h
+@@ -248,6 +248,7 @@
+ 
+ struct q6afe_port *q6afe_port_get_from_id(struct device *dev, int id);
+ int q6afe_port_start(struct q6afe_port *port);
++void q6afe_incall_port_prepare(struct q6afe_port *port);
+ int q6afe_port_stop(struct q6afe_port *port);
+ void q6afe_port_put(struct q6afe_port *port);
+ int q6afe_get_port_id(int index);
 --- a/sound/soc/qcom/qdsp6/q6cvs.c
 +++ b/sound/soc/qcom/qdsp6/q6cvs.c
 @@ -10,6 +10,16 @@

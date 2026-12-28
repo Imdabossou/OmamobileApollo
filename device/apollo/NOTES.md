@@ -1301,6 +1301,9 @@ and together they are a headset:
   moment it connects. The speaker button leaves it and comes back to it. A USB
   output without a microphone gets the voice, and the phone listens. Bluetooth
   without a microphone is left alone: music mode is too late for talking.
+- The two ports are set up like ordinary ones, with a format. The short pseudo port
+  start that the ultrasound uses is never answered for them. Checked without a call:
+  both run at 48 kHz, and an open voice session takes both switches.
 - Each link has a codec stub of its own. DPCM finds a back end by its codec too,
   and one shared with the ultrasound's link could lead it to that one.
 

@@ -297,6 +297,8 @@ grep -qx 'w /sys/kernel/mm/transparent_hugepage/shmem_enabled - - - - within_siz
 grep -q 'tmpfiles.d/apollo-large-buffers.conf' PKGBUILD
 # the time: kept across restarts, and asked for with the USB cable out
 grep -qx 'RequiredForOnline=no' 20-usb-gadget.network
+# the cable's route loses to mobile data's
+[ "$(sed -n 's/^Metric=//p' 20-usb-gadget.network)" -gt "$(sed -n 's/^METRIC = "\{0,1\}\([0-9]*\).*/\1/p' bin/apollo-mobile-data)" ]
 for x in sysinit.target.wants/apollo-rtc.service multi-user.target.wants/apollo-rtc-save.path timers.target.wants/apollo-rtc-save.timer; do
   grep -q "$x" PKGBUILD
 done

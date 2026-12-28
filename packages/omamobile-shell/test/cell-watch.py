@@ -92,6 +92,9 @@ class Manager(dbus.service.Object):
             self.modem["SignalQuality"] = dbus.Struct((dbus.UInt32(64), True), signature="ub")
         elif what == "data":
             self.modem["State"] = dbus.Int32(11)
+        elif what in ("nm-up", "nm-down"):
+            nm.state = 100 if what == "nm-up" else 30
+            nm.StateChanged(nm.state, 0, 0); return
         elif what == "remove":
             self.present = False
             self.InterfacesRemoved(dbus.ObjectPath(PATH), [MODEM, GPP]); return
@@ -107,6 +110,18 @@ class Manager(dbus.service.Object):
                           AccessTechnologies=dbus.UInt32(1 << 14),
                           SignalQuality=dbus.Struct((dbus.UInt32(strength), True), signature="ub"))
         self.gpp["RegistrationState"] = dbus.UInt32(1)
+NM = "org.freedesktop.NetworkManager"
+class Network(dbus.service.Object):
+    """NetworkManager with one modem, as Manager and Device in one object."""
+    state = 100
+    @dbus.service.method(dbus.PROPERTIES_IFACE, in_signature="ss", out_signature="v")
+    def Get(self, i, name):
+        return dbus.Array([dbus.ObjectPath("/org/freedesktop/NetworkManager")], signature="o")
+    @dbus.service.method(dbus.PROPERTIES_IFACE, in_signature="s", out_signature="a{sv}")
+    def GetAll(self, i):
+        return {"DeviceType": dbus.UInt32(8), "State": dbus.UInt32(self.state)}
+    @dbus.service.signal(NM + ".Device", signature="uuu")
+    def StateChanged(self, new, old, reason): pass
 import sys
 mode = sys.argv[1] if len(sys.argv) > 1 else "nosim"
 bus = dbus.SessionBus()
@@ -119,6 +134,10 @@ if mode == "offfix":
     GLib.timeout_add(1500, lambda: (m.registered(58), False)[1])
 elif mode == "lte":
     m.registered(80)
+elif mode == "nm":
+    m.registered(71)
+    nm_name = dbus.service.BusName(NM, bus)
+    nm = Network(bus, "/org/freedesktop/NetworkManager")
 print("ready", flush=True)
 GLib.MainLoop().run()
 '''
@@ -183,6 +202,17 @@ GLib.MainLoop().run()
         finally:
             stop(mm)
         check("on a bus: the service stops", until(lambda v: v["state"] == "none") is not None)
+        mm = start_mm("nm")
+        try:
+            v = until(lambda v: v["state"] == "registered")
+            check("on a bus: data up in NetworkManager counts while the modem says registered", v is not None and v["data"] is True, v)
+            do("nm-down")
+            check("on a bus: data down in NetworkManager", until(lambda v: v["data"] is False) is not None)
+            do("nm-up")
+            check("on a bus: and up again", until(lambda v: v["data"] is True) is not None)
+        finally:
+            stop(mm)
+        until(lambda v: v["state"] == "none")
         mm = start_mm("lte")
         try:
             v = until(lambda v: v["state"] == "registered")

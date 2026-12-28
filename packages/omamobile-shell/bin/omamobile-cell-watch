@@ -14,7 +14,8 @@ state: "none" (no modem), "off", "no-sim", "locked" (SIM PIN), "searching",
 data: whether mobile data is on. Where the phone switches mobile data with
 omamobile-sit (omamobile-sit-data.service is installed), it is that unit
 running: the modem's own "connected" also counts the IMS bearer calls and
-texts keep up with mobile data off. Elsewhere it is state "connected".
+texts keep up with mobile data off. Elsewhere it is NetworkManager's mobile
+connection being up, and without NetworkManager state "connected".
 strength: 0-100, the modem's last signal quality while registered, else -1.
 ModemManager calls a reading "not recent" when nothing changed for a minute
 (a phone lying still): it stays until the next one. 0 and not recent is no
@@ -36,6 +37,8 @@ OM = "org.freedesktop.DBus.ObjectManager"
 PROPS = "org.freedesktop.DBus.Properties"
 SYSTEMD = "org.freedesktop.systemd1"
 DATA_UNIT = "omamobile-sit-data.service"
+NM = "org.freedesktop.NetworkManager"
+NM_MODEM, NM_ACTIVATED = 8, 100  # a device's type and state
 
 # MMModemState
 STATES = {-1: "failed", 0: "searching", 1: "searching", 2: "locked", 3: "off", 4: "off",
@@ -135,6 +138,26 @@ def main(argv):
         except dbus.DBusException:
             return None
 
+    def network_manager_data():
+        """Whether NetworkManager has a mobile connection up, None where it
+        has no modem. ModemManager's state can stay "registered" with data
+        up, when the two came up together."""
+        try:
+            if not bus.name_has_owner(NM):
+                return None
+            manager = bus.get_object(NM, "/org/freedesktop/NetworkManager", introspect=False)
+            states = []
+            for path in manager.Get(NM, "AllDevices", dbus_interface=PROPS, timeout=5):
+                try:
+                    device = bus.get_object(NM, path, introspect=False).GetAll(NM + ".Device", dbus_interface=PROPS, timeout=5)
+                except dbus.DBusException:
+                    continue  # gone meanwhile
+                if int(device.get("DeviceType", 0)) == NM_MODEM:
+                    states.append(int(device.get("State", 0)))
+            return NM_ACTIVATED in states if states else None
+        except dbus.DBusException:
+            return None
+
     def emit():
         # Every trigger re-reads every property from GetManagedObjects, so
         # no signal's payload can leave a stale state behind. Nothing here
@@ -144,6 +167,8 @@ def main(argv):
             report = describe(*first_modem())
             if report["modem"]:
                 on = data_unit_active() if "--session" not in argv else None
+                if on is None:
+                    on = network_manager_data()
                 report["data"] = report["state"] == "connected" if on is None else on
             line = json.dumps(report, separators=(",", ":"))
         except Exception as e:  # noqa: BLE001 - keep watching whatever the service sent
@@ -188,6 +213,7 @@ def main(argv):
     bus.add_signal_receiver(reread, signal_name="InterfacesRemoved", dbus_interface=OM, bus_name=MM)
     bus.add_signal_receiver(owner_changed, signal_name="NameOwnerChanged", dbus_interface="org.freedesktop.DBus",
                             bus_name="org.freedesktop.DBus", arg0=MM)
+    bus.add_signal_receiver(reread, signal_name="StateChanged", dbus_interface=NM + ".Device", bus_name=NM)
     # The safety net: signal quality can change without a signal on some
     # modems, and a missed signal must not last. One local D-Bus call.
     GLib.timeout_add_seconds(interval(), lambda: (reread(), True)[1])

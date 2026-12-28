@@ -3,8 +3,9 @@
 # after switch_root. The laptop is 172.16.42.2.
 #
 # The laptop does not forward traffic, so its default route must lose to
-# Wi-Fi's (NetworkManager uses metric 600 for wlan). Metric 900 keeps a
-# fallback via the laptop without stealing the default route.
+# Wi-Fi's (metric 600) and to mobile data's (1000, apollo-mobile-data): usb0
+# can look connected with nothing behind it, and then swallowed everything
+# once Wi-Fi was off. Metric 2000 keeps a fallback via the laptop.
 [Match]
 Name=usb0
 
@@ -20,4 +21,4 @@ ConfigureWithoutCarrier=yes
 
 [Route]
 Gateway=172.16.42.2
-Metric=900
+Metric=2000

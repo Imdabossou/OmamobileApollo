@@ -1608,9 +1608,23 @@ both.
 
 ## Wi-Fi hotspot (2026-12-26)
 
-**2026-12-28, over mobile data: not working yet.** A Pixel joined the hotspot but
-had no internet. The cause isn't known. Until Settings has a page for it,
-`sudo nmcli device wifi show-password` shows the name, the password and a QR code.
+**2026-12-28, over mobile data: fixed, to be tried again with a guest.** A Pixel
+joined the hotspot but had no internet, and the phone itself loaded no page with
+Wi-Fi off. Mobile data was up the whole time; the traffic went elsewhere:
+
+- **IPv4 into the USB cable's network.** `usb0` had a default route at metric 900,
+  mobile data's is 1000, and `usb0` can look connected with nothing behind it. It
+  is 2000 now (device package 0.6.37).
+- **IPv6 into the calls' link.** The IMS bearer announces a default route that
+  leads nowhere for pages. `qmapmux*` links take none any more
+  (`sysctl/60-apollo-linkdown.conf`).
+
+With Wi-Fi off, Firefox then loaded a page in 3 seconds. The signal icon also
+showed data as off: ModemManager can stay at "registered" with data up, so
+`omamobile-cell-watch` asks NetworkManager (shell 0.2.222).
+
+Until Settings has a page for it, `sudo nmcli device wifi show-password` shows the
+name, the password and a QR code.
 
 Two faults, both fixed in device package 0.6.15:
 

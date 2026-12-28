@@ -30,9 +30,10 @@ search() {
 roots=() boots=()
 for f; do case $f in *.img.zst*) roots+=("$f") ;; *) boots+=("$f") ;; esac; done
 if ((${#roots[@]})); then
-  cat -- "${roots[@]}" | zstd -dcq --long=31 | tee >(dd of="$work/root" bs=4M conv=sparse iflag=fullblock status=none) \
+  cat -- "${roots[@]}" | zstd -dcq --long=31 | tee >(dd of="$work/root" bs=4M conv=sparse iflag=fullblock status=none && echo ok > "$work/written.new" || echo no > "$work/written.new"; mv "$work/written.new" "$work/written") \
     | search "root image" "One app per screen, as on Android"
-  wait
+  until [[ -e $work/written ]]; do sleep 0.1; done # nobody waits for the dd
+  [[ $(<"$work/written") == ok ]] || { echo "check-release: could not write $work/root" >&2; exit 2; }
   debugfs -R "stat /etc/shadow" "$work/root" 2>/dev/null | grep -q Inode || { echo "check-release: not a root image" >&2; exit 2; }
   list() { debugfs -R "ls -p $1" "$work/root" 2>/dev/null | awk -F/ '$6 != "" && $6 != "." && $6 != ".." { print $6 }'; }
   for d in /root/.ssh /etc/NetworkManager/system-connections /etc/wireguard /etc/pacman.d/gnupg/private-keys-v1.d /var/lib/iwd /var/lib/bluetooth; do

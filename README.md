@@ -25,7 +25,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | USB networking | ✅ Works | SSH over the cable to a computer | |
 | Wi-Fi | ✅ Works | About 100 MB/s each way; power saving on, with the chip on the board's own sleep clock ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
 | Wi-Fi hotspot | ✅ Works | With the Wi-Fi firmware from the phone's own partition; not yet with mobile data behind it ([notes](device/apollo/NOTES.md#wi-fi-hotspot-2026-12-26)) | |
-| Bluetooth | 🟡 Partly | Real headphones connect and play. Missing: sound moving to them by itself when they connect (the speakers kept it, as a saved choice), a switch for the output, and a call on a real headset. Low Energy, aptX HD and the headset calls' LC3-SWB, mSBC and CVSD were measured against a computer ([notes](device/apollo/NOTES.md#bluetooth-on-the-phone-2026-12-25)) | |
+| Bluetooth | 🟡 Partly | Real headphones connect and play, also Firefox's sound. Missing: sound moving to them by itself when they connect (the speakers kept it, as a saved choice), a switch for the output, and a call on a real headset. Low Energy, aptX HD and the headset calls' LC3-SWB, mSBC and CVSD were measured against a computer ([notes](device/apollo/NOTES.md#bluetooth-on-the-phone-2026-12-25)) | |
 | Battery | ✅ Works | Level, a charge limit in Settings; set to power off cleanly at 3 % (not reached yet) ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
 | Charging | ✅ Works | About 1 A at 5 V, under the battery's limit and stopping by itself at the charge limit ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
 | Fast charging | ✅ Works | 33 W with a USB-PD PPS charger (10 V, 3 A or more), through the charge pump: about 27 W from the charger and 5 A into the battery, and from 42 % to 67 % in 13 minutes. Held at the battery's limit of 4.45 V, and easing off from 40 °C; off until switched on ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | `apollo-fastcharge enable` |
@@ -60,7 +60,8 @@ In this order, as far as it is planned:
   alarms, with the volume keys following what plays; later one for each app, as
   MIUI has. Now one volume serves everything but calls.
 - **Choosing where sound plays**: headphones on Bluetooth or USB take over when
-  they connect, and a switch for the output.
+  they connect, and a switch for the output, and one for the microphone. A headset's
+  microphone is never taken by itself, as that drops its sound to call quality.
 - **Both SIMs at once**: first choosing the SIM in Settings, then calls and
   texts on either, with the SIM for each picked in Settings too.
 - **The deepest sleep.** Tried next: a boot without `clk_ignore_unused`, which
@@ -79,6 +80,8 @@ In this order, as far as it is planned:
   it. WhatsApp opens that way and used 0.3 % of a
   processor core when idle, but it can't be used yet: linking it to an account
   was tried twice, and WhatsApp signed it out within seconds.
+- **Windows wider than the screen.** LibreOffice's Document Recovery is an
+  X11 window 738 points wide on a screen of 450, so its sides are cut off.
 - **Settings in Omarchy's own menus.** What this build adds is in the Settings
   app for now: all in one place, easy to find and to test. Omarchy has a
   settings menu of its own, and the plan is to move it there later.
@@ -99,10 +102,10 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | --- | --- | --- |
 | [`device/apollo/`](device/apollo) | device | Kernel patches, device tree, boot images, notes |
 | [`omamobile-device-apollo`](packages/omamobile-device-apollo) | device | The phone's services and its `apollo-*` switches: modem, sensors, cameras, fingerprint, NFC, fast charging, the partition guard |
-| `fingerprint/`, the apollo bridge | device | The reader in the power key |
+| [`fingerprint/`](fingerprint), the apollo bridge | device | The reader in the power key |
 | [`q6voiced`](packages/q6voiced) | device | Sound in calls |
 | [Omaremote](https://github.com/Imdabossou/Omaremote) | device | The infrared remote app, with its quick settings tile |
-| [SqueekboardSwipe](https://github.com/Imdabossou/SqueekboardSwipe), in place of `squeekboard` | extra | Slide from letter to letter to type a word; Settings, Keyboard turns it off; the right height on a screen scaled by a fraction |
+| [SqueekboardSwipe](https://github.com/Imdabossou/SqueekboardSwipe), in place of [`squeekboard`](packages/squeekboard) | extra | Slide from letter to letter to type a word; Settings, Keyboard turns it off; the right height on a screen scaled by a fraction |
 
 ### Programs with patches
 
@@ -222,7 +225,7 @@ tools/install-phone                  # writes only slot B's boot images and user
 tools/phone-provision --first-install --nv-backup DIR FACTORY.zip   # firmware from your own factory image, NV sums from DIR
 ```
 
-**Back up before you provision.** After the first boot, copy the modem's partitions (`persist`, `modem_a`, `modem_b`, `efs`, `efs_backup`, `modem_userdata`) and `devinfo` off the phone, read-only, into a new directory of your own outside the repository, with a `SHA256SUMS` file. The commands, which check each copy against the phone, are in [REINSTALL-RUNBOOK](device/cheetah/REINSTALL-RUNBOOK.md) section 4a. `tools/phone-provision` doesn't take this backup for you: it holds your IMEI, so you keep it, and never commit, post or attach it. `--nv-backup DIR` puts its six NV checksums on the phone (the modem starts only from copies of its partitions that still match them); the modem's board id is read from the phone's own bootconfig and written on the phone, never printed. A reinstall of your own takes the same steps; only the runbook's reinstall from Phase 0's `phone-config.tar` (a backup of the hand-installed system) restores from that tar instead.
+**Back up before you provision.** After the first boot, copy the modem's partitions (`persist`, `modem_a`, `modem_b`, `efs`, `efs_backup`, `modem_userdata`) and `devinfo` off the phone, read-only, into a new directory of your own outside the repository, with a `SHA256SUMS` file. The commands, which check each copy against the phone, are in [REINSTALL-RUNBOOK](device/cheetah/REINSTALL-RUNBOOK.md) section 4a. [`tools/phone-provision`](tools/phone-provision) doesn't take this backup for you: it holds your IMEI, so you keep it, and never commit, post or attach it. `--nv-backup DIR` puts its six NV checksums on the phone (the modem starts only from copies of its partitions that still match them); the modem's board id is read from the phone's own bootconfig and written on the phone, never printed. A reinstall of your own takes the same steps; only the runbook's reinstall from Phase 0's `phone-config.tar` (a backup of the hand-installed system) restores from that tar instead.
 
 The kernel and boot images come from `bin/omamobile kernel`, `modules`, `initramfs` and `images` (CONTRIBUTING.md §4). Step by step, with what to expect at each point: [device/cheetah/REINSTALL-RUNBOOK.md](device/cheetah/REINSTALL-RUNBOOK.md).
 
@@ -230,29 +233,29 @@ The kernel and boot images come from `bin/omamobile kernel`, `modules`, `initram
 
 | Path | What it is |
 | --- | --- |
-| `bin/omamobile` | Build and flash tooling: `capture`, `kernel`, `modules`, `initramfs`, `images`, `flash`, `push`, `kexec`, `fastboot` |
-| `tools/build-packages`, `tools/build-rootfs`, `tools/install-phone`, `tools/phone-provision`, `tools/make-bundle` | The installer: aarch64 packages and the root image built on the laptop, the narrow fastboot installer, per-phone provisioning, release bundles (`rootfs/` holds the image's package lists; `tests/` their tests) |
-| `tools/` | Staged bring-up and capture tools, on-phone probes, firmware extraction from the user's factory image, package and repository helpers |
-| `packages/` | pacman packages: `omamobile-shell` (the phone profile for Omarchy's shell), `omamobile-apps` (the mobile apps desktop Omarchy lacks: Camera, Maps, NFC), `omacam` (the camera app, built from its own repository), `omamobile-device-cheetah` (Pixel 7 Pro support), `omamobile-device-felix` (Pixel Fold), `omamobile-sensors` (sensors and auto-rotate through the AoC), `omamobile-gnss` (location on demand), `omamobile-mirror` (the phone's screen and input on a computer over USB, VNC), `omamobile-remote` and a click-patched `wlrctl` (use the phone over ssh from a script or an agent; opt-in, [docs/REMOTE-TESTING.md](docs/REMOTE-TESTING.md)), `omamobile-audio` (PipeWire and speaker protection), `omamobile-speaker-tuning` (stock's speaker tuning, off by default), `omamobile-fingerprint` with a patched `libfprint`, `omamobile-modem` (the modem's vendor chroot profile), `omamobile-modem-sit` (the SIT client daemon; talks to the modem, registration untested), `omamobile-mmd` (ModemManager's D-Bus API in front of it, for GNOME Calls, Chatty and NetworkManager), `neard`, `omamobile-keyring` (the `[omamobile]` repository's signing key), patched `mesa` and `hyprland`. `tools/phone-install-package` builds one on the phone and installs it |
-| `patches/omarchy/` | Changes to Omarchy for touch devices, to send upstream (`bridge-*` stopgaps are retained only in the legacy 4.0.6 family); a link to the 4.5 family in `packages/omamobile-omarchy/patches/`. The installed Omarchy version selects the family: phones run 4.5 and `patches/`, where fixes go, and one still on 4.0.6 uses `legacy-4.0.6/` until its next update; the pacman hook re-applies the selected family after upgrades |
-| `bin/lineage-ref` | Builds LineageOS for the phone. Used as a rooted reference Android (M0) and, later, for Waydroid images |
-| `kernel/configs/` | Our kernel config fragment, merged on top of arm64 `defconfig` |
-| `device/cheetah/` | Pixel 7 Pro bring-up notes, one plan per subsystem, overlays, the initramfs and the device descriptor (`device.conf`) |
+| [`bin/omamobile`](bin/omamobile) | Build and flash tooling: `capture`, `kernel`, `modules`, `initramfs`, `images`, `flash`, `push`, `kexec`, `fastboot` |
+| [`tools/build-packages`](tools/build-packages), [`tools/build-rootfs`](tools/build-rootfs), [`tools/install-phone`](tools/install-phone), [`tools/phone-provision`](tools/phone-provision), [`tools/make-bundle`](tools/make-bundle) | The installer: aarch64 packages and the root image built on the laptop, the narrow fastboot installer, per-phone provisioning, release bundles ([`rootfs/`](rootfs) holds the image's package lists; [`tests/`](tests) their tests) |
+| [`tools/`](tools) | Staged bring-up and capture tools, on-phone probes, firmware extraction from the user's factory image, package and repository helpers |
+| [`packages/`](packages) | pacman packages: `omamobile-shell` (the phone profile for Omarchy's shell), `omamobile-apps` (the mobile apps desktop Omarchy lacks: Camera, Maps, NFC), `omacam` (the camera app, built from its own repository), `omamobile-device-cheetah` (Pixel 7 Pro support), `omamobile-device-felix` (Pixel Fold), `omamobile-sensors` (sensors and auto-rotate through the AoC), `omamobile-gnss` (location on demand), `omamobile-mirror` (the phone's screen and input on a computer over USB, VNC), `omamobile-remote` and a click-patched `wlrctl` (use the phone over ssh from a script or an agent; opt-in, [docs/REMOTE-TESTING.md](docs/REMOTE-TESTING.md)), `omamobile-audio` (PipeWire and speaker protection), `omamobile-speaker-tuning` (stock's speaker tuning, off by default), `omamobile-fingerprint` with a patched `libfprint`, `omamobile-modem` (the modem's vendor chroot profile), `omamobile-modem-sit` (the SIT client daemon; talks to the modem, registration untested), `omamobile-mmd` (ModemManager's D-Bus API in front of it, for GNOME Calls, Chatty and NetworkManager), `neard`, `omamobile-keyring` (the `[omamobile]` repository's signing key), patched `mesa` and `hyprland`. [`tools/phone-install-package`](tools/phone-install-package) builds one on the phone and installs it |
+| [`patches/omarchy/`](patches/omarchy) | Changes to Omarchy for touch devices, to send upstream (`bridge-*` stopgaps are retained only in the legacy 4.0.6 family); a link to the 4.5 family in [`packages/omamobile-omarchy/patches/`](packages/omamobile-omarchy/patches). The installed Omarchy version selects the family: phones run 4.5 and [`patches/`](patches), where fixes go, and one still on 4.0.6 uses `legacy-4.0.6/` until its next update; the pacman hook re-applies the selected family after upgrades |
+| [`bin/lineage-ref`](bin/lineage-ref) | Builds LineageOS for the phone. Used as a rooted reference Android (M0) and, later, for Waydroid images |
+| [`kernel/configs/`](kernel/configs) | Our kernel config fragment, merged on top of arm64 `defconfig` |
+| [`device/cheetah/`](device/cheetah) | Pixel 7 Pro bring-up notes, one plan per subsystem, overlays, the initramfs and the device descriptor (`device.conf`) |
 | `device/<codename>/` | The other devices' descriptors, notes and bring-up plans (`felix`, `oriole`, `flame`, `husky`, `tegu`) |
-| `omamobile.conf` | Shared settings (source dir, jobs, container image). Override in `omamobile.local.conf` |
-| `docker/` | Ubuntu 24.04 build environment |
-| `docs/DEVICES.md` | Supported-devices matrix |
-| `docs/ROADMAP.md` | Where things stand and the plan to a working phone |
-| `docs/POWER-BASELINES.md` | Battery baselines and full discharges, one row per device and run |
-| `docs/DEMO.md` | Fictional demo data, screenshots and screen recordings for the website and videos (`tools/phone-demo`) |
-| `docs/RELEASES.md` | How builds and releases work for several devices: device descriptors, the kernel package, release bundles |
+| [`omamobile.conf`](omamobile.conf) | Shared settings (source dir, jobs, container image). Override in `omamobile.local.conf` |
+| [`docker/`](docker) | Ubuntu 24.04 build environment |
+| [`docs/DEVICES.md`](docs/DEVICES.md) | Supported-devices matrix |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | Where things stand and the plan to a working phone |
+| [`docs/POWER-BASELINES.md`](docs/POWER-BASELINES.md) | Battery baselines and full discharges, one row per device and run |
+| [`docs/DEMO.md`](docs/DEMO.md) | Fictional demo data, screenshots and screen recordings for the website and videos ([`tools/phone-demo`](tools/phone-demo)) |
+| [`docs/RELEASES.md`](docs/RELEASES.md) | How builds and releases work for several devices: device descriptors, the kernel package, release bundles |
 
 Large trees live outside the repo: the Android-side sources, images and captures under `~/android/`, and the kernel under `~/omamobile-kernel/` (`~/android/mainline` on setups from before 2026-10-29; the tools find either):
 
 | Path | Contents |
 | --- | --- |
 | `~/android/omamobile` | LineageOS 24.0 source. Includes Google's GPL Pixel 7 kernel at `out-kernel/google/gs-6.1` |
-| `~/omamobile-kernel/linux` | Our kernel repo: branch `omamobile` on mainline v7.3-rc6 (remote `upstream` is Linus's tree), one commit per subsystem so patches can go upstream. Published to [omamobile/linux-omamobile](https://github.com/omamobile/linux-omamobile) on a squashed upstream base; pull requests and the maintainer's fast-forwards (`tools/publish-kernel`) move it forward, and releases are tags on it |
+| `~/omamobile-kernel/linux` | Our kernel repo: branch `omamobile` on mainline v7.3-rc6 (remote `upstream` is Linus's tree), one commit per subsystem so patches can go upstream. Published to [omamobile/linux-omamobile](https://github.com/omamobile/linux-omamobile) on a squashed upstream base; pull requests and the maintainer's fast-forwards ([`tools/publish-kernel`](tools/publish-kernel)) move it forward, and releases are tags on it |
 | `~/omamobile-kernel/pmos-tensor` | postmarketOS Tensor kernel, for reference |
 | `~/android/reference` | Captures from the phone. Contains serial numbers and partition backups: never commit |
 | `~/android/factory` | Verified stock factory images, used to restore the phone |
@@ -260,7 +263,7 @@ Large trees live outside the repo: the Android-side sources, images and captures
 ## Ground rules
 
 - We only ever flash the boot images and userdata. Never `bootloader`, `radio`, `devinfo`, `persist` or calibration partitions.
-- **Licensing:** this repository is MIT ([LICENSE](LICENSE)) except where a file's SPDX header says otherwise. Kernel patches (and the board dtbo source) are GPL-2.0. The port of Google's Apache-2.0 boot-control code keeps that licence and Google's notice (`packages/omamobile-device-cheetah/src/omamobile-bootctl.c`). Every file we write carries an SPDX header.
+- **Licensing:** this repository is MIT ([LICENSE](LICENSE)) except where a file's SPDX header says otherwise. Kernel patches (and the board dtbo source) are GPL-2.0. The port of Google's Apache-2.0 boot-control code keeps that licence and Google's notice ([`packages/omamobile-device-cheetah/src/omamobile-bootctl.c`](packages/omamobile-device-cheetah/src/omamobile-bootctl.c)). Every file we write carries an SPDX header.
 - Google's proprietary firmware and binaries are never committed: our scripts extract them from the user's own factory image.
 - No code from unlicensed sources. Google's GPL kernel, upstream Linux, postmarketOS and Mesa are fine.
 

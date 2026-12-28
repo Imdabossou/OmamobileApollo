@@ -45,7 +45,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | NFC | ✅ Works | Finds cards: a contactless bank card read through the driver, beside the cameras on the back. No app uses it yet, and it can't pay ([notes](device/apollo/NOTES.md#nfc-on-the-phone-2026-12-27)) | `apollo-nfc enable` |
 | USB host, Type-C | ✅ Works | A USB drive on an adapter gets its power from the phone, opens by itself and reads and writes at 30 to 40 MB/s (the port is USB 2.0). A thick case can keep the plug from seating ([notes](device/apollo/NOTES.md#usb-host-on-the-phone-2026-12-27)) | `apollo-usbc enable` |
 | IR blaster | ✅ Works | A TV switched on and off and its menu opened and closed from the Remote app ([Omaremote](https://github.com/Imdabossou/Omaremote)) | |
-| Sleep | 🟡 Partly | Sleeps and wakes, also with the modem on and data back after it. The chip's deepest states are still never reached, the modem is away for some seconds after waking, and the battery's use asleep isn't measured. A call wakes it ([notes](device/apollo/NOTES.md#what-kept-it-out-of-its-deepest-sleep-2026-12-2728)) | `omarchy-toggle omamobile-sleep on` |
+| Sleep | 🟡 Partly | Sleeps and wakes, also with the modem on and data back after it. The deepest sleep is implemented and under testing (a release's `boot-deep-sleep.img`); the chip has not been seen to reach it yet. The modem is away for some seconds after waking, and the battery's use asleep isn't measured. A call wakes it ([notes](device/apollo/NOTES.md#what-kept-it-out-of-its-deepest-sleep-2026-12-2728)) | `omarchy-toggle omamobile-sleep on` |
 | Compute DSP (CDSP) | ❌ Not yet | A processor in the chip for camera and AI work. The secure firmware refuses to start it, and nothing here needs it so far ([notes](device/apollo/NOTES.md#the-compute-dsp-2026-12-28)) | |
 | Clock | ✅ Works | Kept across restarts | |
 | Restart on a hang | ✅ Works | The hardware watchdog, with the crash log kept ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-watchdog enable` |
@@ -59,10 +59,10 @@ In this order, as far as it is planned:
 - **Both SIMs at once**: calls and texts on either, with the SIM for each
   picked in Settings. Built, to be tried with two SIMs; then VoLTE on the second.
 - **A volume for each app**, as MIUI has.
-- **The deepest sleep.** The owner's phone now boots without `clk_ignore_unused`,
-  which leaves the bootloader's clocks on. It sleeps and wakes; whether it gets
-  all the way down is still to be measured off the cable. Release images keep
-  the option until then. Then the CDSP, which may count as awake.
+- **The deepest sleep**: implemented, under testing. It is a boot without
+  `clk_ignore_unused`, which leaves the bootloader's clocks on: a release's
+  `boot-deep-sleep.img`, and on the owner's phone now. It sleeps and wakes;
+  whether it gets all the way down is still to be measured off the cable.
 - **Calls** through a USB headset: built, to be tried in a real call. Emergency
   calls stay untried.
 - **The battery's use** over a night asleep, to be measured.

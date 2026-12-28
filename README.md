@@ -42,7 +42,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Calls and texts | ✅ Works | Calls over VoLTE on the earpiece, with the screen off at the ear. A call rings with the screen off and wakes the phone from sleep. The ringtone, the loudspeaker, the mute button and texts both ways work, and so do calls on a Bluetooth headset. Not tried: a USB headset, and emergency calls ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
 | Dual SIM | 🟡 Partly | Either slot works. Both at once is built and waits for its test with two SIMs in: calls and texts on each, either one with mobile data. No VoLTE on the second yet, so its calls need 2G or 3G ([notes](device/apollo/NOTES.md#two-sims-2026-12-28)) | `apollo-modem enable` |
 | GPS | ✅ Works | In the modem, also without a SIM: outdoors a first position within about a minute, and apps get it ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | the Location tile |
-| NFC | ✅ Works | Finds cards: a contactless bank card read through the driver, beside the cameras on the back. No app uses it yet, and it can't pay ([notes](device/apollo/NOTES.md#nfc-on-the-phone-2026-12-27)) | `apollo-nfc enable` |
+| NFC | ✅ Works | Finds cards: a contactless bank card read through the driver, beside the cameras on the back. The app for tags is [OmaNFC](https://github.com/Imdabossou/OmaNFC), early and not in the image yet. It can't pay ([notes](device/apollo/NOTES.md#nfc-on-the-phone-2026-12-27)) | `apollo-nfc enable` |
 | USB host, Type-C | ✅ Works | A USB drive on an adapter gets its power from the phone, opens by itself and reads and writes at 30 to 40 MB/s (the port is USB 2.0). A thick case can keep the plug from seating ([notes](device/apollo/NOTES.md#usb-host-on-the-phone-2026-12-27)) | `apollo-usbc enable` |
 | IR blaster | ✅ Works | A TV switched on and off and its menu opened and closed from the Remote app ([Omaremote](https://github.com/Imdabossou/Omaremote)) | |
 | Sleep | 🟡 Partly | Sleeps and wakes, also with the modem on and data back after it. The deepest sleep is implemented and under testing (a release's `boot-deep-sleep.img`); the chip has not been seen to reach it yet. The modem is away for some seconds after waking, and the battery's use asleep isn't measured. A call wakes it ([notes](device/apollo/NOTES.md#what-kept-it-out-of-its-deepest-sleep-2026-12-2728)) | `omarchy-toggle omamobile-sleep on` |
@@ -100,6 +100,7 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | [`fingerprint/`](fingerprint), the apollo bridge | device | The reader in the power key |
 | [`q6voiced`](packages/q6voiced) | device | Sound in calls |
 | [Omaremote](https://github.com/Imdabossou/Omaremote) | device | The infrared remote app, with its quick settings tile |
+| [OmaNFC](https://github.com/Imdabossou/OmaNFC) | extra | An app to read, write and check NFC tags. Early: no release yet, and not in the image; build it from its repository |
 | [SqueekboardSwipe](https://github.com/Imdabossou/SqueekboardSwipe), in place of [`squeekboard`](packages/squeekboard) | extra | Slide from letter to letter to type a word; Settings, Keyboard turns it off; the right height on a screen scaled by a fraction |
 
 ### Programs with patches

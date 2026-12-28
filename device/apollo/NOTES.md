@@ -1608,7 +1608,7 @@ both.
 
 ## Wi-Fi hotspot (2026-12-26)
 
-**2026-12-28, over mobile data: fixed, to be tried again with a guest.** A Pixel
+**2026-12-28, over mobile data: works.** At first a Pixel
 joined the hotspot but had no internet, and the phone itself loaded no page with
 Wi-Fi off. Mobile data was up the whole time; the traffic went elsewhere:
 
@@ -1619,7 +1619,8 @@ Wi-Fi off. Mobile data was up the whole time; the traffic went elsewhere:
   leads nowhere for pages. `qmapmux*` links take none any more
   (`sysctl/60-apollo-linkdown.conf`).
 
-With Wi-Fi off, Firefox then loaded a page in 3 seconds. The signal icon also
+With Wi-Fi off, Firefox then loaded a page in 3 seconds, and a Pixel on the
+hotspot got online. The signal icon also
 showed data as off: ModemManager can stay at "registered" with data up, so
 `omamobile-cell-watch` asks NetworkManager (shell 0.2.222).
 

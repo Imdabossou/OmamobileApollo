@@ -7,6 +7,7 @@ src=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 for c in pipewire wireplumber pw-cli pw-cat pw-link pw-metadata; do
   command -v "$c" >/dev/null || { echo "call-guard: no $c" >&2; exit 77; }
 done
+[[ -e /proc/asound/card0 ]] || { echo "call-guard: no sound card" >&2; exit 77; }
 tmp=$(mktemp -d); pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp"/{run,config/wireplumber/wireplumber.conf.d,data/wireplumber/scripts,state,home}; chmod 700 "$tmp/run"
@@ -22,13 +23,17 @@ wireplumber.profiles = { main = {
   support.portal-permissionstore = disabled, support.logind = disabled
 } }
 C
+# The device has the bus, the output doesn't: so it is with a real Bluetooth headset. Any sound card stands for one.
+mkdir -p "$tmp/config/pipewire/pipewire.conf.d"
+echo 'context.objects = [ { factory = spa-device-factory args = { factory.name = api.alsa.pcm.device api.alsa.path = "hw:0" api.alsa.card = 0 device.name = ears device.bus = bluetooth } flags = [ nofail ] } ]' \
+  > "$tmp/config/pipewire/pipewire.conf.d/devices.conf"
 exec 3>&2 2>"$tmp/err"
 fail() { echo "FAIL: $*" >&3; grep -v mod.rt "$tmp/wp.log" | tail -20 >&3; exit 1; }
 pipewire >"$tmp/pw.log" 2>&1 & pids+=($!)
 for _ in {1..50}; do [[ -S $tmp/run/pipewire-0 ]] && break; sleep 0.1; done
 wireplumber >"$tmp/wp.log" 2>&1 & pids+=($!); sleep 1.5
-output() { # NAME PRIORITY [BUS]
-  pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=$1 media.class=Audio/Sink object.linger=true priority.session=$2 ${3:+device.bus=$3} audio.position=[FL FR] }" >/dev/null
+output() { # NAME PRIORITY [DEVICE]
+  pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=$1 media.class=Audio/Sink object.linger=true priority.session=$2 ${3:+device.id=$3} audio.position=[FL FR] }" >/dev/null
   sleep 0.8
 }
 gone() { pw-cli destroy "$(pw-cli ls Node | awk -v n="\"$1\"" '/^\tid/ { sub(",", "", $2); id = $2 } $1 == "node.name" && $3 == n { print id; exit }')" >/dev/null; sleep 0.8; }
@@ -41,6 +46,8 @@ is() { [[ $(where "$1") == "$2" ]] || fail "$3: $1 plays on '$(where "$1")', not
 call=alsa_output.platform-sound.Voice_Call__Earpiece__sink
 phone=alsa_output.platform-sound.HiFi__Speaker__sink
 
+ears=$(pw-cli ls Device | awk '/^\tid/ { sub(",", "", $2); id = $2 } $1 == "device.name" && $3 == "\"ears\"" { print id; exit }')
+[[ -n $ears ]] || { echo "call-guard: no device to be had" >&3; exit 77; }
 output $phone 1000; play song Music; is song $phone "before a call"
 # A call as the phone does it: the speaker goes, the earpiece comes and is made the choice
 gone $phone; output $call 500; choose $call
@@ -48,12 +55,12 @@ is song '' "in a call"
 play ding Notification; is ding '' "a sound that starts in a call"
 kill -0 "${pids[-1]}" || fail "the app was told off for playing in a call"
 # Headphones that connect during it, and go
-output ears 800 bluetooth; is song ears "headphones in a call"; is ding ears "headphones in a call"
+output ears 800 "$ears"; is song ears "headphones in a call"; is ding ears "headphones in a call"
 choose $call; is song ears "the earpiece chosen again"
 gone ears; is song '' "the headphones gone"
 # After the call it plays on
 gone $call; output $phone 1000; is song $phone "after the call"
 # Headphones all along, as with the call that found this
-output ears 800 bluetooth; choose ears; is song ears "headphones"
+output ears 800 "$ears"; choose ears; is song ears "headphones"
 gone $phone; output $call 500; choose $call; is song ears "a call with headphones"
 echo "ok - call guard"

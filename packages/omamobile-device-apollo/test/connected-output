@@ -27,8 +27,8 @@ C
 mkdir -p "$tmp/config/pipewire/pipewire.conf.d"
 {
   echo "context.objects = ["
-  for d in ears adapter; do
-    echo "{ factory = spa-device-factory args = { factory.name = api.alsa.pcm.device api.alsa.path = \"hw:0\" api.alsa.card = 0 device.name = $d } flags = [ nofail ] }"
+  for d in ears:bluetooth adapter:usb card:pci; do
+    echo "{ factory = spa-device-factory args = { factory.name = api.alsa.pcm.device api.alsa.path = \"hw:0\" api.alsa.card = 0 device.name = ${d%:*} device.bus = ${d#*:} } flags = [ nofail ] }"
   done
   echo "]"
 } > "$tmp/config/pipewire/pipewire.conf.d/devices.conf"
@@ -37,8 +37,9 @@ fail() { echo "FAIL: $*" >&3; grep -v mod.rt "$tmp/wp.log" | tail -20 >&3; exit 
 pipewire >"$tmp/pw.log" 2>&1 & pids+=($!)
 for _ in {1..50}; do [[ -S $tmp/run/pipewire-0 ]] && break; sleep 0.1; done
 wireplumber >"$tmp/wp.log" 2>&1 & pids+=($!); sleep 1.5
-output() { # NAME [BUS DEVICE]
-  pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=$1 media.class=Audio/Sink object.linger=true ${2:+device.bus=$2 device.id=$3} audio.position=[FL FR] }" >/dev/null
+# The device has the bus, the output doesn't: so it is with a real Bluetooth headset
+output() { # NAME [DEVICE]
+  pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=$1 media.class=Audio/Sink object.linger=true ${2:+device.id=$2} audio.position=[FL FR] }" >/dev/null
   sleep 0.6
 }
 id() { # TYPE PROPERTY VALUE
@@ -51,8 +52,8 @@ is() { [[ $(chosen) == "$1" ]] || fail "$2: the output is '$(chosen)', not $1"; 
 
 output phone; choose phone; is phone "at first"
 ears=$(id :Device device.name ears); [[ -n $ears ]] || { echo "connected-output: no device to be had" >&3; exit 77; }
-output ears.a2dp bluetooth "$ears"; is ears.a2dp "headphones connect"
-choose phone; output ears.call bluetooth "$ears"; is phone "another codec of the same headphones"
-adapter=$(id :Device device.name adapter); output adapter.sink usb "$adapter"; is adapter.sink "a USB adapter connects"
-choose phone; output other pci "$adapter"; is phone "an output of another kind"
+output ears.a2dp "$ears"; is ears.a2dp "headphones connect"
+choose phone; output ears.call "$ears"; is phone "another codec of the same headphones"
+adapter=$(id :Device device.name adapter); output adapter.sink "$adapter"; is adapter.sink "a USB adapter connects"
+card=$(id :Device device.name card); choose phone; output other "$card"; is phone "an output of another kind"
 echo "ok - connected output"

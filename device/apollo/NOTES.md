@@ -1338,6 +1338,13 @@ own at the start and end of every call. Now it only chooses a call's own, and
 once per connection. Settings > Sound picks another, and the microphone; a
 headset's is never picked by itself, as its sound drops to call quality.
 
+With a real headset it didn't switch (2026-12-28): the script looked for
+`device.bus` on the output, and a Bluetooth output doesn't have it, only its
+device does. The test's pretend headset had it on the output, so it passed. The
+call guard made the same mistake, on the safe side: what an app played in a call
+waited instead of going to the headset. Both ask the device now, and so do the
+tests. A song went to the headset by itself on the phone.
+
 **Mute did nothing.** The button reached `VoiceMMode1 Capture Switch`, which has
 the kernel send the DSP a mute for the call's stream. The DSP reported no error,
 and the other side still heard everything. Why isn't known. `apollo-call-mute`

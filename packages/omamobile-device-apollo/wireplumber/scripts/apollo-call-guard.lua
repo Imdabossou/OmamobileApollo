@@ -17,7 +17,16 @@ local function of_a_call (props)
   return name:lower ():find ("voice[_%- ]?call") ~= nil
 end
 
-local function elsewhere (om, si)
+-- The bus is the device's: a Bluetooth output doesn't name it
+local function is_connected_output (source, props)
+  local device = props ["device.id"] and source:call ("get-object-manager", "device"):lookup {
+    Constraint { "bound-id", "=", props ["device.id"], type = "gobject" }
+  }
+  local bus = device and device.properties ["device.bus"]
+  return bus == "bluetooth" or bus == "usb"
+end
+
+local function elsewhere (source, om, si)
   local best, best_priority = nil, -1
   for target in om:iterate {
     type = "SiLinkable",
@@ -26,9 +35,9 @@ local function elsewhere (om, si)
     Constraint { "media.type", "=", "Audio" },
   } do
     local node = target:get_associated_proxy ("node")
-    local bus = node and node.properties ["device.bus"] or ""
     local priority = tonumber (target.properties ["priority.session"]) or 0
-    if (bus == "bluetooth" or bus == "usb") and not of_a_call (node.properties)
+    if node and not of_a_call (node.properties)
+        and is_connected_output (source, node.properties)
         and lutils.canLink (si.properties, target)
         and lutils.haveAvailableRoutes (target.properties)
         and priority > best_priority then
@@ -51,14 +60,14 @@ SimpleEventHook {
     },
   },
   execute = function (event)
-    local _, om, si, si_props, si_flags, target =
+    local source, om, si, si_props, si_flags, target =
         lutils:unwrap_select_target_event (event)
     local node = target and target:get_associated_proxy ("node")
     if not node or si_props ["item.node.direction"] ~= "output"
         or not of_a_call (node.properties) then
       return
     end
-    local other = elsewhere (om, si)
+    local other = elsewhere (source, om, si)
     log:info (si, string.format ("%s kept off %s: %s",
         tostring (si_props ["node.name"]), tostring (node.properties ["node.name"]),
         other and "plays elsewhere" or "waits"))

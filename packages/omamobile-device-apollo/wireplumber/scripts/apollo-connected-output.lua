@@ -16,13 +16,13 @@ SimpleEventHook {
     EventInterest {
       Constraint { "event.type", "=", "node-added" },
       Constraint { "media.class", "=", "Audio/Sink" },
-      Constraint { "device.bus", "c", "bluetooth", "usb" },
+      Constraint { "device.id", "+" },
     },
   },
   execute = function (event)
     local props = event:get_subject ().properties
     local name = props ["node.name"]
-    if not name or not props ["device.id"] then
+    if not name then
       return
     end
 
@@ -32,7 +32,12 @@ SimpleEventHook {
     local device = source:call ("get-object-manager", "device"):lookup {
       Constraint { "bound-id", "=", props ["device.id"], type = "gobject" }
     }
-    local serial = device and device.properties ["object.serial"]
+    -- The bus is the device's: a Bluetooth output doesn't name it
+    local bus = device and device.properties ["device.bus"]
+    if bus ~= "bluetooth" and bus ~= "usb" then
+      return
+    end
+    local serial = device.properties ["object.serial"]
     if not serial or seen [serial] then
       return
     end

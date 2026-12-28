@@ -20,7 +20,6 @@ wireplumber.profiles = { main = {
   monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled, monitor.bluez-midi = disabled
   monitor.v4l2 = disabled, monitor.libcamera = disabled, support.dbus = disabled, support.reserve-device = disabled
   support.portal-permissionstore = disabled, support.logind = disabled
-  custom.omamobile-volumes = required
 } }
 C
 exec 3>&2 2>"$tmp/err" # the tools miss a session bus, at length
@@ -93,7 +92,13 @@ output phone.Voice_Call 3000; sleep 0.6; wpctl set-volume "$(node phone.Voice_Ca
 sound event a; sleep 0.8; is phone.Voice_Call 0.55 "in a call"; stop $last
 # Without the script Settings has media only.
 kill "$wp"; wait "$wp" 2>/dev/null || true; rm "$tmp"/config/wireplumber/wireplumber.conf.d/50-omamobile-volumes.conf
-sed -i '/omamobile-volumes/d' "$tmp"/config/wireplumber/wireplumber.conf.d/90-test.conf; wp
+wp
 for _ in {1..50}; do [[ $(volume get) == *media* ]] && break; sleep 0.1; done
 [[ $(volume get) =~ ^\{\"available\":true,\"media\":[0-9]+\}$ ]] || fail "without the script: $(volume get)"
+# A script that is broken takes no other sound with it.
+cp "$src"/vendor/wireplumber/50-omamobile-volumes.conf "$tmp/config/wireplumber/wireplumber.conf.d/"
+echo 'this is not Lua' > "$tmp/data/wireplumber/scripts/omamobile-volumes.lua"
+kill "$wp"; wait "$wp" 2>/dev/null || true; wp; sleep 2
+kill -0 "$wp" 2>/dev/null || fail "a broken script stopped WirePlumber"
+sound Music song; sleep 1; pw-link -l 2>/dev/null | grep -q song || fail "nothing plays without the script"; stop $last
 echo "ok - volumes"

@@ -1,0 +1,58 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# wireplumber/scripts/apollo-connected-output.lua in a WirePlumber and PipeWire of its own, with outputs that exist only
+# there: nothing is heard. Exits 77 without them, or without a sound card to stand for the headphones.
+set -euo pipefail
+src=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+for c in pipewire wireplumber pw-cli pw-metadata pw-dump; do
+  command -v "$c" >/dev/null || { echo "connected-output: no $c" >&2; exit 77; }
+done
+[[ -e /proc/asound/card0 ]] || { echo "connected-output: no sound card" >&2; exit 77; }
+tmp=$(mktemp -d); pids=()
+trap 'kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf -- "$tmp"' EXIT
+mkdir -p "$tmp"/{run,config/wireplumber/wireplumber.conf.d,data/wireplumber/scripts,state,home}; chmod 700 "$tmp/run"
+export XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" XDG_STATE_HOME="$tmp/state" HOME="$tmp/home"
+export DBUS_SESSION_BUS_ADDRESS=disabled: LC_ALL=C PIPEWIRE_DEBUG=0 WIREPLUMBER_DEBUG=2
+unset PIPEWIRE_REMOTE PIPEWIRE_RUNTIME_DIR
+cp "$src"/wireplumber/52-apollo-connected-output.conf "$tmp/config/wireplumber/wireplumber.conf.d/"
+cp "$src"/wireplumber/scripts/apollo-connected-output.lua "$tmp/data/wireplumber/scripts/"
+cat > "$tmp/config/wireplumber/wireplumber.conf.d/90-test.conf" <<'C'
+wireplumber.profiles = { main = {
+  monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled, monitor.bluez-midi = disabled
+  monitor.v4l2 = disabled, monitor.libcamera = disabled, support.dbus = disabled, support.reserve-device = disabled
+  support.portal-permissionstore = disabled, support.logind = disabled
+} }
+C
+# Any device will do: these only list a sound card
+mkdir -p "$tmp/config/pipewire/pipewire.conf.d"
+{
+  echo "context.objects = ["
+  for d in ears adapter; do
+    echo "{ factory = spa-device-factory args = { factory.name = api.alsa.pcm.device api.alsa.path = \"hw:0\" api.alsa.card = 0 device.name = $d } flags = [ nofail ] }"
+  done
+  echo "]"
+} > "$tmp/config/pipewire/pipewire.conf.d/devices.conf"
+exec 3>&2 2>"$tmp/err"
+fail() { echo "FAIL: $*" >&3; grep -v mod.rt "$tmp/wp.log" | tail -20 >&3; exit 1; }
+pipewire >"$tmp/pw.log" 2>&1 & pids+=($!)
+for _ in {1..50}; do [[ -S $tmp/run/pipewire-0 ]] && break; sleep 0.1; done
+wireplumber >"$tmp/wp.log" 2>&1 & pids+=($!); sleep 1.5
+output() { # NAME [BUS DEVICE]
+  pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=$1 media.class=Audio/Sink object.linger=true ${2:+device.bus=$2 device.id=$3} audio.position=[FL FR] }" >/dev/null
+  sleep 0.6
+}
+id() { # TYPE PROPERTY VALUE
+  pw-dump | python3 -I -c 'import json, sys
+print(next((o["id"] for o in json.load(sys.stdin) if o["type"].endswith(sys.argv[1]) and str(((o.get("info") or {}).get("props") or {}).get(sys.argv[2])) == sys.argv[3]), ""))' "$@"
+}
+choose() { pw-metadata 0 default.configured.audio.sink "{\"name\":\"$1\"}" Spa:String:JSON >/dev/null; sleep 0.3; }
+chosen() { pw-metadata 0 default.configured.audio.sink | sed -n "s/.*value:'[^']*\"name\": *\"\([^\"]*\)\".*/\1/p" | tail -1; }
+is() { [[ $(chosen) == "$1" ]] || fail "$2: the output is '$(chosen)', not $1"; }
+
+output phone; choose phone; is phone "at first"
+ears=$(id :Device device.name ears); [[ -n $ears ]] || { echo "connected-output: no device to be had" >&3; exit 77; }
+output ears.a2dp bluetooth "$ears"; is ears.a2dp "headphones connect"
+choose phone; output ears.call bluetooth "$ears"; is phone "another codec of the same headphones"
+adapter=$(id :Device device.name adapter); output adapter.sink usb "$adapter"; is adapter.sink "a USB adapter connects"
+choose phone; output other pci "$adapter"; is phone "an output of another kind"
+echo "ok - connected output"

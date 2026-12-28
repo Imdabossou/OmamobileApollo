@@ -163,6 +163,8 @@ grep -q 'wireplumber.conf.d.*wireplumber/\*.conf' PKGBUILD
 grep -q 'wireplumber/scripts.*wireplumber/scripts/\*.lua' PKGBUILD
 # headphones take over: the script the config names is there, and parses
 [[ -f wireplumber/scripts/$(sed -nE 's/.*name = ([a-z-]+\.lua).*/\1/p' wireplumber/52-apollo-connected-output.conf) ]]
+# 77: no PipeWire, WirePlumber or sound card here
+test/connected-output || [[ $? == 77 ]]
 if command -v luac >/dev/null; then luac -p wireplumber/scripts/*.lua; fi
 # the cameras: one main, one ultra-wide, one macro, one front, and room for their buffers
 python3 - <<'P'

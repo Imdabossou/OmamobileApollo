@@ -1555,6 +1555,11 @@ which would distort, so a ringtone set louder than media is as loud as media
 then. A call has an output, and so a volume, of its own. Nothing changes until
 one is set. Tested with outputs that exist only in PipeWire; not yet by ear.
 
+WirePlumber loads a component marked "optional" in a profile only when another
+asks for it: this script didn't start on the phone, and nor had
+`apollo-connected-output.lua` before it. "required" would leave no sound at all
+if the script failed, so a virtual component is required, and only wants it.
+
 ## Starting apps (2026-12-28)
 
 Firefox measured in an invisible compositor (cage, headless) without network,

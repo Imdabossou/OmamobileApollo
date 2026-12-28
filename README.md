@@ -10,13 +10,13 @@ run on a real Mi 10T Pro since 24 December 2026.
 
 ## Where it stands
 
-**30 of 33 parts work** on the phone; the others say what is missing. Each row
+**31 of 35 parts work** on the phone; the others say what is missing, and [what is next](#what-is-next) lists the rest. Each row
 links to the notes behind it. Parts with a command in the last column ship
 switched off: run it as root, one per boot, so a fault points at one thing.
 
 | Part | Status | Notes | Switch on |
 | --- | --- | --- | --- |
-| Boot | ✅ Works | Kernel 7.2, a community SM8250 tree with the apollo device tree and 47 patches. The phone has one set of boot partitions, so it replaces Android ([notes](device/apollo/NOTES.md#first-time-on-the-phone)) | |
+| Boot | ✅ Works | Kernel 7.2, a community SM8250 tree with the apollo device tree and 65 patches. The phone has one set of boot partitions, so it replaces Android ([notes](device/apollo/NOTES.md#first-time-on-the-phone)) | |
 | Storage | ✅ Works | UFS, behind the read-only partition guard; the Arch root on `userdata` ([notes](device/apollo/NOTES.md#storage-guard)) | |
 | Display | ✅ Works | 1080x2400 at 144 Hz (or 120, 90, 60, 50, 48 and 30), brightness, the bar laid out around the camera hole ([notes](device/apollo/NOTES.md#screen-scale)) | |
 | GPU | ✅ Works | Adreno 650, with Arch Linux ARM's Mesa | |
@@ -34,21 +34,43 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Speakers, microphones | ✅ Works | Both speakers with the phone's own calibration, and the microphones, through PipeWire | |
 | Sensors | ✅ Works | Through the sensor DSP; auto-rotate ([notes](device/apollo/NOTES.md#sleep-on-the-phone-2026-12-24)) | `apollo-sensors enable` |
 | Automatic brightness | ✅ Works | Off until switched on in Settings, Display. It reads the light sensors on the front and the back and learns from the slider ([notes](device/apollo/NOTES.md#automatic-brightness-2026-12-25)) | |
-| Proximity in calls | 🟡 Partly | There is no chip: ultrasound in the audio DSP. The sensor reports on the phone; not yet tried at the ear in a call ([notes](device/apollo/NOTES.md#proximity-ultrasound-in-the-adsp)) | `apollo-proximity enable` |
+| Proximity in calls | ✅ Works | There is no chip: ultrasound in the audio DSP. The screen goes off at the ear in a call ([notes](device/apollo/NOTES.md#proximity-ultrasound-in-the-adsp)) | `apollo-proximity enable` |
 | Fingerprint | ✅ Works | The reader in the power key, with Xiaomi's own software in a small chroot; unlocks the lock screen. Saving a print writes to the storage chip's protected area for good, so it asks first ([notes](device/apollo/NOTES.md#fingerprint-fpc-in-the-power-key-matched-in-the-secure-world)) | `apollo-fingerprint enable` |
 | Cameras | ✅ Works | Wide (autofocus), ultrawide, macro and front, processed on the GPU with colour from the stock tuning. The wide takes 27 MP photos, or 108 MP with a button; the lamp lights photos in the dark, and the chip encodes the video, 1080p at up to 60 fps or 4K at 30. They are below stock's ([notes](device/apollo/NOTES.md#cameras-four-sensors-through-camss)) | `apollo-camera enable` |
 | Video codec | ✅ Works | H.264, HEVC, VP8 and VP9 decoding, H.264 and HEVC encoding; 4K60 HEVC plays, and so does HDR (fitted to the screen's normal range). Firefox plays H.264 on the chip and asks sites for it ([notes](device/apollo/NOTES.md#the-video-codec-2026-12-25)) | |
 | Mobile data | ✅ Works | LTE on Three UK, set up from the SIM ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
-| Calls and texts | 🟡 Partly | Calls over VoLTE on the earpiece, with the screen off at the ear. Being finished: the loudspeaker, texts, and a call while the phone sleeps ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
+| Calls and texts | 🟡 Partly | Calls over VoLTE on the earpiece, with the screen off at the ear. A call rings with the screen off. Being finished: the loudspeaker, texts, and a call while the phone sleeps ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
+| Dual SIM | 🟡 Partly | The modem works with a SIM in either slot, one at a time. Both at once, as on Android, needs work: ModemManager runs one SIM ([notes](device/apollo/NOTES.md#two-sims-2026-12-28)) | `apollo-modem enable` |
 | GPS | ✅ Works | In the modem, also without a SIM: outdoors a first position within about a minute, and apps get it ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | the Location tile |
 | NFC | ✅ Works | Finds cards: a contactless bank card read through the driver, beside the cameras on the back. No app uses it yet, and it can't pay ([notes](device/apollo/NOTES.md#nfc-on-the-phone-2026-12-27)) | `apollo-nfc enable` |
 | USB host, Type-C | ✅ Works | A USB drive on an adapter gets its power from the phone, opens by itself and reads and writes at 30 to 40 MB/s (the port is USB 2.0). A thick case can keep the plug from seating ([notes](device/apollo/NOTES.md#usb-host-on-the-phone-2026-12-27)) | `apollo-usbc enable` |
 | IR blaster | ✅ Works | A TV switched on and off and its menu opened and closed from the Remote app ([Omaremote](https://github.com/Imdabossou/Omaremote)) | |
 | Sleep | 🟡 Partly | Sleeps and wakes, also with the modem on and data back after it. The chip's deepest states are still never reached, the modem is away for some seconds after waking, the battery's use asleep isn't measured, and a call waking it isn't tested ([notes](device/apollo/NOTES.md#what-kept-it-out-of-its-deepest-sleep-2026-12-2728)) | `omarchy-toggle omamobile-sleep on` |
+| Compute DSP (CDSP) | ❌ Not yet | A processor in the chip for camera and AI work. The secure firmware refuses to start it, and nothing here needs it so far ([notes](device/apollo/NOTES.md#the-compute-dsp-2026-12-28)) | |
 | Clock | ✅ Works | Kept across restarts | |
 | Restart on a hang | ✅ Works | The hardware watchdog, with the crash log kept ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-watchdog enable` |
 | Camera stabiliser | ✅ Works | Held in one hand, the picture moves about a third as much from frame to frame with it on (0.21 against 0.71 pixels of 640; [notes](device/apollo/NOTES.md#the-wide-cameras-stabiliser-2026-12-25)) | |
 | Notification light | ✅ Works | Pulses for what arrived while the screen was off ([notes](device/apollo/NOTES.md#the-notification-light-2026-12-25)) | |
+
+## What is next
+
+In this order, as far as it is planned:
+
+- **Volumes of their own** for media, calls, ringtone and notifications, and
+  alarms, with the volume keys following what plays; later one for each app, as
+  MIUI has. Now one volume serves everything but calls.
+- **Both SIMs at once**: first choosing the SIM in Settings, then calls and
+  texts on either.
+- **The deepest sleep.** Tried next: a boot without `clk_ignore_unused`, which
+  leaves the bootloader's clocks on. Then the CDSP, which may count as awake.
+- **Calls**: the loudspeaker, texts, a call waking the phone from sleep, and a
+  headset. Emergency calls stay untried.
+- **The battery's use** over a night asleep, to be measured.
+- **Better photos.** Stock's come from Xiaomi's closed software, some of it on
+  the CDSP. Starting the CDSP alone changes no photo, but our camera could then
+  use it, for example to join several frames in the dark. The GPU can do that
+  too, so it need not wait.
+- **Android apps** without the battery use of Waydroid.
 
 ## Device support, and what is extra
 

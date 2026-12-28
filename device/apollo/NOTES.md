@@ -1174,6 +1174,33 @@ and all of them were found on the phone. The patches run on it since
 - Left for after the first measurement: the regulators stay in high-power mode
   in sleep.
 
+## The compute DSP (2026-12-28)
+
+The Snapdragon 865 has a fourth Hexagon DSP, the CDSP, for number work: on
+Android the camera's and other AI models run there. It has never run here. Its
+node is disabled in the device tree, and with it enabled TrustZone refuses
+`auth_and_reset` with -22 (invalid argument), at boot and later. The firmware is
+the phone's own and complete, the memory region matches, and TrustZone starts
+the ADSP and SLPI the same way, so the request probably differs from Android's.
+Next: compare it with the downstream kernel's (order, clocks, votes, regions).
+
+What it would bring: maybe the deepest sleep, if it counts as awake now. No
+better photos by itself: Xiaomi's camera software is closed, so ours would have
+to be written for it, through FastRPC. The GPU, which processes the pictures
+now, can also join several frames.
+
+## Two SIMs (2026-12-28)
+
+The phone has two slots. The modem has run with the Three UK SIM in the first;
+the owner reports that the second works too. Both at once isn't there yet:
+ModemManager 1.24 lists the slots and runs one SIM (multi-SIM, single standby).
+Android has both on standby on this phone, so the modem can. Steps:
+
+1. Choose the slot in Settings (`Modem.SetPrimarySimSlot`).
+2. Both on standby: a provisioning session for each SIM, and QMI clients bound
+   to each subscription for registration, texts and calls; IMS (VoLTE) and data
+   per SIM; Phone and Messages that say which one. Needs a second SIM to test.
+
 ## Camera start-up and the way up (2026-12-24)
 
 - No cameras at some boots ("waiting for cameras"): the camera I2C controller

@@ -61,7 +61,8 @@ A fifth page, Vibration, sets how strong the motor plays, from off to 100 % (`ba
 cap `max-haptic-strength`), and plays a tick at the new strength. Its row shows only where feedbackd has that key and
 the phone has a vibration motor. How finely the steps feel is up to the motor's kernel driver.
 
-A sixth page, Sound, is an equalizer for everything the phone plays: seven levels and eleven presets, those of the
+A sixth page, Sound, chooses where sound plays and which microphone records (`backends/audio.sh`, PipeWire's defaults), and
+is an equalizer for everything the phone plays: seven levels and eleven presets, those of the
 equalizer in Xiaomi's MIUI, along the curve its screen draws (MIUI makes the sound itself in a closed module, so it can
 differ a little). `backends/equalizer.sh` runs it as a PipeWire filter in front of the output in use, by
 `omamobile-equalizer.service`, and only while a level isn't 0. A phone's own speaker filter

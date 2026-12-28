@@ -3,7 +3,8 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Templates as T
 import "."
-// The equalizer for all sound (backends/equalizer.sh): seven levels, and presets under them where the thumb is. A slider
+// Where sound plays and which microphone records (backends/audio.sh); devices that come and go are followed while the
+// page is up. Then the equalizer for all sound (backends/equalizer.sh): seven levels, and presets under them where the thumb is. A slider
 // applies when it is let go (or moved with the keys) and makes the preset "Custom", which keeps the levels set by hand.
 ColumnLayout {
     id: page
@@ -17,7 +18,33 @@ ColumnLayout {
     property int reqId: -1
     readonly property var bands: [qsTr("Under 75 Hz"), qsTr("75–175 Hz"), qsTr("175–350 Hz"), qsTr("350–900 Hz"), qsTr("900–1750 Hz"), qsTr("1.75–3.5 kHz"), qsTr("Over 3.5 kHz")]
     readonly property var names: ({ flat: qsTr("Default"), rock: qsTr("Rock"), jazz: qsTr("Jazz"), pop: qsTr("Pop"), classical: qsTr("Classical"), hiphop: qsTr("Hip Hop"), blues: qsTr("Blues"), electronic: qsTr("Electronic"), country: qsTr("Country"), dance: qsTr("Dance"), metal: qsTr("Metal"), custom: qsTr("Custom") })
+    property var outputs: []
+    property var inputs: []
+    property string deviceStatus: ""
+    property bool deviceBusy: false
+    property int deviceReq: -1
     signal levelsRead()
+    function applyDevices(r) {
+        deviceBusy = false
+        // only on a change, or the buttons are made anew under a finger
+        if (r.outputs !== undefined && JSON.stringify(r.outputs) !== JSON.stringify(outputs)) outputs = r.outputs
+        if (r.inputs !== undefined && JSON.stringify(r.inputs) !== JSON.stringify(inputs)) inputs = r.inputs
+        if (r.error || !refreshing) deviceStatus = r.error || ""
+        refreshing = false
+    }
+    property bool refreshing: false
+    function refresh() {
+        if (deviceBusy) return
+        deviceBusy = true; refreshing = true
+        deviceReq = actions.run("audio", ["get"])
+    }
+    function use(kind, id) {
+        // a choice goes before a reading under way, whose answer is then dropped
+        if (deviceBusy && !refreshing) return
+        deviceBusy = true; refreshing = false
+        deviceReq = actions.run("audio", ["set", kind, id])
+    }
+    Timer { interval: 3000; repeat: true; running: page.visible && Qt.application.state === Qt.ApplicationActive; onTriggered: page.refresh() }
     function apply(r) {
         busy = false
         if (r.available !== undefined) available = r.available === true
@@ -40,8 +67,42 @@ ColumnLayout {
         for (let i = 0; i < 7; i++) word += String(Math.round((i === band ? v : levels[i]) * 2 + 20)).padStart(2, "0")
         reqId = actions.run("equalizer", ["set", "levels", word])
     }
-    Connections { target: actions; function onFinished(tool, r, id) { if (tool === "equalizer" && id === page.reqId) page.apply(r) } }
-    Component.onCompleted: reqId = actions.run("equalizer", ["get"])
+    Connections { target: actions; function onFinished(tool, r, id) { if (tool === "equalizer" && id === page.reqId) page.apply(r); if (tool === "audio" && id === page.deviceReq) page.applyDevices(r) } }
+    Component.onCompleted: { refresh(); reqId = actions.run("equalizer", ["get"]) }
+    component Devices: ColumnLayout {
+        id: group
+        property string title
+        property string kind
+        property var devices
+        visible: devices.length > 0
+        Layout.fillWidth: true; Layout.bottomMargin: 6; spacing: 10
+        SettingsLabel { text: group.title; font.weight: Font.DemiBold; color: backend.foreground; Layout.fillWidth: true }
+        GridLayout {
+            Layout.fillWidth: true
+            columns: 2; columnSpacing: 8; rowSpacing: 8; uniformCellWidths: true
+            Repeater {
+                model: group.devices
+                SettingsButton {
+                    required property var modelData
+                    objectName: group.kind + "-" + modelData.id
+                    Layout.fillWidth: true
+                    text: modelData.name
+                    highlighted: modelData.on
+                    Accessible.checkable: true; Accessible.checked: highlighted
+                    onClicked: if (!highlighted) page.use(group.kind, modelData.id)
+                }
+            }
+            Item { visible: group.devices.length === 1; Layout.fillWidth: true } // one device: half the width, as with two
+        }
+    }
+    Devices { title: qsTr("Play on"); kind: "output"; devices: page.outputs }
+    Devices { title: qsTr("Microphone"); kind: "input"; devices: page.inputs }
+    SettingsLabel {
+        visible: page.inputs.length > 1
+        text: qsTr("A Bluetooth headset's microphone lowers its sound to call quality while it records.")
+        color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
+    SettingsLabel { visible: page.deviceStatus !== ""; text: page.deviceStatus; color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.fillWidth: true }
     SettingsLabel { visible: page.available; text: qsTr("Equalizer"); font.weight: Font.DemiBold; color: backend.foreground; Layout.fillWidth: true }
     Repeater {
         model: page.available ? page.bands : []

@@ -62,6 +62,16 @@ private slots:
                  "p=flat l=0,0,0,0,0,0,0 e=\n"
                  "case \"$*\" in 'set preset jazz') p=jazz l=0,0,0,-2,-3,0,0 ;; 'set preset rock') e=',\"error\":\"no\"' ;; 'set levels'*) p=custom l=0,0,0,-2,-3,0,4.5 ;; esac\n"
                  "printf '{\"available\":true,\"preset\":\"%s\",\"levels\":[%s],\"custom\":[0,0,0,0,0,0,0],\"presets\":[\"flat\",\"rock\",\"jazz\"]%s}\\n' $p $l \"$e\"\n");
+        // Two outputs: the second takes, a third isn't there
+        QFile au(stubs("on") + "/audio.sh");
+        QVERIFY(au.open(QIODevice::WriteOnly));
+        au.write("printf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/audio-calls\"\n"
+                 "a=true b=false e=\n"
+                 "case \"$*\" in 'set output 99') a=false b=true ;; 'set output 7') e=',\"error\":\"gone\"' ;; esac\n"
+                 "printf '{\"available\":true,\"outputs\":[{\"id\":\"79\",\"name\":\"Speakers\",\"on\":%s},{\"id\":\"99\",\"name\":\"Ears\",\"on\":%s}],\"inputs\":[]%s}\\n' $a $b \"$e\"\n");
+        QFile noAu(stubs("off") + "/audio.sh");
+        QVERIFY(noAu.open(QIODevice::WriteOnly));
+        noAu.write("printf '%s\\n' '{\"available\":false}'\n");
         QFile noEq(stubs("off") + "/equalizer.sh");
         QVERIFY(noEq.open(QIODevice::WriteOnly));
         noEq.write("printf '%s\\n' '{\"available\":false}'\n");
@@ -315,6 +325,35 @@ private slots:
         QFile calls(stubs("on") + "/equalizer-calls");
         QVERIFY(calls.open(QIODevice::ReadOnly));
         QCOMPARE(calls.readAll(), QByteArray("get\nset preset jazz\nset levels 20202016142029\nset preset rock\n"));
+    }
+    void soundPageChoosesTheOutput() {
+        ActionRunner runner;
+        runner.setBackendDir(stubs("on"));
+        Backend backend;
+        backend.setBackendDir(stubs("off"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("actions", &runner);
+        QQmlComponent component(&engine, QUrl("qrc:/SoundPage.qml"));
+        QFile::remove(stubs("on") + "/audio-calls");
+        std::unique_ptr<QObject> page(component.create());
+        QVERIFY2(page, qPrintable(component.errorString()));
+        const auto idle = [&page] { return !page->property("deviceBusy").toBool(); };
+        const auto on = [&page](int i) { return page->property("outputs").toList().at(i).toMap().value("on").toBool(); };
+        const auto use = [&page](const char *id) { return QMetaObject::invokeMethod(page.get(), "use", Q_ARG(QVariant, QString("output")), Q_ARG(QVariant, QString(id))); };
+        QTRY_VERIFY(idle());
+        QCOMPARE(page->property("outputs").toList().size(), 2);
+        QVERIFY(on(0));
+        QVERIFY(use("99"));
+        QTRY_VERIFY(idle());
+        QVERIFY(on(1));
+        QCOMPARE(page->property("deviceStatus").toString(), QString());
+        QVERIFY(use("7")); // one that went meanwhile says so
+        QTRY_VERIFY(idle());
+        QCOMPARE(page->property("deviceStatus").toString(), QString("gone"));
+        QFile calls(stubs("on") + "/audio-calls");
+        QVERIFY(calls.open(QIODevice::ReadOnly));
+        QVERIFY(calls.readAll().startsWith("get\nset output 99\nset output 7\n"));
     }
     void soundPageSaysWhenThereIsNoEqualizer() {
         ActionRunner runner;

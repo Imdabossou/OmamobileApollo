@@ -28,7 +28,7 @@
       {
         "id": "sound",
         "title": "Sound",
-        "detail": "Equalizer and presets",
+        "detail": "Output, microphone, equalizer",
         "icon": "sound",
         "page": "sound",
         "requires": "equalizer"

@@ -1531,8 +1531,10 @@ before it is shown, and our Hyprland (patch 0005, `hl.fit_windows`) tells one
 that needs too much a larger size and draws it smaller by as much, at most 3
 times, with menus and touches where the program expects them. Settings,
 Display switches it off. Tried in a private 1080x2400 screen on x86_64 with
-GTK 3 and GTK 4 windows. A program that refuses a size without having said a
-smallest one isn't covered.
+GTK 3 and GTK 4 windows, then on the phone: both Document Recovery boxes and
+the question over them are whole, and a finger presses their buttons. A program
+that says no smallest size isn't covered: LibreOffice's own windows open at the
+screen's width, and its start centre is cut off at the right.
 
 ## App view going black (2026-12-28)
 

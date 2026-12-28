@@ -81,6 +81,14 @@ private slots:
         QFile oneVol(stubs("off") + "/volume.sh");
         QVERIFY(oneVol.open(QIODevice::WriteOnly));
         oneVol.write("printf '%s\\n' '{\"available\":true,\"media\":68}'\n");
+        // Bluetooth quality: "mq" is refused
+        QFile bt(stubs("on") + "/btquality.sh");
+        QVERIFY(bt.open(QIODevice::WriteOnly));
+        bt.write("case \"$*\" in 'set hq') q=hq ;; 'set mq') echo '{\"error\":\"no\"}'; exit 1 ;; *) q=auto ;; esac\n"
+                 "printf '{\"available\":true,\"quality\":\"%s\"}\\n' $q\n");
+        QFile noBt(stubs("off") + "/btquality.sh");
+        QVERIFY(noBt.open(QIODevice::WriteOnly));
+        noBt.write("printf '%s\\n' '{\"available\":false}'\n");
         // Two slots: the second takes but its modem is away for one read, a third is refused
         QFile sim(stubs("on") + "/sim.sh");
         QVERIFY(sim.open(QIODevice::WriteOnly));
@@ -408,6 +416,30 @@ private slots:
         QTRY_VERIFY(plain->property("volumesRead").toBool());
         QCOMPARE(plain->property("volumes").toMap().value("media").toInt(), 68);
         QVERIFY(!plain->property("volumes").toMap().contains("ring"));
+    }
+    void soundPageSetsTheBluetoothQuality() {
+        ActionRunner runner;
+        runner.setBackendDir(stubs("on"));
+        Backend backend;
+        backend.setBackendDir(stubs("off"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("actions", &runner);
+        QQmlComponent component(&engine, QUrl("qrc:/SoundPage.qml"));
+        std::unique_ptr<QObject> page(component.create());
+        QVERIFY2(page, qPrintable(component.errorString()));
+        const auto quality = [&page] { return page->property("btQuality").toString(); };
+        QTRY_COMPARE(quality(), QString("auto"));
+        QVERIFY(QMetaObject::invokeMethod(page.get(), "chooseBt", Q_ARG(QVariant, QString("hq"))));
+        QTRY_COMPARE(quality(), QString("hq"));
+        QVERIFY(QMetaObject::invokeMethod(page.get(), "chooseBt", Q_ARG(QVariant, QString("mq"))));
+        QTRY_COMPARE(page->property("btStatus").toString(), QString("no"));
+        QCOMPARE(quality(), QString("hq"));
+        // without the setting in WirePlumber there is nothing to choose
+        runner.setBackendDir(stubs("off"));
+        std::unique_ptr<QObject> plain(component.create());
+        QTRY_VERIFY(plain->property("volumesRead").toBool());
+        QCOMPARE(plain->property("btQuality").toString(), QString());
     }
     void simPageWaitsForTheModem() {
         ActionRunner runner;

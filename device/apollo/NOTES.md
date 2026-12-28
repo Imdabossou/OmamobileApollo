@@ -1423,6 +1423,27 @@ not yet tried with two SIMs in.**
   (`drivers/media/v4l2-core/v4l2-cci.ko drivers/media/i2c/s5khmx.ko`), or
   modpost fails and leaves the old `.ko` in place.
 
+## Bluetooth range (2026-12-28)
+
+Music on LDAC headphones cut out in the next room. The same headphones on a
+Pixel at LDAC 990 kbit/s kept playing one floor down, so it is this phone.
+
+- Near the phone all is well: link quality 255, transmit power 20 dBm. The
+  bitrate stayed at about 404 kbit/s, set by LDAC's own adapting.
+- The chip used 21 of the 79 channels, those below 2434 MHz. Wi-Fi was on 5 GHz.
+- The firmware and calibration are Xiaomi's own, the same as on the
+  `bluetooth` partition, and S5A, S6A and S8C have Xiaomi's voltages.
+- **Xiaomi's device tree has one more supply for Bluetooth**,
+  `qca,bt-vdd-asd-supply` = PM8150 L16 (3.024 to 3.304 V), and its driver turns
+  it on with Bluetooth. We take "asd" to be the antenna's switch. Ours had no
+  L16 at all, and the kernel's `pwrseq-qcom-wcn` knows no "asd" for this chip:
+  the Xiaomi Pad 6's device tree lists it, and it is ignored there too.
+- Now L16 is in the device tree, and kernel patch 0070 has the driver use it.
+  **Not yet tried on the phone.**
+
+Settings > Sound has the quality for LDAC headphones: adaptive (as before),
+always 990 kbit/s, or always 330 (omamobile-settings 0.1.20).
+
 ## Bluetooth on the phone (2026-12-25)
 
 - The kernel had neither Bluetooth LE nor RFCOMM: no watches, earbuds' own

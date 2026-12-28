@@ -64,7 +64,9 @@ the phone has a vibration motor. How finely the steps feel is up to the motor's 
 
 A sixth page, Sound, has a volume for media, one for ringtones and notifications, and one for alarms, as on Android
 (`backends/volume.sh`; WirePlumber's `omamobile-volumes.lua` gives the output the volume of what rings, and media its own
-back afterwards; with media playing the ringtone itself is made quieter instead; a call's output is left alone). It chooses where sound plays and which microphone records (`backends/audio.sh`, PipeWire's defaults), and
+back afterwards; with media playing the ringtone itself is made quieter instead; a call's output is left alone). It chooses where sound plays and which microphone records (`backends/audio.sh`, PipeWire's defaults),
+how good Bluetooth headphones with LDAC sound (`backends/btquality.sh`: adaptive, always 990 kbit/s, or always 330 for the
+furthest reach; WirePlumber's `omamobile-bluetooth-quality.lua` applies it at once, without a break in the music), and
 is an equalizer for everything the phone plays: seven levels and eleven presets, those of the
 equalizer in Xiaomi's MIUI, along the curve its screen draws (MIUI makes the sound itself in a closed module, so it can
 differ a little). `backends/equalizer.sh` runs it as a PipeWire filter in front of the output in use, by

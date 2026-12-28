@@ -30,6 +30,7 @@ const QHash<QString, ToolLimits> &toolLimits() {
         {"equalizer", {}},
         {"audio", {}},
         {"volume", {}},
+        {"btquality", {}},
         {"sim", {}},
     };
     return table;

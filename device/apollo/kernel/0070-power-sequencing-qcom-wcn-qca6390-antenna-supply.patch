@@ -1,0 +1,20 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 15:30:00 +0000
+Subject: [PATCH] power: sequencing: qcom-wcn: qca6390's antenna supply
+
+The vendor's kernel powers the QCA6390 with one more supply, "asd", whenever
+Bluetooth is on. The driver has it for the wcn6750 but not for this chip, so a
+board's vddasd-supply was ignored and the supply stayed off. A board without
+one gets a dummy regulator.
+
+---
+--- a/drivers/power/sequencing/pwrseq-qcom-wcn.c
++++ b/drivers/power/sequencing/pwrseq-qcom-wcn.c
+@@ -309,6 +309,7 @@
+ static const char *const pwrseq_qca6390_vregs[] = {
+ 	"vddio",
+ 	"vddaon",
++	"vddasd",
+ 	"vddpmu",
+ 	"vddrfa0p95",
+ 	"vddrfa1p3",

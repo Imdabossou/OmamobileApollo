@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import QtQuick.Templates as T
 import "."
 // The volumes (backends/volume.sh), where a slider applies while it moves. Where sound plays and which microphone records (backends/audio.sh); devices that come and go are followed while the
-// page is up. Then the equalizer for all sound (backends/equalizer.sh): seven levels, and presets under them where the thumb is. A slider
+// page is up. How good Bluetooth headphones with LDAC sound (backends/btquality.sh). Then the equalizer for all sound (backends/equalizer.sh): seven levels, and presets under them where the thumb is. A slider
 // applies when it is let go (or moved with the keys) and makes the preset "Custom", which keeps the levels set by hand.
 ColumnLayout {
     id: page
@@ -32,6 +32,20 @@ ColumnLayout {
     property var volumeNext: null // let go while another was on its way
     property string volumeStatus: ""
     signal volumesCame()
+    property string btQuality: "" // "" until read, and where it can't be chosen
+    property string btStatus: ""
+    property bool btBusy: false
+    property int btReq: -1
+    function applyBt(r) {
+        btBusy = false
+        if (r.available !== undefined) btQuality = r.available === true ? r.quality : ""
+        btStatus = r.error || ""
+    }
+    function chooseBt(id) {
+        if (btBusy) return
+        btBusy = true
+        btReq = actions.run("btquality", ["set", id])
+    }
     function applyVolumes(r) {
         volumeBusy = false
         volumesRead = true
@@ -94,8 +108,8 @@ ColumnLayout {
         for (let i = 0; i < 7; i++) word += String(Math.round((i === band ? v : levels[i]) * 2 + 20)).padStart(2, "0")
         reqId = actions.run("equalizer", ["set", "levels", word])
     }
-    Connections { target: actions; function onFinished(tool, r, id) { if (tool === "equalizer" && id === page.reqId) page.apply(r); if (tool === "audio" && id === page.deviceReq) page.applyDevices(r); if (tool === "volume" && id === page.volumeReq) page.applyVolumes(r) } }
-    Component.onCompleted: { refresh(); refreshVolumes(); reqId = actions.run("equalizer", ["get"]) }
+    Connections { target: actions; function onFinished(tool, r, id) { if (tool === "equalizer" && id === page.reqId) page.apply(r); if (tool === "audio" && id === page.deviceReq) page.applyDevices(r); if (tool === "volume" && id === page.volumeReq) page.applyVolumes(r); if (tool === "btquality" && id === page.btReq) page.applyBt(r) } }
+    Component.onCompleted: { refresh(); refreshVolumes(); btReq = actions.run("btquality", ["get"]); reqId = actions.run("equalizer", ["get"]) }
     component Devices: ColumnLayout {
         id: group
         property string title
@@ -164,6 +178,32 @@ ColumnLayout {
         color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.fillWidth: true
     }
     SettingsLabel { visible: page.deviceStatus !== ""; text: page.deviceStatus; color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.fillWidth: true }
+    ColumnLayout {
+        visible: page.btQuality !== ""
+        Layout.fillWidth: true; Layout.bottomMargin: 6; spacing: 10
+        SettingsLabel { text: qsTr("Bluetooth quality"); font.weight: Font.DemiBold; color: backend.foreground; Layout.fillWidth: true }
+        GridLayout {
+            Layout.fillWidth: true
+            columns: 3; columnSpacing: 8; rowSpacing: 8; uniformCellWidths: true
+            Repeater {
+                model: [{ id: "auto", name: qsTr("Adaptive") }, { id: "hq", name: qsTr("Highest") }, { id: "mq", name: qsTr("Far reach") }]
+                SettingsButton {
+                    required property var modelData
+                    objectName: "btquality-" + modelData.id
+                    Layout.fillWidth: true
+                    text: modelData.name
+                    highlighted: page.btQuality === modelData.id
+                    Accessible.checkable: true; Accessible.checked: highlighted
+                    onClicked: if (!highlighted) page.chooseBt(modelData.id)
+                }
+            }
+        }
+        SettingsLabel {
+            text: qsTr("For headphones with LDAC. Adaptive follows the connection. Highest is always 990 kbit/s and cuts out sooner. Far reach is always 330 kbit/s.")
+            color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.fillWidth: true
+        }
+        SettingsLabel { visible: page.btStatus !== ""; text: page.btStatus; color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.fillWidth: true }
+    }
     SettingsLabel { visible: page.available; text: qsTr("Equalizer"); font.weight: Font.DemiBold; color: backend.foreground; Layout.fillWidth: true }
     Repeater {
         model: page.available ? page.bands : []

@@ -1,0 +1,56 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# omamobile-bluetooth-quality.lua and backends/btquality.sh in a WirePlumber and PipeWire of their own, with an output
+# that only says it is LDAC. Exits 77 without them.
+set -euo pipefail
+src=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+for c in pipewire wireplumber pw-cli wpctl; do
+  command -v "$c" >/dev/null || { echo "bluetooth-quality: no $c" >&2; exit 77; }
+done
+tmp=$(mktemp -d); pids=()
+trap 'kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf -- "$tmp"' EXIT
+mkdir -p "$tmp"/{run,config/wireplumber/wireplumber.conf.d,data/wireplumber/scripts,state,home}; chmod 700 "$tmp/run"
+export XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" XDG_STATE_HOME="$tmp/state" HOME="$tmp/home"
+export DBUS_SESSION_BUS_ADDRESS=disabled: LC_ALL=C PIPEWIRE_DEBUG=0 WIREPLUMBER_DEBUG=3
+unset PIPEWIRE_REMOTE PIPEWIRE_RUNTIME_DIR
+conf=$tmp/config/wireplumber/wireplumber.conf.d
+cp "$src"/vendor/wireplumber/51-omamobile-bluetooth-quality.conf "$conf/"
+cp "$src"/vendor/wireplumber/scripts/omamobile-bluetooth-quality.lua "$tmp/data/wireplumber/scripts/"
+cat > "$conf/90-test.conf" <<'C'
+wireplumber.profiles = { main = {
+  monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled, monitor.bluez-midi = disabled
+  monitor.v4l2 = disabled, monitor.libcamera = disabled, support.dbus = disabled, support.reserve-device = disabled
+  support.portal-permissionstore = disabled, support.logind = disabled
+} }
+C
+exec 3>&2 2>"$tmp/err"
+fail() { echo "FAIL: $*" >&3; tail -20 "$tmp/wp.log" >&3; exit 1; }
+wp() { wireplumber >>"$tmp/wp.log" 2>&1 & pids+=($!); wp=$!; for _ in {1..50}; do [[ $(quality get) == *true* ]] && return 0; sleep 0.1; done; }
+quality() { bash "$src/backends/btquality.sh" "$@"; }
+sink() { pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=$1 media.class=Audio/Sink object.linger=true api.bluez5.codec=$2 audio.position=[FL FR] }" >/dev/null; }
+said() { # WHAT NAME: the last word on that output since the log was emptied
+  for _ in {1..30}; do [[ $(sed -n "s/.*: \([a-z]*\) on $2\$/\1/p" "$tmp/wp.log" | tail -1) == "$1" ]] && return 0; sleep 0.1; done
+  fail "not '$1' on $2"
+}
+pipewire >"$tmp/pw.log" 2>&1 & pids+=($!)
+for _ in {1..50}; do [[ -S $tmp/run/pipewire-0 ]] && break; sleep 0.1; done
+wp
+[[ $(quality get) == '{"available":true,"quality":"auto"}' ]] || fail "at first: $(quality get)"
+sink ears ldac; sink others sbc; said auto ears
+[[ $(quality set hq) == '{"available":true,"quality":"hq"}' ]] || fail "set: $(quality get)"
+said hq ears
+sink more ldac; said hq more
+# it is kept (WirePlumber writes a second later)
+sleep 1.3
+kill "$wp"; wait "$wp" 2>/dev/null || true; : >"$tmp/wp.log"; wp
+[[ $(quality get) == *'"hq"'* ]] || fail "after a restart: $(quality get)"
+said hq ears
+quality set auto >/dev/null; said auto ears
+said "" others
+quality set best >/dev/null && fail "takes any word"
+! grep -iE "omamobile-bluetooth-quality.*(error|warn)|lua.*(error|fail)|invalid" "$tmp/wp.log" >&3 || fail "it complains"
+# WirePlumber without the setting has nothing to choose
+kill "$wp"; wait "$wp" 2>/dev/null || true; rm "$conf/51-omamobile-bluetooth-quality.conf"
+wireplumber >>"$tmp/wp.log" 2>&1 & pids+=($!); sleep 1.5
+[[ $(quality get) == '{"available":false}' ]] || fail "without the setting: $(quality get)"
+echo "ok - bluetooth-quality"

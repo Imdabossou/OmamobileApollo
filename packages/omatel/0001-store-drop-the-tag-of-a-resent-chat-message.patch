@@ -1,0 +1,108 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] store: drop the tag of a chat message resent as a text
+
+Google Messages can resend an RCS chat message as a text ("Send as SMS").
+It then ends the text with a tag, "*/=" and six characters, which other
+phones show: "Hello*/=4=gysg". Store the text without it, and the text as
+it arrived in a table of its own.
+---
+diff --git a/crates/omatel-store/src/messages.rs b/crates/omatel-store/src/messages.rs
+index 51c3754..986fe74 100644
+--- a/crates/omatel-store/src/messages.rs
++++ b/crates/omatel-store/src/messages.rs
+@@ -112,6 +112,21 @@ const DOWNS: &[Option<&str>] = &[
+     ),
+ ];
+ 
++/// The text without the tag Google Messages ends it with when its owner
++/// resends an RCS chat message as a text: `*/=` and six characters
++/// ("Hello*/=4=gysg"). Its own app hides the tag; any other phone shows it.
++/// A text that is only such a tag stays as it is.
++fn without_resend_tag(body: &str) -> &str {
++    const TAG: usize = 9;
++    let Some(at) = body.len().checked_sub(TAG).filter(|at| *at > 0) else {
++        return body;
++    };
++    match body.as_bytes()[at..].strip_prefix(b"*/=") {
++        Some(id) if id.iter().all(u8::is_ascii_graphic) => &body[..at],
++        _ => body,
++    }
++}
++
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+ #[serde(rename_all = "lowercase")]
+ pub enum Direction {
+@@ -462,13 +477,29 @@ impl MessageStore {
+         }
+         let conv = self.conversation_for(m.address, &[m.raw_number])?;
+         let now = m.received_at.unwrap_or_else(now_ms);
++        let body = without_resend_tag(m.body);
+         let tx = self.conn.unchecked_transaction()?;
+         tx.execute(
+             "INSERT INTO messages (conversation_id, direction, body, at, sent_at, state, read, dedupe_key)
+              VALUES (?1, 'in', ?2, ?3, ?4, 'received', 0, ?5)",
+-            params![conv, m.body, now, m.sent_at, key],
++            params![conv, body, now, m.sent_at, key],
+         )?;
+         let id = tx.last_insert_rowid();
++        if body != m.body {
++            // The text as it arrived, should the tag ever have been the
++            // sender's own words. Made when first needed, not a migration:
++            // omatel's own schema numbers stay as they are.
++            tx.execute_batch(
++                "CREATE TABLE IF NOT EXISTS arrived_bodies (
++                    message_id INTEGER PRIMARY KEY REFERENCES messages (id) ON DELETE CASCADE,
++                    body TEXT NOT NULL
++                )",
++            )?;
++            tx.execute(
++                "INSERT OR REPLACE INTO arrived_bodies (message_id, body) VALUES (?1, ?2)",
++                params![id, m.body],
++            )?;
++        }
+         tx.execute(
+             "UPDATE conversations SET last_at = max(last_at, ?2), archived = 0 WHERE id = ?1",
+             params![conv, now],
+@@ -1080,6 +1111,42 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn a_resent_chat_message_loses_its_tag_and_keeps_the_original() {
++        for (arrived, shown) in [
++            ("Test*/=PHxhFA", "Test"),
++            ("Hello*/=4=gysg", "Hello"),
++            ("caf\u{e9} \u{1f44d}*/=abc123", "caf\u{e9} \u{1f44d}"),
++            ("RCS off", "RCS off"),
++            ("*/=PHxhFA", "*/=PHxhFA"),
++            ("Test*/=PHxhF", "Test*/=PHxhF"),
++            ("Test*/=PHx FA", "Test*/=PHx FA"),
++            ("a */=PHxhFA b", "a */=PHxhFA b"),
++            ("\u{1f44d}\u{1f44d}\u{1f44d}", "\u{1f44d}\u{1f44d}\u{1f44d}"),
++            ("", ""),
++        ] {
++            assert_eq!(without_resend_tag(arrived), shown, "{arrived}");
++        }
++        let s = MessageStore::open_in_memory().unwrap();
++        let m = incoming("+12025550100", "Test*/=PHxhFA", 1);
++        let (c, id) = s.insert_incoming(&m).unwrap().unwrap();
++        assert!(s.insert_incoming(&m).unwrap().is_none());
++        assert_eq!(s.messages(c, 5, None).unwrap()[0].body, "Test");
++        let kept = |s: &MessageStore| -> Vec<(i64, String)> {
++            let mut q = s
++                .conn
++                .prepare("SELECT message_id, body FROM arrived_bodies")
++                .unwrap();
++            let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
++            rows.map(|r| r.unwrap()).collect()
++        };
++        assert_eq!(kept(&s), vec![(id, "Test*/=PHxhFA".to_string())]);
++        s.conn
++            .execute("DELETE FROM messages WHERE id = ?1", [id])
++            .unwrap();
++        assert!(kept(&s).is_empty());
++    }
++
+     #[test]
+     fn incoming_dedupes_and_counts_unread() {
+         let s = MessageStore::open_in_memory().unwrap();

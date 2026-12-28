@@ -1,0 +1,94 @@
+An incoming call opens the Phone app only when it is answered
+
+The shell shows a ringing call with Answer and Decline. A Phone app that ran
+in the background put its own full-screen page over it, before anybody had
+answered. Its page now comes when it was asked for (--incoming), and the call
+page once the call is answered.
+
+---
+diff --git a/src/app.rs b/src/app.rs
+index 865d660..f43c99f 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -176,6 +176,8 @@ pub struct Ui {
+     pub calls: RefCell<HashMap<String, CallInfo>>,
+     /// The call the call or answer page shows.
+     pub shown: RefCell<Option<String>>,
++    /// The ringing call whose page was asked for (`--incoming`).
++    asked: RefCell<Option<String>>,
+     /// Calls injected by the test script (no agent behind them).
+     pub fake: Cell<bool>,
+     /// Set while code (not the user) moves a toggle.
+@@ -314,6 +316,7 @@ impl Ui {
+             emergency_numbers: RefCell::new(Vec::new()),
+             calls: RefCell::new(HashMap::new()),
+             shown: RefCell::new(None),
++            asked: RefCell::new(None),
+             fake: Cell::new(false),
+             updating: Cell::new(false),
+             recent_numbers: RefCell::new(Vec::new()),
+@@ -518,6 +521,7 @@ impl Ui {
+                 ui.sync_calls().await;
+                 if let Some(id) = want {
+                     if ui.calls.borrow().contains_key(&id) {
++                        *ui.asked.borrow_mut() = Some(id.clone());
+                         *ui.shown.borrow_mut() = Some(id);
+                     }
+                 }
+@@ -682,10 +686,14 @@ impl Ui {
+             started_ms: omatel_store::now_ms(),
+             answered_ms: 0,
+         };
+-        self.calls.borrow_mut().insert(id.clone(), info);
+-        *self.shown.borrow_mut() = Some(id);
+-        self.show_current();
+-        self.window.present();
++        self.calls.borrow_mut().insert(id, info);
++    }
++
++    /// A call that only rings: the shell shows it, with Answer and Decline.
++    /// Its page here comes when it was asked for, and the call page once it
++    /// is answered.
++    fn only_rings(&self, c: &CallInfo) -> bool {
++        c.is_ringing_in() && self.asked.borrow().as_deref() != Some(c.id.as_str())
+     }
+ 
+     pub fn on_call_state(self: &Rc<Self>, info: CallInfo) {
+@@ -715,6 +723,9 @@ impl Ui {
+             self.refresh_recents();
+             return;
+         }
++        if self.only_rings(&info) {
++            return;
++        }
+         if shown.is_none()
+             || shown.as_deref() == Some(id.as_str())
+             || (first && info.is_ringing_in())
+@@ -728,7 +739,7 @@ impl Ui {
+     /// tabs when there is none.
+     pub fn show_current(self: &Rc<Self>) {
+         let mut shown = self.shown.borrow().clone();
+-        let live = |c: &CallInfo| !c.is_ended();
++        let live = |c: &CallInfo| !c.is_ended() && !self.only_rings(c);
+         if shown
+             .as_ref()
+             .is_none_or(|id| !self.calls.borrow().get(id).is_some_and(live))
+@@ -737,7 +748,7 @@ impl Ui {
+             let calls = self.calls.borrow();
+             shown = calls
+                 .values()
+-                .find(|c| c.is_ringing_in())
++                .find(|c| c.is_ringing_in() && live(c))
+                 .or_else(|| calls.values().find(|c| live(c)))
+                 .map(|c| c.id.clone());
+         }
+@@ -1421,7 +1432,9 @@ impl Ui {
+                 Step::FakeIncoming(num) => {
+                     self.fake.set(true);
+                     let name = self.book.borrow().name_for(&num).unwrap_or_default();
++                    *self.asked.borrow_mut() = Some("fake/1".into());
+                     self.on_incoming("fake/1".into(), num, name);
++                    self.show_current();
+                 }
+                 Step::FakeCall(num, state) => {
+                     self.fake.set(true);

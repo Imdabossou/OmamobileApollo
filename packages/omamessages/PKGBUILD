@@ -13,38 +13,42 @@
 # (README.md). Build: cargo fetches the crates, omatel's from git at the
 # pinned tag, in prepare(), and builds offline.
 pkgname=omamessages
-pkgver=0.2.3
+# apollo: main after the last release, by commit: built on omatel 0.3.0, so a text to a number without a country code goes
+# to the country of the time zone and not to +1.
+# Back to the release tag once one holds these.
+_commit=0627fc1e67b5a488d0bbcb02e7393a0b9c11c819
+pkgver=0.3.0.1
 pkgrel=1
 pkgdesc="Messages: SMS conversations with search, drafts, delivery reports and blocking"
 arch=(aarch64)
 url="https://github.com/omamobile/omamessages"
 license=('GPL-3.0-or-later' 'MIT')
-depends=('omatel-agent>=0.2.1' gcc-libs glib2 glibc 'gtk4>=4.14' 'libadwaita>=1.5' sqlite hicolor-icon-theme)
+depends=('omatel-agent>=0.3.0' gcc-libs glib2 glibc 'gtk4>=4.14' 'libadwaita>=1.5' sqlite hicolor-icon-theme)
 makedepends=(cargo git pkgconf gtk4 libadwaita sqlite)
 install=omamessages.install
 options=('!debug' '!lto')
-source=("omamessages-$pkgver.tar.gz::https://github.com/omamobile/omamessages/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('ee4d393de64095d8ffa6e29658761c1f1cf1bf1a76c341de012368255f4817d0')
+source=("omamessages-$_commit.tar.gz::https://github.com/omamobile/omamessages/archive/$_commit.tar.gz")
+sha256sums=('ce5835e4d4d2e10ac03e6fa7d8ea2bb2b9ad7227e9eb84ce78a5e4df462757f3')
 
 prepare() {
-  cd "omamessages-$pkgver"
+  cd "omamessages-$_commit"
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  cd "omamessages-$pkgver"
+  cd "omamessages-$_commit"
   export CARGO_TARGET_DIR=target
   cargo build --frozen --release --bin omamessages
 }
 
 check() {
-  cd "omamessages-$pkgver"
+  cd "omamessages-$_commit"
   export CARGO_TARGET_DIR=target
   cargo test --frozen --bin omamessages
 }
 
 package() {
-  cd "omamessages-$pkgver"
+  cd "omamessages-$_commit"
   install -Dm755 target/release/omamessages "$pkgdir/usr/bin/omamessages"
   install -Dm644 data/org.omamobile.Messages.desktop "$pkgdir/usr/share/applications/org.omamobile.Messages.desktop"
   install -Dm644 data/org.omamobile.Messages.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/org.omamobile.Messages.svg"

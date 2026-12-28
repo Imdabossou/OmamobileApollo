@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: 0BSD
+#
+# Arch's callaudiod (packaged by Balló György) with speakerphone working on
+# phones whose speaker and earpiece are separate voice profiles (the Mi 10T
+# Pro): see the patch.
+
+pkgname=callaudiod
+pkgver=0.1.99
+pkgrel=3.1
+pkgdesc='Call audio routing daemon (speakerphone fix for separate voice profiles)'
+arch=(aarch64)
+url='https://gitlab.com/mobian1/callaudiod'
+license=(GPL-3.0-or-later)
+depends=(appstream glib2 glibc libgcc libpulse)
+makedepends=(git glib2-devel meson)
+source=("git+https://gitlab.com/mobian1/callaudiod.git#tag=$pkgver"
+        0001-speaker-in-a-voice-profile-of-its-own.patch)
+sha256sums=('SKIP'
+            'c5cec298498ed97b33a28ffcde4a312ae6fa71b9ca0a42a84a53dd1f04b52e24')
+
+prepare() {
+  cd "$pkgname"
+  # crash on logout (merged upstream after the tag), as Arch does
+  git cherry-pick -n fe87a9267f1e074d19055d7a236e6b6f759af11d
+  patch -Np1 -i ../0001-speaker-in-a-voice-profile-of-its-own.patch
+}
+
+build() {
+  arch-meson "$pkgname" build
+  meson compile -C build
+}
+
+package() {
+  meson install -C build --destdir "$pkgdir"
+}

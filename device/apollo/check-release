@@ -1,0 +1,71 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Check that images meant for the public hold nothing of the owner's.
+#
+#   device/apollo/check-release [--terms FILE] ROOTFS.img.zst[.part*]... [BOOT.img...]
+#
+# The root image must have no SSH keys, saved networks, VPN, password hashes,
+# host keys or package signing keys (personalise puts the owner's into the
+# owner's copy only). Every byte of every image, freed blocks and the unpacked
+# initramfs too, is searched for the terms in FILE, one per line: the owner's
+# public keys, Wi-Fi and VPN names, addresses. That list is private itself:
+# it lives outside the repository, by default
+# ~/.config/omamobile/private-terms.
+set -euo pipefail
+terms=${XDG_CONFIG_HOME:-$HOME/.config}/omamobile/private-terms
+if [[ ${1:-} == --terms ]]; then terms=${2:?--terms needs a file}; shift 2; fi
+[[ $# -gt 0 ]] || { sed -n '5s/^# *//p' "$0"; exit 2; }
+[[ -s $terms ]] || { echo "check-release: no terms in $terms" >&2; exit 2; }
+! grep -qxE '.{0,5}' "$terms" || { echo "check-release: a term under 6 characters in $terms" >&2; exit 2; }
+work=$(mktemp -d "${TMPDIR:-/var/tmp}/check-release.XXXXXX"); trap 'rm -rf -- "$work"' EXIT
+bad=0
+flag() { printf 'FOUND  %s\n' "$1"; bad=1; }
+# search NAME CONTROL: the bytes on stdin. CONTROL is in every good image: not
+# finding it means the search itself failed.
+search() {
+  LC_ALL=C grep -aoFf <(cat "$terms"; echo "$2") > "$work/hits" || true
+  if ! grep -qxF -- "$2" "$work/hits"; then echo "check-release: could not read $1" >&2; exit 2; fi
+  if grep -qvxF -- "$2" "$work/hits"; then flag "$1: a private term ($(grep -vxFc -- "$2" "$work/hits") times)"; else echo "clean  $1: every byte"; fi
+}
+roots=() boots=()
+for f; do case $f in *.img.zst*) roots+=("$f") ;; *) boots+=("$f") ;; esac; done
+if ((${#roots[@]})); then
+  cat -- "${roots[@]}" | zstd -dcq --long=31 | tee >(dd of="$work/root" bs=4M conv=sparse iflag=fullblock status=none) \
+    | search "root image" "One app per screen, as on Android"
+  wait
+  debugfs -R "stat /etc/shadow" "$work/root" 2>/dev/null | grep -q Inode || { echo "check-release: not a root image" >&2; exit 2; }
+  list() { debugfs -R "ls -p $1" "$work/root" 2>/dev/null | awk -F/ '$6 != "" && $6 != "." && $6 != ".." { print $6 }'; }
+  for d in /root/.ssh /etc/NetworkManager/system-connections /etc/wireguard /etc/pacman.d/gnupg/private-keys-v1.d /var/lib/iwd /var/lib/bluetooth; do
+    [[ -z $(list "$d") ]] || flag "root image: files in $d"
+  done
+  for h in $(list /home); do
+    [[ -z $(list "/home/$h/.ssh") ]] || flag "root image: files in /home/$h/.ssh"
+  done
+  ! list /etc/ssh | grep -q '^ssh_host_' || flag "root image: SSH host keys"
+  ! debugfs -R "cat /etc/shadow" "$work/root" 2>/dev/null | cut -d: -f2 | grep -q '^!*\$' || flag "root image: a password"
+  echo "looked root image: keys, networks, VPN, passwords"
+fi
+for f in "${boots[@]}"; do
+  search "$(basename -- "$f")" "ANDROID!" < "$f"
+  python3 -I - "$f" "$work/ramdisk" <<'PY' || { echo "check-release: could not unpack $f" >&2; exit 2; }
+import struct, subprocess, sys
+data = open(sys.argv[1], "rb").read()
+version = struct.unpack_from("<I", data, 40)[0]
+if version >= 3:
+    kernel, size = struct.unpack_from("<II", data, 8)
+    page = 4096
+else:
+    kernel, size = struct.unpack_from("<I4xI", data, 8)
+    page = struct.unpack_from("<I", data, 36)[0]
+start = page + -(-kernel // page) * page
+ramdisk = data[start:start + size]
+tools = {b"\x1f\x8b": "gzip", b"\x28\xb5": "zstd", b"\xfd7": "xz", b"\x02\x21": "lz4", b"\x04\x22": "lz4"}
+if ramdisk[:2] in tools:
+    ramdisk = subprocess.run([tools[ramdisk[:2]], "-dc"], input=ramdisk, stdout=subprocess.PIPE, check=True).stdout
+sys.exit(0 if ramdisk[:4] == b"0707" and open(sys.argv[2], "wb").write(ramdisk) else 1)
+PY
+  search "$(basename -- "$f"), its initramfs" "TRAILER!!!" < "$work/ramdisk"
+  ! LC_ALL=C grep -aqE 'ssh-(ed25519|rsa) AAAA|BEGIN [A-Z ]*PRIVATE KEY' "$work/ramdisk" || flag "$(basename -- "$f"): an SSH or private key in the initramfs"
+done
+((bad == 0)) || { echo "NOT fit to publish"; exit 1; }
+echo "Nothing private found"

@@ -77,7 +77,7 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | --- | --- | --- |
 | [`libcamera`](packages/libcamera) | device | This phone's four sensors, their colour, 27 and 108 MP |
 | | general | Exposure that knows the lens's dark corners, focus in dim light and again on a new scene, the focus motor off when idle, clean picture edges, no colour cast at the start, 30 fps |
-| [`omacam`](packages/omacam) (Camera) | device | Macro, 108 MP, the lamp, 60 fps and 4K video, video by the phone's own encoder |
+| [`omacam`](packages/omacam) (Camera) | device | Macro, 108 MP, the lamp, less grain in the dark, 60 fps and 4K video, video by the phone's own encoder |
 | | general | Shorter exposures against hand shake, a sharper preview, focus on what the zoom shows, no photo out of turn |
 | [`monologue`](packages/monologue) | general | Omarchy's webcam recorder finds a phone's built-in cameras, turns the picture upright, records with the chip's encoder fits on an upright screen, and mirrors only the front camera |
 | [`ffmpeg`](packages/ffmpeg) | device | Video on the chip: decoding without copying (Firefox, mpv), HDR, encoding at any size with every frame kept |
@@ -113,6 +113,7 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | A pull down anywhere on the open quick settings shows every tile | general |
 | The call chip in the bar brings the Phone app to the front | general |
 | A short vibration when a fingerprint unlocks the phone | general |
+| Apps start with the processor at full speed for 4 seconds (Firefox: 1.0 s to its window instead of 2.2 s) | general |
 | App switching after Android's: the app follows the finger on the home pill, sideways and up into recent apps, with a tick of the motor; the pill is on every screen | extra |
 | The watts beside the battery, off by default | extra |
 

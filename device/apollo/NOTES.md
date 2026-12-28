@@ -504,6 +504,17 @@ sharpest at about 1130, moved by hand; autofocus stopped at 1290 to 1330, or
 1064 and 1084 after a tap. omacam patch 0010 makes both windows follow the
 zoom: 1054 without a tap, 1111 and 1125 after one.
 
+### Red dots in the dark (2026-12-28)
+
+Three photos of a dark desk with a blue-lit keyboard were full of red dots. The
+automatic white balance took the scene for grey and set red to 4.0, its limit,
+and blue to 0.33, at a gain of 128: the grain in the red came out four times as
+strong, and white keys orange. libcamera patch 0068 keeps the gains within about 22%
+of a real light on the tuning's `ctCurve`; for those photos that is red 2.4 and
+blue 1.2. omacam patch 0011 takes photos past a gain of 32 from the preview's
+mode, a quarter of the pixels with less grain ("Less grain in the dark" in its
+settings). Worked out from the photos' logs; to be seen on new ones.
+
 ### The 108 megapixel mode (2026-12-25)
 
 The stock full mode (12032x9024) streams: kernel patch 0040 adds it, offered
@@ -870,6 +881,12 @@ patches 0058 to 0060) goes over ours (the first 2026-12-20 image went out
 with it). The device package asks for `mesa>=1:26.3`, so an image with the wrong one
 doesn't build.
 
+**Before anything is published:** `device/apollo/check-release ROOTFS.img.zst.part*
+boot.img boot-probe.img` (under a minute). It fails on SSH keys, saved networks, VPN files,
+passwords, host or signing keys, and on any term of the owner's private list
+(`~/.config/omamobile/private-terms`) anywhere in the images. Never publish what
+`personalise` wrote.
+
 `device/apollo/personalise ROOT.img.zst OUTDIR SSH_KEY.pub` adds the owner's
 name, PIN, Wi-Fi and SSH key and writes `userdata.img`. Always give the key:
 password logins are off, so without it a dead screen or touch leaves no way in.
@@ -1040,6 +1057,30 @@ Also:
   Settings > Vibration sets it. The key taps in `qcom,kona-mtp.json` ask for the
   default theme's level, so they are as strong as they were.
 
+## The speaker buzz (2026-12-28)
+
+The loud buzz ("BRRR") at the start of a sound, often with a video or a
+notification and so taken for the motor, was the speaker. The motor's guards
+above are for a fault of its own and stay.
+
+- **Cause:** the CS35L41 amps run a protection firmware (400a4 v0.13.0) that
+  takes sound in blocks. The driver started it before it switched the amp on, so
+  its first sample could come in the middle of a block, and every block was then
+  cut in two until the stream ended: junk every 375 Hz. The firmware's input
+  positions (0x024005d0, d4, d8) show it: no multiples of 0x4000.
+- **Fix (0064):** the amp first, with its input cut; then the firmware; the
+  input is connected once a look at the positions finds whole blocks. Up to
+  five tries, else that stream stays silent and the log has "Firmware not in
+  step, kept silent". One look per start, nothing while sound plays. 42 starts
+  at the amps' lowest volume and 5 quiet beeps were clean. The
+  `Enable(0) failed: -110` at each power-down went with it.
+- **Never** write to the amps by raw I2C: a test that did made both speakers
+  boom. 0065 refuses it for every chip with a driver (i2c-dev is built in, so
+  from the next image on). The firmware's REINIT commands (4, 3) kill it until a
+  restart.
+- Test sound with the amps turned down first (`amixer` numid 2 and 20 to 2),
+  for a few seconds.
+
 ## Sleep on the phone (2026-12-24)
 
 - s2idle works: 13 of 13 sleeps woken by the RTC alarm, ten of them in a row;
@@ -1103,8 +1144,6 @@ and all of them were found on the phone. The patches run on it since
     Enabling it with the phone's own firmware fails, at boot and later: TZ
     refuses `auth_and_reset` with -22, though the files are complete and the
     memory region matches.
-- `cs35l41 Enable(0) failed: -110` at each amp power-down is older than 0063
-  and as frequent without it. Sound works.
 - Left for after the first measurement: the regulators stay in high-power mode
   in sleep.
 
@@ -1375,6 +1414,23 @@ schedutil needs a few busy frames, so the start of each animation is late.
 at the first touch and puts them back 0.7 s after the last: 94 % shown, 36
 frames lost over nine switches instead of 82. `/etc/omamobile/no-touch-boost`
 keeps it off.
+
+## Starting apps (2026-12-28)
+
+Firefox measured in an invisible compositor (cage, headless) without network,
+with the owner's profile, from the command to its first picture:
+
+| | |
+| --- | --- |
+| As it was, everything in memory | 2.2 s |
+| Without extensions, or with an empty profile | 2.3 s, 2.3 s |
+| On the fast cores only | 2.0 s |
+| With a full utilisation clamp | 1.0 s |
+
+Reading it from storage adds about 0.4 s, so loading it beforehand would gain
+little. The time goes in waiting for schedutil to raise the clocks.
+`omamobile-launch` now starts apps through `omamobile-boost`: the clamp for the
+first 4 seconds, then taken back from every thread that has it.
 
 ## Smooth scrolling (2026-12-26)
 

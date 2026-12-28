@@ -39,13 +39,13 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Cameras | ✅ Works | Wide (autofocus), ultrawide, macro and front, processed on the GPU with colour from the stock tuning. The wide takes 27 MP photos, or 108 MP with a button; the lamp lights photos in the dark, and the chip encodes the video, 1080p at up to 60 fps or 4K at 30. They are below stock's ([notes](device/apollo/NOTES.md#cameras-four-sensors-through-camss)) | `apollo-camera enable` |
 | Video codec | ✅ Works | H.264, HEVC, VP8 and VP9 decoding, H.264 and HEVC encoding; 4K60 HEVC plays, and so does HDR (fitted to the screen's normal range). Firefox plays H.264 on the chip and asks sites for it ([notes](device/apollo/NOTES.md#the-video-codec-2026-12-25)) | |
 | Mobile data | ✅ Works | LTE on Three UK, set up from the SIM ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
-| Calls and texts | 🟡 Partly | Calls over VoLTE on the earpiece, with the screen off at the ear. A call rings with the screen off. The ringtone, the loudspeaker, the mute button and texts both ways work. Being finished: a headset, and a call while the phone sleeps ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
+| Calls and texts | 🟡 Partly | Calls over VoLTE on the earpiece, with the screen off at the ear. A call rings with the screen off and wakes the phone from sleep. The ringtone, the loudspeaker, the mute button and texts both ways work. Being finished: a headset ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
 | Dual SIM | 🟡 Partly | The modem works with a SIM in either slot, one at a time; Settings chooses it. Both at once, as on Android, needs work: ModemManager runs one SIM ([notes](device/apollo/NOTES.md#two-sims-2026-12-28)) | `apollo-modem enable` |
 | GPS | ✅ Works | In the modem, also without a SIM: outdoors a first position within about a minute, and apps get it ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | the Location tile |
 | NFC | ✅ Works | Finds cards: a contactless bank card read through the driver, beside the cameras on the back. No app uses it yet, and it can't pay ([notes](device/apollo/NOTES.md#nfc-on-the-phone-2026-12-27)) | `apollo-nfc enable` |
 | USB host, Type-C | ✅ Works | A USB drive on an adapter gets its power from the phone, opens by itself and reads and writes at 30 to 40 MB/s (the port is USB 2.0). A thick case can keep the plug from seating ([notes](device/apollo/NOTES.md#usb-host-on-the-phone-2026-12-27)) | `apollo-usbc enable` |
 | IR blaster | ✅ Works | A TV switched on and off and its menu opened and closed from the Remote app ([Omaremote](https://github.com/Imdabossou/Omaremote)) | |
-| Sleep | 🟡 Partly | Sleeps and wakes, also with the modem on and data back after it. The chip's deepest states are still never reached, the modem is away for some seconds after waking, the battery's use asleep isn't measured, and a call waking it from a long sleep is still to be confirmed ([notes](device/apollo/NOTES.md#what-kept-it-out-of-its-deepest-sleep-2026-12-2728)) | `omarchy-toggle omamobile-sleep on` |
+| Sleep | 🟡 Partly | Sleeps and wakes, also with the modem on and data back after it. The chip's deepest states are still never reached, the modem is away for some seconds after waking, and the battery's use asleep isn't measured. A call wakes it ([notes](device/apollo/NOTES.md#what-kept-it-out-of-its-deepest-sleep-2026-12-2728)) | `omarchy-toggle omamobile-sleep on` |
 | Compute DSP (CDSP) | ❌ Not yet | A processor in the chip for camera and AI work. The secure firmware refuses to start it, and nothing here needs it so far ([notes](device/apollo/NOTES.md#the-compute-dsp-2026-12-28)) | |
 | Clock | ✅ Works | Kept across restarts | |
 | Restart on a hang | ✅ Works | The hardware watchdog, with the crash log kept ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-watchdog enable` |
@@ -61,7 +61,7 @@ In this order, as far as it is planned:
 - **A volume for each app**, as MIUI has.
 - **The deepest sleep.** Tried next: a boot without `clk_ignore_unused`, which
   leaves the bootloader's clocks on. Then the CDSP, which may count as awake.
-- **Calls**: a call waking the phone from a long sleep, and a headset.
+- **Calls**: a headset.
   Emergency calls stay untried.
 - **The battery's use** over a night asleep, to be measured.
 - **Better photos.** Stock's come from Xiaomi's closed software, some of it on

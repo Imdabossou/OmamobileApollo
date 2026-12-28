@@ -1232,8 +1232,11 @@ went idle a few seconds into each sleep, the report woke the phone, and the
 traffic after waking started it again. modemmanager 1.24.2-2.5 (0007) no longer
 asks for them.
 With it, a 10 minute test on battery, `ims` connected: one modem wake after 28 s,
-then asleep for 9 min 26 s until the RTC alarm that ended the test. Still to
-check: a call after some minutes of sleep.
+then asleep for 9 min 26 s until the RTC alarm that ended the test.
+
+**Third try: works.** Asleep without a break for 8 min 12 s, then woken by a
+call, ringing in the same second. The caller hung up on purpose and rang again
+9 s later; that call was answered on the lock screen.
 
 ## The lock screen after a sleep and in a call (2026-12-28)
 
@@ -1245,6 +1248,8 @@ check: a call after some minutes of sleep.
 - **No volume display.** A lock hides every layer that has no `above_lock` rule.
   `omarchy-osd` has one now, for showing only: touches still go to the lock
   (omamobile-shell 0.2.219).
+
+Both confirmed by the owner in a call that woke the phone.
 
 ## A silent call, and where sound plays (2026-12-28)
 

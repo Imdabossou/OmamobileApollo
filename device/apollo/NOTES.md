@@ -1439,7 +1439,7 @@ Pixel at LDAC 990 kbit/s kept playing one floor down, so it is this phone.
   L16 at all, and the kernel's `pwrseq-qcom-wcn` knows no "asd" for this chip:
   the Xiaomi Pad 6's device tree lists it, and it is ignored there too.
 - Now L16 is in the device tree, and kernel patch 0070 has the driver use it.
-  **Not yet tried on the phone.**
+  **Confirmed by the owner's walk (2026-12-28)**: the music no longer cuts out.
 
 Settings > Sound has the quality for LDAC headphones: adaptive (as before),
 always 990 kbit/s, or always 330 (omamobile-settings 0.1.20).

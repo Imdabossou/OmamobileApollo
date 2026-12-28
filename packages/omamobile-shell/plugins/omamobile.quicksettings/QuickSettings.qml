@@ -275,6 +275,8 @@ Item {
   // ---------------------------------------------------------------- layout
 
   property bool expanded: false
+  // A pull down on the open menu: every tile, not only the first eight.
+  function pullOpen() { if (!editing) expanded = true }
   property bool editing: false
   // The user's own layout; null until one is saved.
   property var savedLayout: null
@@ -1543,7 +1545,7 @@ Item {
       readonly property real cutoutRoom: Math.max(0, root.cutoutLeft - x - contentLeftInset)
       readonly property real handleRoom: handleRow.visible ? handleRow.height + root.pad : 0
       height: Math.min(content.implicitHeight + handleRoom + sheet.contentTopInset + sheet.contentBottomInset, window.height - Style.gapsOut * 2)
-      y: Style.gapsOut - (height + Style.gapsOut * 2) * (1 - root.reveal) + Math.min(drag.offset, shadeDrag.offset, edge.offset)
+      y: Style.gapsOut - (height + Style.gapsOut * 2) * (1 - root.reveal) + Math.min(drag.offset, handleDrag.offset, shadeDrag.offset, edge.offset)
       color: Commons.Color.popups.background
       borderSpec: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Math.max(1, Style.space(2)))
       radius: Style.cornerRadius
@@ -1557,21 +1559,13 @@ Item {
       // with a passive TapHandler (Tile.qml), so a swipe that starts on a
       // tile lands here too. A DragHandler above the content would steal the
       // edit list's scrolling and the sliders, so this stays underneath.
-      MouseArea {
+      SheetPull {
         id: drag
         anchors.fill: parent
-        property real startY: 0
-        property real offset: 0
-        onPressed: function(mouse) { startY = mouse.y; offset = 0 }
-        onPositionChanged: function(mouse) {
-          offset = Math.min(0, mouse.y - startY)
-          if (mouse.y - startY > Style.space(40) && !root.expanded) root.expanded = true
-        }
-        onReleased: {
-          if (offset < -Style.space(60)) root.dismiss()
-          offset = 0
-        }
-        onCanceled: offset = 0
+        openDistance: Style.space(24)
+        shutDistance: Style.space(60)
+        onPulledDown: root.pullOpen()
+        onShut: root.dismiss()
       }
 
       Flickable {
@@ -2024,14 +2018,22 @@ Item {
 
         // A thumb-high target (44 px) over the 28 px row: it reaches into
         // the padding above and below, so the layout doesn't move.
-        MouseArea {
+        // Pulled down it opens every tile, pushed up it closes the menu,
+        // as the rest of the sheet does; a tap switches.
+        SheetPull {
+          id: handleDrag
           objectName: "handle"
+          preventStealing: true
+          openDistance: Style.space(24)
+          shutDistance: Style.space(60)
           anchors.horizontalCenter: parent.horizontalCenter
           anchors.verticalCenter: parent.verticalCenter
           width: Math.max(96, Style.space(120))
           height: Math.max(44, parent.height)
           cursorShape: Qt.PointingHandCursor
-          onClicked: root.expanded = !root.expanded
+          onPulledDown: root.pullOpen()
+          onShut: root.dismiss()
+          onTapped: root.expanded = !root.expanded
         }
       }
     }
@@ -2068,21 +2070,16 @@ Item {
       padding: root.pad
 
       // Taps on the card stay off the scrim, which would close the sheet. A
-      // swipe up beside the list closes it, as on the sheet.
-      MouseArea {
+      // swipe up beside the list closes it and a pull down opens every
+      // tile, as on the sheet.
+      SheetPull {
         id: shadeDrag
         objectName: "shadeDrag"
         anchors.fill: parent
-        property real startY: 0
-        property real offset: 0
-        onPressed: function(mouse) { startY = mapToItem(null, 0, mouse.y).y; offset = 0 }
-        onPositionChanged: function(mouse) { offset = Math.min(0, mapToItem(null, 0, mouse.y).y - startY) }
-        onReleased: {
-          var up = offset < -Style.space(60)
-          offset = 0
-          if (up) root.dismiss()
-        }
-        onCanceled: offset = 0
+        openDistance: Style.space(24)
+        shutDistance: Style.space(60)
+        onPulledDown: root.pullOpen()
+        onShut: root.dismiss()
       }
 
       Column {

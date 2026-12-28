@@ -75,7 +75,7 @@ Item {
     if (!c) return
     run(CallModel.answerArgv(c.id))
     // Unlocked: the Phone app has the full in-call screen.
-    if (!locked) run(CallModel.openPhoneArgv(null))
+    if (!locked) showPhone(null)
   }
   function decline() { if (ringingCall) run(CallModel.declineArgv(ringingCall.id)) }
   function hangup() { run(CallModel.hangupArgv(currentCall ? currentCall.id : "")) }
@@ -87,7 +87,22 @@ Item {
     run(CallModel.replyArgv(c.number, text))
     run(CallModel.declineArgv(c.id))
   }
-  function openPhone() { if (!locked) run(CallModel.openPhoneArgv(shownCall)) }
+  function openPhone() { if (!locked) showPhone(shownCall) }
+  // The Phone app on its call page, and in front. A Phone app that runs
+  // already turns to the page but often stays behind (GTK has no activation
+  // token to raise its window with), so its window is raised here; one that
+  // isn't running yet opens in front by itself, and the request finds nothing.
+  function showPhone(call) {
+    run(CallModel.openPhoneArgv(call))
+    run(CallModel.RAISE_PHONE_ARGV)
+  }
+  // `shell call omamobile.call show ''`: the call in progress, for the
+  // status bar's chip.
+  function show() {
+    if (locked) return "locked"
+    showPhone(null)
+    return "ok"
+  }
   function fold() { folded = true; foldedFor = currentCall ? currentCall.id : "" }
   function unfold() { folded = false }
 

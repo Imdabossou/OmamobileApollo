@@ -68,6 +68,29 @@ Item {
     property int shuts: 0
   }
 
+  // The menu's handle, on a menu that follows the finger and grows when it
+  // opens, as the sheet does.
+  Item {
+    y: 500 + pull.offset
+    width: top.width
+    height: pull.opens > 0 ? 300 : 60
+
+    SheetPull {
+      id: pull
+      preventStealing: true
+      anchors.horizontalCenter: parent.horizontalCenter
+      anchors.bottom: parent.bottom
+      width: 120
+      height: 44
+      property int opens: 0
+      property int shuts: 0
+      property int taps: 0
+      onPulledDown: opens++
+      onShut: shuts++
+      onTapped: taps++
+    }
+  }
+
   TestCase {
     id: test
     name: "ShadeTouch"
@@ -194,6 +217,23 @@ Item {
       t.press(0, top, 200, 420).commit()
       t.release(0, top, 200, 420).commit()
       tryVerify(function() { return edge.shuts === 1 })
+    }
+
+    function pullBy(dy, steps, stepMs) {
+      pull.opens = 0; pull.shuts = 0; pull.taps = 0
+      wait(20)
+      drag(pull, 60, 22, 0, dy, steps, stepMs)
+      wait(50)
+      compare(pull.offset, 0)
+      return [pull.opens, pull.shuts, pull.taps]
+    }
+
+    function test_the_handle_opens_closes_and_takes_a_tap() {
+      compare(pullBy(80, 10, 16), [1, 0, 0], "a pull down opens, once")
+      compare(pullBy(60, 1, 4), [1, 0, 0], "a flick down opens")
+      compare(pullBy(-120, 10, 16), [0, 1, 0], "a push up closes")
+      compare(pullBy(-30, 6, 16), [0, 0, 0], "a short push springs back and is no tap")
+      compare(pullBy(3, 2, 16), [0, 0, 1], "a tap")
     }
   }
 }

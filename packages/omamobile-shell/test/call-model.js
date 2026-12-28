@@ -63,6 +63,8 @@ assert.deepStrictEqual(M.routeArgv("bluetooth").slice(-1), ["earpiece"], "the ca
 assert.deepStrictEqual(M.replyArgv("+12025550123", "On my way").slice(3, 10), ["org.omamobile.Messages1", "/org/omamobile/Messages1", "org.omamobile.Messages1", "Send", "ss", "+12025550123", "On my way"])
 assert.deepStrictEqual(M.openPhoneArgv(ring), ["omaphone", "--incoming", "/c/1"])
 assert.deepStrictEqual(M.openPhoneArgv(active), ["omaphone", "--in-call"])
+// and its window, by the class its desktop file has
+assert.deepStrictEqual(M.RAISE_PHONE_ARGV, ["hyprctl", "dispatch", 'hl.dsp.focus({ window = "class:org.omamobile.Phone" })'])
 assert.ok(M.answerArgv("x; rm -rf ~").every((a) => typeof a === "string"), "arguments stay argv entries")
 console.log("ok - call model: busctl requests, never a shell, and no dialling")
 

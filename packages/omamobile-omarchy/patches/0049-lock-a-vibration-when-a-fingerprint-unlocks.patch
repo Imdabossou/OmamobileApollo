@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MIT
+# Lock: a short vibration when a fingerprint unlocks the phone, so a finger
+# on a sensor that isn't under the eyes (the power key on the Mi 10T Pro)
+# knows it worked. feedbackd plays it (button-pressed), so the user's
+# vibration setting applies; without feedbackd's fbcli nothing happens. A
+# PIN gets none: its keys already answer the finger.
+#
+# Against Omarchy 4.5.0 (4.5.0-3).
+diff --git i/shell/plugins/lock/Service.qml w/shell/plugins/lock/Service.qml
+--- i/shell/plugins/lock/Service.qml
++++ w/shell/plugins/lock/Service.qml
+@@ -470,6 +470,10 @@
+       // A match after a run of misses is the recovery too; the unlock resets
+       // the streak without settling, so log it here or it leaves no trace.
+       if (fingerprintUnreachedStreak > 0) logEvent("fingerprint-recovered: streak=" + fingerprintUnreachedStreak)
++      // A short tap of the vibration motor, as elsewhere on the phone
++      // (feedbackd's button-pressed: the feedback setting decides; nothing
++      // without fbcli, which needs its input held open for the tap to play).
++      Quickshell.execDetached(["sh", "-c", "command -v fbcli >/dev/null 2>&1 && sleep 1 | fbcli -E button-pressed"])
+       finishUnlock()
+     } else {
+       settleFingerprintAttempt(result === PamResult.Error)

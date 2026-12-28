@@ -458,7 +458,7 @@ Item {
             anchors.centerIn: parent
             width: parent.width
             height: Math.max(parent.height, root.barSize)
-            onClicked: Quickshell.execDetached(["omaphone", "--in-call"])
+            onClicked: Quickshell.execDetached(["omarchy-shell", "shell", "call", "omamobile.call", "show", ""])
           }
         }
 

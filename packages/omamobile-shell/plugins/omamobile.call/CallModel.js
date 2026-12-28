@@ -184,6 +184,9 @@ function openPhoneArgv(call) {
   return ["omaphone", "--in-call"]
 }
 
+// Brings the Phone app's window to the front, on whichever workspace it is.
+var RAISE_PHONE_ARGV = ["hyprctl", "dispatch", 'hl.dsp.focus({ window = "class:org.omamobile.Phone" })']
+
 // Answer when the handle was dragged up past `threshold` (0..1 of the
 // travel), decline when dragged down past it, otherwise spring back.
 function swipeResult(fraction, threshold) {
@@ -200,6 +203,6 @@ if (typeof module !== "undefined") {
     ringing: ringing, current: current, mode: mode, title: title, subtitle: subtitle,
     formatNumber: formatNumber, initials: initials, stateLabel: stateLabel, duration: duration,
     answerArgv: answerArgv, declineArgv: declineArgv, hangupArgv: hangupArgv, muteArgv: muteArgv,
-    routeArgv: routeArgv, replyArgv: replyArgv, openPhoneArgv: openPhoneArgv, swipeResult: swipeResult
+    routeArgv: routeArgv, replyArgv: replyArgv, openPhoneArgv: openPhoneArgv, RAISE_PHONE_ARGV: RAISE_PHONE_ARGV, swipeResult: swipeResult
   }
 }

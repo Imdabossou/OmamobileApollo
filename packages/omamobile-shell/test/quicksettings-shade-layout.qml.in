@@ -33,6 +33,10 @@ TestCase {
             property real offset: 0
         }
         QtObject {
+            id: handleDrag
+            property real offset: 0
+        }
+        QtObject {
             id: shadeDrag
             property real offset: 0
         }

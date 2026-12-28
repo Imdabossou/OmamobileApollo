@@ -90,6 +90,7 @@ extras.
 **Everything changed is listed here**, program by program; what isn't named is
 Omamobile's or the distribution's own. *Device* is what the phone's hardware
 needs, *general* helps any phone, *extra* is a matter of taste.
+[`device/apollo/check-readme`](device/apollo/check-readme) compares this list with the code.
 
 ### New here
 
@@ -99,9 +100,59 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | [`omamobile-device-apollo`](packages/omamobile-device-apollo) | device | The phone's services and its `apollo-*` switches: modem, sensors, cameras, fingerprint, NFC, fast charging, the partition guard |
 | [`fingerprint/`](fingerprint), the apollo bridge | device | The reader in the power key |
 | [`q6voiced`](packages/q6voiced) | device | Sound in calls |
-| [Omaremote](https://github.com/Imdabossou/Omaremote) | device | The infrared remote app, with its quick settings tile |
-| [OmaNFC](https://github.com/Imdabossou/OmaNFC) | extra | An app to read, write and check NFC tags. Early: no release yet, and not in the image; build it from its repository |
-| [SqueekboardSwipe](https://github.com/Imdabossou/SqueekboardSwipe), in place of [`squeekboard`](packages/squeekboard) | extra | Slide from letter to letter to type a word; Settings, Keyboard turns it off; the right height on a screen scaled by a fraction |
+
+### Our own apps
+
+Each has its own repository, and works on other phones too.
+
+| App | In the image | What it does |
+| --- | --- | --- |
+| [Omaremote](https://github.com/Imdabossou/Omaremote) ([package](packages/omaremote)) | yes | Remote control for TVs and more over the infrared blaster, with a quick settings tile |
+| [SqueekboardSwipe](https://github.com/Imdabossou/SqueekboardSwipe), in place of [`squeekboard`](packages/squeekboard) | yes | The on-screen keyboard with swipe typing: slide from letter to letter. Settings, Keyboard turns it off; the right height on a screen scaled by a fraction |
+| [OmaNFC](https://github.com/Imdabossou/OmaNFC) | not yet | Reads, writes, erases and checks NFC tags: links, notes, Wi-Fi logins, contacts. Early, no release yet: build it from its repository |
+
+### The kernel
+
+A community SM8250 tree (postmarketOS's, 7.2) with this phone's device tree and
+70 patches, all in [`device/apollo/kernel/`](device/apollo/kernel) by number:
+
+| Part | Patches | What they do |
+| --- | --- | --- |
+| Board and screen | 0001, 0002, 0060, 0062 | The Novatek panel, the chip's vendor name, the display's clock off in sleep and back after it |
+| Touch | 0003, 0026 | The touch chip in the panel, and double tap on a dark screen |
+| Modem | 0004, 0005, 0008, 0011, 0027, 0054-0056 | The external SDX55M modem behind PCIe: starting it without flash, its link to the audio DSP, and keeping it on in sleep |
+| Sound and calls | 0006, 0007, 0025, 0028, 0030, 0051, 0052, 0063-0069 | The speaker amps and microphones, call audio, calls on Bluetooth and USB headsets, calls on a second SIM; amps that start silently, a limit on the earpiece, and no way to reach the amps behind the driver's back, after loud buzzes and booms; an audio DSP that sleeps |
+| Proximity | 0009, 0010, 0029 | Ultrasound in the audio DSP, as this phone has no sensor chip |
+| Fingerprint | 0012 | The call into the secure firmware that Xiaomi's software needs |
+| Battery and charging | 0013, 0020-0022, 0037, 0038, 0041, 0057, 0061 | The charge limit, 33 W through the charge pump, never over the battery's voltage, a full battery shown as 100 %, the coulomb counter |
+| Cameras | 0014-0019, 0024, 0031, 0032, 0039, 0040, 0043, 0044, 0059 | Drivers for the sensors, C-PHY, 27 and 108 MP, 120 fps, the focus motor and the camera's bus |
+| Video codec | 0034-0036, 0042, 0047 | Hardware decoding and encoding with the phone's own firmware, also upright |
+| Vibration | 0023, 0046, 0048, 0049 | Strength that can be set, no rattle, no endless buzz |
+| Wi-Fi and Bluetooth | 0033, 0070 | The board's own sleep clock, and **Bluetooth's missing antenna supply, which made the range very short** |
+| NFC | 0045 | No lock-up when it is switched off while in use |
+| Storage and sleep | 0050, 0053, 0058 | Clocks and power votes that kept the chip awake |
+
+New drivers beside the patches: the camera stabiliser (`apollo-ois.c`), the
+fingerprint reader (`fpc1020-tee.c`), the modem's start (`mhi_sahara.c`,
+`sdx55m-pon.c`), the panel (`panel-novatek-nt36675.c`), ultrasound
+(`q6afe-mius.c`) and the secure firmware's door (`qseecom-user.c`).
+
+### The phone's own services
+
+In [`omamobile-device-apollo`](packages/omamobile-device-apollo); all *device*.
+
+| For | What runs |
+| --- | --- |
+| First start | [`omamobile-apollo-firmware`](packages/omamobile-device-apollo/bin/omamobile-apollo-firmware) copies the phone's firmware from its own Android partitions, so none is shipped here; [`apollo-addr`](packages/omamobile-device-apollo/bin/apollo-addr) and [`apollo-identity`](packages/omamobile-device-apollo/bin/apollo-identity) give it its own Wi-Fi and Bluetooth addresses and its name; [`omamobile-apollo-display-wait`](packages/omamobile-device-apollo/bin/omamobile-apollo-display-wait) waits for the screen |
+| Safety | A read-only guard on every partition but the system's own (`udev/10-omamobile-storage.rules`); [`apollo-watchdog`](packages/omamobile-device-apollo/bin/apollo-watchdog) restarts a hung phone |
+| Speakers | [`apollo-speaker-cal`](packages/omamobile-device-apollo/bin/apollo-speaker-cal), [`apollo-amp-tune`](packages/omamobile-device-apollo/bin/apollo-amp-tune), [`apollo-alsa-state`](packages/omamobile-device-apollo/bin/apollo-alsa-state) and [`apollo-sound-wait`](packages/omamobile-device-apollo/bin/apollo-sound-wait): the factory calibration and Cirrus's protection, loaded before any sound; a speaker filter |
+| Calls | [`apollo-voicecal`](packages/omamobile-device-apollo/bin/apollo-voicecal) (Xiaomi's call tuning), [`apollo-call-mute`](packages/omamobile-device-apollo/bin/apollo-call-mute), [`apollo-call-headset`](packages/omamobile-device-apollo/bin/apollo-call-headset) (Bluetooth and USB headsets), [`apollo-call-line`](packages/omamobile-device-apollo/bin/apollo-call-line) (the SIM a call is on); WirePlumber scripts that keep app sound out of a call and move sound to a headset when it connects |
+| Modem and SIMs | [`apollo-modem`](packages/omamobile-device-apollo/bin/apollo-modem), [`apollo-efs-sync`](packages/omamobile-device-apollo/bin/apollo-efs-sync), [`apollo-qrtr-seq`](packages/omamobile-device-apollo/bin/apollo-qrtr-seq), [`apollo-mobile-data`](packages/omamobile-device-apollo/bin/apollo-mobile-data) (data set up from the SIM), [`apollo-sim-watch`](packages/omamobile-device-apollo/bin/apollo-sim-watch) (a SIM put in later), [`apollo-sim-main`](packages/omamobile-device-apollo/bin/apollo-sim-main) (which SIM has data); the hotspot |
+| Location | [`omamobile-gnss`](packages/omamobile-device-apollo/bin/omamobile-gnss) and [`apollo-gnss-xtra`](packages/omamobile-device-apollo/bin/apollo-gnss-xtra): GPS in the modem, with assistance data for a quick first fix |
+| Charging | [`apollo-fastcharge`](packages/omamobile-device-apollo/bin/apollo-fastcharge) and [`apollo-fastchargd`](packages/omamobile-device-apollo/bin/apollo-fastchargd): 33 W, watched by the battery's own gauge; the charge limit |
+| Sensors and screen | [`apollo-sensors`](packages/omamobile-device-apollo/bin/apollo-sensors), [`apollo-autobrightness`](packages/omamobile-device-apollo/bin/apollo-autobrightness), [`apollo-proximity`](packages/omamobile-device-apollo/bin/apollo-proximity) and [`apollo-proximityd`](packages/omamobile-device-apollo/bin/apollo-proximityd) (screen off at the ear), [`apollo-touch-boost`](packages/omamobile-device-apollo/bin/apollo-touch-boost) (quick while a finger is on the screen) |
+| Other hardware | [`apollo-camera`](packages/omamobile-device-apollo/bin/apollo-camera), [`apollo-fingerprint`](packages/omamobile-device-apollo/bin/apollo-fingerprint), [`apollo-notification-light`](packages/omamobile-device-apollo/bin/apollo-notification-light), [`apollo-usb-gadget`](packages/omamobile-device-apollo/bin/apollo-usb-gadget), [`apollo-rtc`](packages/omamobile-device-apollo/bin/apollo-rtc) (the clock across restarts), [`apollo-driver`](packages/omamobile-device-apollo/bin/apollo-driver) (switches for vibration, NFC, infrared and USB-C) |
+| Programs' settings | Firefox and mpv use the video chip, Thunderbird fits the screen, sleep and the power key |
 
 ### Programs with patches
 
@@ -114,14 +165,18 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | [`monologue`](packages/monologue) | general | Omarchy's webcam recorder finds a phone's built-in cameras, turns the picture upright, records with the chip's encoder fits on an upright screen, and mirrors only the front camera |
 | [`ffmpeg`](packages/ffmpeg) | device | Video on the chip: decoding without copying (Firefox, mpv), HDR, encoding at any size with every frame kept |
 | [`modemmanager`](packages/modemmanager), [`msm-modem-uim-selection`](packages/msm-modem-uim-selection), [`81voltd`](packages/81voltd) | device | The external modem behind PCIe: mobile data beside calls, both SIMs, VoLTE; the call connection stays up in sleep, and the modem no longer wakes the phone every few seconds |
-| [`callaudiod`](packages/callaudiod) | device | Speakerphone where the speaker and the earpiece are separate voice profiles |
+| [`callaudiod`](packages/callaudiod) | device | Speakerphone where the speaker and the earpiece are separate voice profiles; only a call's own output becomes the default in a call |
 | [`omaphone`](packages/omaphone) (Phone) | general | A ringing call stays with the shell's Answer and Decline until it is answered |
 | [`omatel-agent`](packages/omatel) | general | Texts resent from Google Messages lose the tag it adds; the original is kept. Both SIMs of a dual SIM phone: calls and texts on each, answered on the one they came to |
+| [`omamessages`](packages/omamessages) (Messages) | general | A newer commit than the last release: a number without a country code goes to the country of the time zone, not to +1 |
+| [`omamobile-omarchy`](packages/omamobile-omarchy) | general | One more patch to Omarchy's lock screen: a short vibration when a fingerprint unlocks |
 | [`hyprland`](packages/hyprland) | general | A window that needs more than the screen, in any app, is drawn smaller so that all of it is there |
 | | extra | A workspace that follows the finger, for switching apps |
 | [`omamobile-waydroid`](packages/omamobile-waydroid) | general | Android apps through Waydroid. Tested and working on this phone, and our build keeps the cameras working beside it, but it's not in the image at the moment because it drains the battery too fast ([notes](device/apollo/NOTES.md#android-apps-with-waydroid-2026-12-26)) |
 
 ### In Omamobile's shell and Settings
+
+In [`omamobile-shell`](packages/omamobile-shell) and [`omamobile-settings`](packages/omamobile-settings).
 
 | What | For |
 | --- | --- |
@@ -134,11 +189,18 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | Settings, Vibration: on or off, and how strong | general |
 | Settings, Sound: the stock phone's equalizer for everything that plays, with its presets | device |
 | Settings, Sound: where sound plays and which microphone records | general |
+| Settings, Sound: the quality of Bluetooth headphones with LDAC: adaptive, always highest (990 kbit/s) or far reach (330) | general |
 | Settings, Sound: volumes of their own for media, ringtone and notifications, and alarms, as on Android; the volume keys change the one that sounds, and a call keeps its own | general |
 | Settings, SIM cards: which slot is used; with two SIMs, the one for mobile data and the one for new calls and texts | general |
 | The call card says which of two SIMs rings | general |
 | Settings, Display: windows that fit the screen, on or off | general |
 | Settings pages taller than the screen scroll | general |
+| Settings, About: the device's name where a device package or the owner gives one | general |
+| The watts going in or out beside the battery, as an option | general |
+| Music that a call paused waits until a Bluetooth headset is back in its music mode | general |
+| A Remote tile on phones with an infrared transmitter | general |
+| Apps open at their final size, and the home screen no longer moves under them | general |
+| A quick flick closes a card in recent apps | general |
 | Settings, Keyboard: how tall it is, upright and on its side | general |
 | The bar comes back after a full-screen video; no gap or rounded corners around a full-screen app | general |
 | Pop-ups keep their own size, centred, with their buttons in reach | general |
@@ -159,7 +221,19 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | The volume and brightness display shows on the lock screen too, for a call answered there | general |
 | The fingerprint reader works after a sleep that cut a finger check short | device |
 | Apps start with the processor at full speed for 4 seconds (Firefox: 1.0 s to its window instead of 2.2 s) | general |
+| The keyboard's colours for swipe typing: the finger's trail and the words it may have meant | general |
 | App switching after Android's: the app follows the finger on the home pill, sideways and up into recent apps, with a tick of the motor; the pill is on every screen | extra |
+
+### Build tools
+
+| What | For |
+| --- | --- |
+| [`fingerprint/Makefile.apollo`](fingerprint/Makefile.apollo) and its bridge | device |
+| [`device/apollo/check-release`](device/apollo/check-release): no public image holds an owner's keys, networks or addresses | device |
+| [`device/apollo/personalise`](device/apollo/personalise): name, PIN, Wi-Fi and SSH key into the owner's own copy | device |
+| [`device/apollo/vm`](device/apollo/vm): starts an image in a virtual machine first | device |
+| [`device/apollo/check-readme`](device/apollo/check-readme): this list leaves nothing out | device |
+| [`tools/`](tools) and [`rootfs/`](rootfs): small changes to `build-packages`, `build-rootfs`, `nv-backup` and `phone-smoke` for this phone, and a mirror to try first | general |
 | The watts beside the battery, off by default | extra |
 
 What each piece is, where it came from and what is still unknown:

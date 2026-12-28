@@ -889,7 +889,8 @@ patches 0058 to 0060) goes over ours (the first 2026-12-20 image went out
 with it). The device package asks for `mesa>=1:26.3`, so an image with the wrong one
 doesn't build.
 
-**Before anything is published:** `device/apollo/check-release ROOTFS.img.zst.part*
+**Before anything is published:** `device/apollo/check-readme` (the README names
+every change), and `device/apollo/check-release ROOTFS.img.zst.part*
 boot.img boot-probe.img` (under a minute). It fails on SSH keys, saved networks, VPN files,
 passwords, host or signing keys, and on any term of the owner's private list
 (`~/.config/omamobile/private-terms`) anywhere in the images. Never publish what

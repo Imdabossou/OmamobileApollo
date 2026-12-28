@@ -22,7 +22,10 @@ While a call rings or runs it also holds a logind sleep inhibitor (block
 mode), so the phone doesn't sleep under the call: logind refuses suspend,
 and omamobile-sleepd doesn't ask (device/cheetah/SUSPEND-PLAN.md 6.1).
 
---observe only reports: no wake, no name, no inhibitor. The status bar's
+Music and video pause for a call that rings (not a silenced one) or runs,
+and what this paused plays on after it, as on Android.
+
+--observe only reports: no wake, no name, no inhibitor, no pause. The status bar's
 call chip runs it that way beside the call card's own copy.
 
 Numbers and names travel to the plugin on stdout only; nothing is logged.
@@ -122,6 +125,68 @@ class SleepHold:
         return self.fd is not None
 
 
+class MediaPause:
+    """Pauses the media players (MPRIS) that play while `update(True)`, once
+    per call, and has those play on, if they are still paused, on
+    `update(False)`: after a moment, when the call's sound has gone."""
+
+    PREFIX = "org.mpris.MediaPlayer2."
+    PATH = "/org/mpris/MediaPlayer2"
+    PLAYER = "org.mpris.MediaPlayer2.Player"
+    RESUME_MS = 1500
+
+    def __init__(self, bus, later):
+        self.bus, self.later, self.paused = bus, later, None
+
+    def players(self):
+        import dbus
+        try:
+            return [str(n) for n in self.bus.list_names() if str(n).startswith(self.PREFIX)]
+        except dbus.DBusException:
+            return []
+
+    def status(self, name):
+        import dbus
+        try:
+            return str(self.bus.get_object(name, self.PATH, introspect=False).Get(
+                self.PLAYER, "PlaybackStatus", dbus_interface=PROPS, timeout=1))
+        except dbus.DBusException:
+            return ""
+
+    def tell(self, name, what):
+        import dbus
+        try:
+            self.bus.get_object(name, self.PATH, introspect=False).get_dbus_method(what, self.PLAYER)(
+                reply_handler=lambda *_a: None, error_handler=lambda *_a: None)
+        except dbus.DBusException:
+            pass
+
+    def update(self, want):
+        if want and self.paused is None:
+            self.paused = [n for n in self.players() if self.status(n) == "Playing"]
+            for name in self.paused:
+                self.tell(name, "Pause")
+        elif not want and self.paused is not None:
+            names, self.paused = self.paused, None
+            if names:
+                self.later(self.RESUME_MS, lambda: self.resume(names))
+
+    def resume(self, names):
+        if self.paused is not None:
+            # another call came: they play on after that one
+            self.paused += [n for n in names if n not in self.paused]
+        else:
+            for name in names:
+                if self.status(name) == "Paused":
+                    self.tell(name, "Play")
+        return False
+
+
+def wants_quiet(calls):
+    """Whether media pauses for these calls (state_line's)."""
+    return any(not c["silenced"] or c["state"] != "ringing-in" for c in calls)
+
+
 def test_hold(path):
     """For tests: a SleepHold that writes "hold" and "release" to a file
     instead of asking logind."""
@@ -168,8 +233,9 @@ def main(argv):
     if not observe:
         test_log = os.environ.get("OMAMOBILE_CALL_WATCH_HOLD_LOG")
         hold = test_hold(test_log) if test_log else SleepHold()
+    media = None if observe else MediaPause(bus, GLib.timeout_add)
 
-    def emit():
+    def report():
         """Report the agent's state; returns it, written or not."""
         agent = bus.name_has_owner(PHONE)
         calls, props = [], {}
@@ -191,6 +257,13 @@ def main(argv):
             sys.stdout.flush()
         except (BrokenPipeError, OSError):
             loop.quit()
+        return line
+
+    def emit():
+        """report(), and then the music: a slow player never holds up the card."""
+        line = report()
+        if media is not None:
+            media.update(wants_quiet(json.loads(line)["calls"]))
         return line
 
     def incoming(*_args):

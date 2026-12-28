@@ -134,10 +134,24 @@ change_running() {
     i=$((i + 1))
   done
 }
+# Lead the sound around the filter before it stops: WirePlumber pauses the player when what it plays into goes away, as
+# for headphones pulled out. Gives up after 2 seconds, and then the player may pause.
+around() {
+  local ids id n
+  sc is-active "$unit" || return 0
+  ids=$(timeout 3 pw-dump 2>/dev/null | jq -r --arg n "$node-" '.[] | select(.type == "PipeWire:Interface:Node") |
+    select(.info.props."media.class" == "Audio/Sink" and ((.info.props."node.name" // "") | startswith($n))) | .id') || return 0
+  for id in $ids; do timeout 2 pw-metadata -n filters "$id" filter.smart.disabled true Spa:String:JSON >/dev/null 2>&1 || true; done
+  for n in 1 2 3 4 5 6 7 8 9 10; do
+    timeout 2 pw-link -l 2>/dev/null | grep -q "^$node-[0-9]*:" || return 0
+    sleep 0.2
+  done
+}
 # Make the sound follow LEVELS: a running filter is changed without a gap
 apply() {
   if [[ $1 == "$flat" ]]; then
     rm -f -- "$active"
+    around
     sc stop "$unit" || true
   else
     save "$active" "$1"

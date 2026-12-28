@@ -70,6 +70,9 @@ sound event a; a=$last; is a 0.62 "a ringtone over music"; is phone 0.40 "music 
 sound Alarm b; sleep 0.5; is b 1.00 "an alarm over music isn't boosted"; is phone 0.40 "music under it"; stop $last; stop "$song"
 sleep 0.6; is phone 0.40 "after the music"
 sound event a; is phone 0.25 "a ringtone after the music"; is a 1.00 "it is whole again"; stop $last; is phone 0.40 "after it"
+# Music that stops under a ringtone, as for a call: the ringtone has its volume whole.
+sound Music song; song=$last; sleep 1; sound event a; is a 0.62 "a ringtone over music again"
+stop "$song"; is phone 0.25 "the music stopped"; is a 1.00 "the ringtone is whole"; stop $last; is phone 0.40 "after both"
 # What Settings asks and sets.
 volume() { bash "$src/backends/volume.sh" "$@"; }
 [[ $(volume get) == '{"available":true,"media":40,"ring":25,"alarm":90}' ]] || fail "Settings reads $(volume get)"

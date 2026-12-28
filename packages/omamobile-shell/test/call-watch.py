@@ -66,6 +66,11 @@ check("a refused hold leaves the phone unheld", hold.update(True) is False and h
 hold.update(True)
 check("and is tried again at the next update", len(tries) == 2, tries)
 
+calls = [{"state": "ringing-in", "silenced": True}]
+check("a silenced call that rings doesn't pause music", cw.wants_quiet(calls) is False and cw.wants_quiet([]) is False)
+check("one that rings or was answered does", cw.wants_quiet([{"state": "ringing-in", "silenced": False}])
+      and cw.wants_quiet([{"state": "active", "silenced": True}]))
+
 # ---------------------------------------------------------------- on a bus
 
 
@@ -122,6 +127,42 @@ print("ready", flush=True)
 GLib.MainLoop().run()
 '''
 
+    player_src = r'''
+import sys, dbus, dbus.service, dbus.mainloop.glib
+from gi.repository import GLib
+dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+IFACE = "org.mpris.MediaPlayer2.Player"
+class Player(dbus.service.Object):
+    status = sys.argv[2]
+    @dbus.service.method(dbus.PROPERTIES_IFACE, in_signature="ss", out_signature="v")
+    def Get(self, i, p): return self.status
+    @dbus.service.method(IFACE)
+    def Pause(self): self.status = "Paused"
+    @dbus.service.method(IFACE)
+    def Play(self): self.status = "Playing"
+bus = dbus.SessionBus()
+name = dbus.service.BusName("org.mpris.MediaPlayer2." + sys.argv[1], bus)
+player = Player(bus, "/org/mpris/MediaPlayer2")
+print("ready", flush=True)
+GLib.MainLoop().run()
+'''
+
+    def start_player(name, status):
+        p = subprocess.Popen([sys.executable, "-c", player_src, name, status], stdout=subprocess.PIPE, text=True)
+        assert p.stdout.readline().strip() == "ready"
+        return p
+
+    def plays(name, want, timeout=4):
+        """Whether the player reaches the status in time."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            now = dbus.SessionBus().get_object("org.mpris.MediaPlayer2." + name, "/org/mpris/MediaPlayer2").Get(
+                "org.mpris.MediaPlayer2.Player", "PlaybackStatus", dbus_interface="org.freedesktop.DBus.Properties")
+            if now == want:
+                return True
+            time.sleep(0.1)
+        return False
+
     def start_agent():
         p = subprocess.Popen([sys.executable, "-c", agent_src], stdout=subprocess.PIPE, text=True)
         assert p.stdout.readline().strip() == "ready"
@@ -168,6 +209,7 @@ GLib.MainLoop().run()
                 time.sleep(0.05)
             check("holds org.omamobile.CallCard", bus.name_has_owner("org.omamobile.CallCard"))
 
+            players = [start_player("song", "Playing"), start_player("idle", "Paused")]
             agent = start_agent()
             try:
                 up = until(lambda v: v["agent"])
@@ -177,6 +219,7 @@ GLib.MainLoop().run()
                 check("a ringing call is reported with its caller",
                       ringing is not None and ringing["calls"][0]["name"] == "Ada Lovelace", ringing)
                 check("a ringing call holds sleep off", holds() == ["hold"], holds())
+                check("a ringing call pauses the music", plays("song", "Paused"))
                 control("answer")
                 active = until(lambda v: v["calls"] and v["calls"][0]["state"] == "active")
                 check("the answered call is reported", active is not None and active["calls"][0]["answeredMs"] == 2000, active)
@@ -187,10 +230,17 @@ GLib.MainLoop().run()
                 ended = until(lambda v: v["calls"] == [])
                 check("the ended call goes away", ended is not None)
                 check("the hold lasts the call and ends with it", holds() == ["hold", "release"], holds())
+                check("the music plays on after the call", plays("song", "Playing"))
+                check("what was paused before stays paused", plays("idle", "Paused", 1))
                 control("quiet")
                 quiet = until(lambda v: v["calls"] and v["calls"][0]["id"] == "/c/9")
                 check("a silenced call is marked silenced", quiet is not None and quiet["calls"][0]["silenced"] is True, quiet)
+                time.sleep(0.5)
+                check("the music plays through a silenced call", plays("song", "Playing", 1))
             finally:
+                for p in players:
+                    p.terminate()
+                    p.wait(timeout=5)
                 agent.terminate()
                 agent.wait(timeout=5)
             gone = until(lambda v: not v["agent"])

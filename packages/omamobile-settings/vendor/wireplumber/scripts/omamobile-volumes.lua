@@ -5,7 +5,8 @@
 -- While one of them sounds and no media plays, the output has its volume: the
 -- volume keys then change that one, and media gets its own back afterwards.
 -- When media plays along, the output stays as it is and the sound itself is
--- made quieter; never louder, which would distort. Calls have an output of
+-- made quieter; never louder, which would distort. When that media stops, as for
+-- a call that rings, the output is lent after all. Calls have an output of
 -- their own, with its own volume: nothing is touched there.
 --
 -- The metadata object "omamobile-volumes" has the volumes, for the Settings
@@ -193,6 +194,30 @@ local function sound_starts (stream, group)
   make (stream, own)
 end
 
+-- Media stopped under a sound that was made quieter for it.
+local function media_stops ()
+  local node = next (sounding) and not lent and output ()
+  if not node or in_call (node) or media_plays () then
+    return
+  end
+  local group = "ring"
+  for _, one in pairs (sounding) do
+    if one == "alarm" then
+      group = one
+    end
+  end
+  lend (node, group)
+  if not lent then
+    return
+  end
+  for id in pairs (sounding) do
+    local stream = manager ("node"):lookup { Constraint { "bound-id", "=", id, type = "gobject" } }
+    if stream then
+      make (stream, 1)
+    end
+  end
+end
+
 -- A node that is gone says nothing about itself any more, so look which are left.
 local function sound_ends ()
   local ended = false
@@ -240,6 +265,20 @@ SimpleEventHook {
   },
   execute = function (_)
     sound_ends ()
+    media_stops ()
+  end
+}:register ()
+
+SimpleEventHook {
+  name = "omamobile/media-stops",
+  interests = {
+    EventInterest {
+      Constraint { "event.type", "=", "node-state-changed" },
+      Constraint { "media.class", "=", "Stream/Output/Audio" },
+    },
+  },
+  execute = function (_)
+    media_stops ()
   end
 }:register ()
 

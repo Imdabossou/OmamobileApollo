@@ -23,6 +23,22 @@ cat > "$tmp/bin/pw-cli" <<'F'
 #!/bin/bash
 echo "pw-cli $*" >> "$T/calls"
 F
+# PipeWire with the two filters (41 and 43 are their other ends), the song playing into one until it is led around
+cat > "$tmp/bin/pw-dump" <<'F'
+#!/bin/bash
+n() { printf '{"id":%s,"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"%s","media.class":"%s"}}}' "$@"; }
+echo "[$(n 40 omamobile-equalizer-0 Audio/Sink),$(n 41 omamobile-equalizer-0.output Stream/Output/Audio),$(n 42 omamobile-equalizer-1 Audio/Sink),$(n 43 omamobile-equalizer-1.output Stream/Output/Audio),$(n 50 speaker Audio/Sink),{\"id\":1,\"type\":\"PipeWire:Interface:Core\"}]"
+F
+cat > "$tmp/bin/pw-metadata" <<'F'
+#!/bin/bash
+echo "pw-metadata $*" >> "$T/calls"
+F
+cat > "$tmp/bin/pw-link" <<'F'
+#!/bin/bash
+echo "omamobile-equalizer-0.output:output_FL"
+grep -q 'filters 42 ' "$T/calls" || echo "omamobile-equalizer-0:playback_FL"
+echo looked >> "$T/calls"
+F
 chmod +x "$tmp"/bin/*
 run() { env T="$tmp" SRC="$src" PATH="$tmp/bin:/usr/bin:/bin" NONE="${NONE:-}" STUCK="${STUCK:-}" OMAMOBILE_PIPEWIRE_DIRS="$tmp/pw" XDG_CONFIG_HOME="$tmp/config" XDG_RUNTIME_DIR="$tmp/run" bash "$src/backends/equalizer.sh" "$@" || true; }
 eq() { [[ $1 == "$2" ]] || { echo "FAIL: got $1, want $2" >&2; exit 1; }; }
@@ -47,9 +63,12 @@ eq "$(grep -oE 'filter.smart.(name|after|target) .*' "$tmp/run/omamobile-equaliz
 filter.smart.after = [ "omamobile-equalizer" "speaker-tuning" ]
 filter.smart.name = "omamobile-equalizer"
 filter.smart.target = { node.name = "alsa_output.speaker" }'
-# back to the default stops the filter, and the levels by hand are kept
+# back to the default leads the sound around the filter and stops it, and the levels by hand are kept
 has "$(run set preset flat)" '"preset":"flat","levels":[0,0,0,0,0,0,0],"custom":[-10,10,0,0.5,-0.5,-0.5,5]'
-eq "$(calls)" stop
+eq "$(calls)" 'pw-metadata -n filters 40 filter.smart.disabled true Spa:String:JSON
+pw-metadata -n filters 42 filter.smart.disabled true Spa:String:JSON
+looked
+stop'
 [[ ! -e $tmp/config/omamobile/equalizer ]]
 has "$(run set preset custom)" '"preset":"custom","levels":[-10,10,0,0.5,-0.5,-0.5,5]'
 # levels set by hand to nothing are the default

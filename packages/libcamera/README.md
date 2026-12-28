@@ -81,6 +81,8 @@ in the table. See `device/cheetah/CAMERA-PLAN.md`, section 5.2.
 | `0064-ipa-simple-af-Focus-again-on-another-scene.patch` | Continuous autofocus scans again when the camera is pointed at something else, and doesn't settle for a weak peak near where the lens was |
 | `0065-software_isp-Mirror-the-neighbours-at-the-frame-edge.patch` | The GPU debayer takes the neighbour on the other side at the frame's edge: the outermost rows and columns came out tinted |
 | `0066-ipa-simple-awb-Do-not-start-from-a-black-frame.patch` | The white balance leaves black frames out: the first one could set the red gain to nearly 0, for a picture without red for seconds |
+| `0067-ipa-simple-Default-to-30-fps.patch` | 30 fps when the application sets no FrameDurationLimits, not the mode's top speed |
+| `0068-ipa-simple-awb-Stay-near-the-colours-of-real-light.patch` | With a `ctCurve`, the automatic white balance stays within about 22% of a real light's colour: in a dark room with a blue keyboard the red gain went to 4, for orange keys and red grain |
 | `libcamera-fix-python3.14-macro-redefinition.patch` | Arch's patch, unchanged (sha512 `8b54cbdf…`) |
 | `.SRCINFO` | `makepkg --printsrcinfo` output |
 

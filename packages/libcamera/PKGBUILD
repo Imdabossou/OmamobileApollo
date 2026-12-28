@@ -212,7 +212,9 @@
 #    the white balance waits for a frame that is not black.
 #  - 0067-ipa-simple-Default-to-30-fps.patch:
 #    30 fps without FrameDurationLimits, not the mode's top speed.
-#  - pkgrel 4.32, so it sorts above Arch Linux ARM's 0.7.2-4.
+#  - 0068-ipa-simple-awb-Stay-near-the-colours-of-real-light.patch:
+#    a room lit by a blue lamp stays blue, without four times the red grain.
+#  - pkgrel 4.33, so it sorts above Arch Linux ARM's 0.7.2-4.
 #
 # Maintainers of the original: David Runge, Carl Smedstad.
 
@@ -225,7 +227,7 @@ pkgname=(
   python-libcamera
 )
 pkgver=0.7.2
-pkgrel=4.32
+pkgrel=4.33
 pkgdesc="A complex camera support library for Linux, Android, and ChromeOS (Omamobile: gs201 CSIS)"
 arch=(aarch64)
 url="https://libcamera.org/"
@@ -325,6 +327,7 @@ source=(
   0065-software_isp-Mirror-the-neighbours-at-the-frame-edge.patch
   0066-ipa-simple-awb-Do-not-start-from-a-black-frame.patch
   0067-ipa-simple-Default-to-30-fps.patch
+  0068-ipa-simple-awb-Stay-near-the-colours-of-real-light.patch
 )
 sha512sums=('a5656356617a01a7e8feb535380869d38b7c58139c7f99385af355629d3e1927bbd8847f7bec755c753c72f6b065df76de53c15f9af2e5901e83e7a144a2ddcd'
             '8b54cbdf6ed767ae8d52a14480a4653f4f3a1c2187c4ccf7ceb65eaa60c819cce514122591d6e0c2dfc39d7482739f8fdd4090dbaf63701445510eefc88fb19f'
@@ -394,7 +397,8 @@ sha512sums=('a5656356617a01a7e8feb535380869d38b7c58139c7f99385af355629d3e1927bbd
             '8698c5beabb53987db304addf80aa22b810f83d2a19bd9c658908556854f0cb6a569fde630738353a694c269d2a52f7579395e0810ad532c128579c4b1c546c9'
             '34c2941f800cd516f7b8ac5f8782355d08c28e91e595c38f4a7c609e73d56ba998c0a445d055f6ce515ca0f1a221dc4aab1487cf0af5b56a046b53f4bd7f7166'
             '7150e570cee6578356719d4c351609892c51933cfd6ac4a9f1e5a6326168412f0d12f05793074635b69828520d31f5cc9e69d5bea223e722f809ec35f2d7b4ee'
-        '670307af74bd7e63bede9222ecc41ed095763ccf787443091b1cdc6c1bff4c859b1454d8684de4eef69af0de10253460263b1ab2bda408276504c131d7666428')
+        '670307af74bd7e63bede9222ecc41ed095763ccf787443091b1cdc6c1bff4c859b1454d8684de4eef69af0de10253460263b1ab2bda408276504c131d7666428'
+            '24a1da0a66aa05ced1f823810693810a9b311c544e849ab66fcbaf6a4e6b7baa9dbdfd84fe0126b6153f26b273dcac81e933d51c44d3436170ebd53081076e81')
 b2sums=('1dbd3f78f8d9a2484331798b18b871d7585b5928988e91d586366049d85e3f126e7cfc58494400e69feeec99a77894252d582f0d8f183508e5d1b8220e70f3d5'
         '4a0e24feed22d32b83b0ec49c9a7616b77deb26cae82c17a38b54a81a0468e982852147bc2d5e3b611ba014ddbd7647acfe2e68591542420da73945ba1c0d6c2'
         'cba8b638543a16bf80c2ae7dc0737f3874476fd1ff694639b459184725848e193518778d0336eef3d55ba4329d9bc63981d0aa8d8d9b5507c9ade4f17f7f407d'
@@ -463,7 +467,8 @@ b2sums=('1dbd3f78f8d9a2484331798b18b871d7585b5928988e91d586366049d85e3f126e7cfc5
         'a3aae5c24d7ac783bf3bc084f03cefe82b13d504e7a73a572ace6a3cc03cfa11345cef11c180d4b67f62e140d17c1b78a26c39dab9002da57e629966f949eca0'
         'cfb3f04f2a242b0df3368da7e8f64db5ac5d0404e9ea26dff4cb5fea252926038883fbafe2cf6814c7344fb55ed0fb16b44e8edd7bd6e6f87344120bb27d2fa7'
         '1b93e78412c58119984b02d6d87206357989e71bd7d61685ca7fcd89f891bafb46095b123a10f5141259a6b1e5d5c648a039772e06a8fc350809347445d1cf76'
-        'c26d11b0557783578e7fba1f1ad0e8ccee566bca7908779311f20aace4aca7ecc1f2d592b805a154c4c66f54d1d8cfc1af1cc6816e99e625337ce97b08852215')
+        'c26d11b0557783578e7fba1f1ad0e8ccee566bca7908779311f20aace4aca7ecc1f2d592b805a154c4c66f54d1d8cfc1af1cc6816e99e625337ce97b08852215'
+        'de937c4962dfd05def26cd433aa6970a99f67a7743ec292731dd72da8f0e2596adca669b6952bbb072fd9bb1098c23e53b97ea3b5f7c733f17290610681ed82a')
 
 _pick() {
   local p="$1" f d; shift
@@ -545,6 +550,7 @@ prepare() {
   patch -Np1 < ../0065-software_isp-Mirror-the-neighbours-at-the-frame-edge.patch
   patch -Np1 < ../0066-ipa-simple-awb-Do-not-start-from-a-black-frame.patch
   patch -Np1 < ../0067-ipa-simple-Default-to-30-fps.patch
+  patch -Np1 < ../0068-ipa-simple-awb-Stay-near-the-colours-of-real-light.patch
 
   # add version, so that utils/gen-version.sh may rely on it
   printf "%s\n" "$pkgver" > .tarball-version

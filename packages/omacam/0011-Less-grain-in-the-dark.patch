@@ -1,0 +1,187 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] Less grain in the dark
+
+A photo used the sensor's still mode however dark it was. Past a gain of 32
+the grain drowns what the smaller pixels add, so a single photo now comes from
+the preview's mode, which joins them on the sensor: a quarter of the pixels
+with about half the grain, and no wait for the sensor to change modes. Only on
+a lens whose two modes show the same view, and not over the owner's own
+shutter or gain. "Less grain in the dark" in the settings turns it off.
+
+diff --git a/crates/omacam-core/src/controller.rs b/crates/omacam-core/src/controller.rs
+index 5190ae8..d91c1db 100644
+--- a/crates/omacam-core/src/controller.rs
++++ b/crates/omacam-core/src/controller.rs
+@@ -25,6 +25,14 @@ pub const RETRY_AFTER: Duration = Duration::from_secs(2);
+ pub const BACK_PRESETS: [f64; 4] = [0.5, 1.0, 2.0, 5.0];
+ pub const FRONT_PRESETS: [f64; 2] = [1.0, 2.0];
+ 
++/// The gain, analog times digital, from which a single still comes from the
++/// preview's mode ([`Options::dark_binned`]).
++pub const DARK_GAIN: f32 = 32.0;
++
++fn aspect(s: crate::backend::Size) -> f64 {
++    s.width as f64 / s.height.max(1) as f64
++}
++
+ #[derive(Debug, Clone)]
+ pub struct Options {
+     pub capture_mode: capture::Mode,
+@@ -47,6 +55,9 @@ pub struct Options {
+     pub raw_merge: bool,
+     /// Single stills use the lens's shorter shutter, if the table has one.
+     pub fast_shutter: bool,
++    /// Single stills in the dark come from the preview's mode, whose larger
++    /// pixels show less grain ([`DARK_GAIN`]).
++    pub dark_binned: bool,
+     /// Single stills use the sensor's full mode, if the lens has one.
+     pub full_res: bool,
+ }
+@@ -64,6 +75,7 @@ impl Default for Options {
+             video_4k: false,
+             raw_merge: true,
+             fast_shutter: true,
++            dark_binned: true,
+             full_res: false,
+         }
+     }
+@@ -733,6 +745,11 @@ impl Controller {
+         self.opts.fast_shutter = on;
+     }
+ 
++    /// Change whether stills in the dark use the preview's mode (a setting).
++    pub fn set_dark_binned(&mut self, on: bool) {
++        self.opts.dark_binned = on;
++    }
++
+     /// Change whether stills use the sensor's full mode (a setting).
+     pub fn set_full_res(&mut self, on: bool) {
+         self.opts.full_res = on;
+@@ -1164,9 +1181,20 @@ impl Controller {
+         let auto =
+             !matches!(set.shutter, Setting::Manual(_)) && !matches!(set.gain, Setting::Manual(_));
+         let single = self.opts.capture_mode == capture::Mode::Full && auto;
++        // In the dark a small pixel's grain drowns what it would add: the
++        // preview's mode joins them on the sensor, where it shows the same.
++        let same_view = l.still.zip(l.preview).is_some_and(|(s, p)| {
++            let (s, p) = (aspect(s), aspect(p));
++            (s / p - 1.0).abs() < 0.02
++        });
++        let gain = self
++            .last_meta
++            .as_ref()
++            .and_then(|(_, m)| Some(m.analog_gain? * m.digital_gain.unwrap_or(1.0).max(1.0)));
++        let dark = self.opts.dark_binned && same_view && gain.is_some_and(|g| g >= DARK_GAIN);
+         let mode = match (l.full, l.short_still) {
+             (Some((_, full)), _) if single && self.opts.full_res => capture::Mode::FullRes(full),
+-            _ if same_mode => capture::Mode::Quick,
++            _ if same_mode || (single && dark) => capture::Mode::Quick,
+             (_, Some(short)) if single && self.opts.fast_shutter => capture::Mode::Short(short),
+             _ => self.opts.capture_mode,
+         };
+@@ -1751,6 +1779,37 @@ mirror = true
+         assert!(!c.view().capturing);
+     }
+ 
++    #[test]
++    fn a_still_in_the_dark_comes_from_the_preview_mode() {
++        let now = Instant::now();
++        let table = |preview: &str| {
++            TableSpec::parse(&format!(
++                "[[lens]]\nrole = \"main\"\nid = \"main\"\nzoom = 1.0\npreview = {preview}\nstill = [4080, 3072]\n"
++            ))
++            .unwrap()
++        };
++        let restarts = |preview: &str, analog: f32, digital: f32, on: bool| {
++            let opts = Options {
++                dark_binned: on,
++                ..Options::default()
++            };
++            let mut c = Controller::new(&table(preview), &cameras(), opts);
++            let g = open(&mut c, now);
++            let mut f = frame(g, "main", 33_000);
++            if let Event::Frame(f) = &mut f {
++                f.meta.analog_gain = Some(analog);
++                f.meta.digital_gain = Some(digital);
++            }
++            c.on_event(f, now);
++            !commands(&c.shutter(now)).is_empty()
++        };
++        assert!(!restarts("[2016, 1518]", 32.0, 4.0, true), "dark");
++        assert!(!restarts("[2016, 1518]", 16.0, 2.0, true), "at the limit");
++        assert!(restarts("[2016, 1518]", 16.0, 1.0, true), "light enough");
++        assert!(restarts("[2016, 1518]", 32.0, 4.0, false), "turned off");
++        assert!(restarts("[1920, 1080]", 32.0, 4.0, true), "another view");
++    }
++
+     #[test]
+     fn the_half_button_shows_the_whole_ultrawide() {
+         let now = Instant::now();
+diff --git a/crates/omacam/src/app.rs b/crates/omacam/src/app.rs
+index 716b353..66bd710 100644
+--- a/crates/omacam/src/app.rs
++++ b/crates/omacam/src/app.rs
+@@ -1277,6 +1277,7 @@ impl App {
+                     transfer_exposure: self.cli.exposure_hints,
+                     tap_to_focus: self.settings.borrow().tap_to_focus,
+                     fast_shutter: self.settings.borrow().fast_shutter,
++                    dark_binned: self.settings.borrow().dark_binned,
+                     full_res: self.settings.borrow().full_res,
+                     low_light: self.settings.borrow().low_light,
+                     video_fps: self.settings.borrow().video_fps,
+@@ -2872,6 +2873,7 @@ impl App {
+             }
+             a.with_controller(|c| c.set_tap_to_focus(s.tap_to_focus));
+             a.with_controller(|c| c.set_fast_shutter(s.fast_shutter));
++            a.with_controller(|c| c.set_dark_binned(s.dark_binned));
+             let now = Instant::now();
+             let out = a.with_controller(|c| {
+                 let mut out = c.set_low_light(s.low_light, now);
+diff --git a/crates/omacam/src/prefs.rs b/crates/omacam/src/prefs.rs
+index bf33008..45dfb90 100644
+--- a/crates/omacam/src/prefs.rs
++++ b/crates/omacam/src/prefs.rs
+@@ -168,6 +168,14 @@ pub fn dialog(
+         &on_change,
+         |s, v| s.fast_shutter = v,
+     ));
++    taking.add(&switch(
++        "Less grain in the dark",
++        "Photos in very dim light have fewer pixels, each with less grain",
++        s.dark_binned,
++        &state,
++        &on_change,
++        |s, v| s.dark_binned = v,
++    ));
+     taking.add(&later("Level", "Coming later"));
+     taking.add(&switch(
+         "Shutter sound",
+diff --git a/crates/omacam/src/settings.rs b/crates/omacam/src/settings.rs
+index 7abf5b9..ed4c91a 100644
+--- a/crates/omacam/src/settings.rs
++++ b/crates/omacam/src/settings.rs
+@@ -217,6 +217,8 @@ pub struct Settings {
+     pub tap_to_focus: bool,
+     /// Photos use a shorter shutter where the lens table gives one.
+     pub fast_shutter: bool,
++    /// Photos in the dark use the preview's mode: fewer pixels, less grain.
++    pub dark_binned: bool,
+     pub debug_overlay: bool,
+     pub video_resolution: VideoResolution,
+     /// Keep the Pro panel's manual values across launches (off: every
+@@ -253,6 +255,7 @@ impl Default for Settings {
+             volume_shutter: true,
+             tap_to_focus: true,
+             fast_shutter: true,
++            dark_binned: true,
+             debug_overlay: false,
+             video_resolution: VideoResolution::FullHd,
+             keep_pro: false,
+@@ -389,6 +392,7 @@ mod tests {
+             volume_shutter: false,
+             tap_to_focus: false,
+             fast_shutter: false,
++            dark_binned: false,
+             debug_overlay: true,
+             video_resolution: VideoResolution::Hd,
+             keep_pro: true,

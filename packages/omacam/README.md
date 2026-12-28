@@ -24,6 +24,7 @@ It lives in its own repository, [github.com/omamobile/omacam](https://github.com
   for photos (off, auto, on), `0006` a lens's own sensor mode for 60 fps video
   (`video60` in the lens table), `0007` 4K video (`video4k`), `0008` fixes to
   these from a review, `0009` a preview in screen pixels, `0010` autofocus on
-  what the zoom shows.
+  what the zoom shows, `0011` photos in the dark from the preview's mode, for
+  less grain.
   `cargo run --release -p omacam-merge --example tetra_bench 2048 1536` times
   the developing.

@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 02:55:00 +0000
+Subject: [PATCH] ipa: simple: awb: Stay near the colours of real light
+
+The grey world takes the average of a picture for grey. In a dark room with a
+blue-lit keyboard it isn't, and the gains went as far as they can: red 4.0,
+blue 0.33. White keys came out orange, and the grain in the red, four times
+as strong, as red dots all over the picture.
+
+With a ctCurve in the tuning file, take the gains no further than about 22%
+from the nearest light on the curve. That leaves room for fluorescent and LED
+lamps, which lie beside it, and for shade past its cold end; a blue lamp now
+makes a blue picture. Without a curve nothing changes.
+
+---
+ src/ipa/simple/algorithms/awb.cpp | 52 ++++++++++++++++++++++++++++++++++++++-
+ src/ipa/simple/algorithms/awb.h   |  1 +
+ 2 files changed, 52 insertions(+), 1 deletion(-)
+
+diff --git a/src/ipa/simple/algorithms/awb.cpp b/src/ipa/simple/algorithms/awb.cpp
+index f0224f9..33680fe 100644
+--- a/src/ipa/simple/algorithms/awb.cpp
++++ b/src/ipa/simple/algorithms/awb.cpp
+@@ -31,6 +31,13 @@ static constexpr double kMinGreyShare = 0.02;
+ /* The part of the way to a new estimate the gains move each time */
+ static constexpr float kSmoothing = 0.3f;
+ 
++/*
++ * How far from the ctCurve automatic white balance may take the light's colour,
++ * as a natural logarithm (about 22%): room for fluorescent and LED lamps, which
++ * lie beside the curve, and for shade past its cold end.
++ */
++static constexpr double kMaxCurveDistance = 0.2;
++
+ /* The gains the image processor's lookup takes, as the grey world clamps them. */
+ static constexpr float kGainMin = 0.25f;
+ static constexpr float kGainMax = 4.0f;
+@@ -130,6 +137,47 @@ unsigned int Awb::temperatureForGains(const RGB<float> &gains) const
+ 	return static_cast<unsigned int>(std::lround(ct));
+ }
+ 
++/*
++ * Hold the gains to lights there are: a scene lit by coloured lamps, or of one
++ * colour, isn't grey on average, and making it so takes gains no light asks
++ * for. In a dark room with a blue keyboard red went to 4 and blue to 0.33,
++ * with the grain in the red four times as strong: red dots all over.
++ */
++RGB<float> Awb::limitToCurve(const RGB<float> &gains) const
++{
++	const double r = std::log(gains.g() / gains.r());
++	const double b = std::log(gains.g() / gains.b());
++	double best = std::numeric_limits<double>::max();
++	double nearR = r, nearB = b;
++
++	for (size_t i = 1; i < ctCurve_.size(); i++) {
++		const double r1 = std::log(std::get<1>(ctCurve_[i - 1]));
++		const double b1 = std::log(std::get<2>(ctCurve_[i - 1]));
++		const double dr = std::log(std::get<1>(ctCurve_[i])) - r1;
++		const double db = std::log(std::get<2>(ctCurve_[i])) - b1;
++		const double len2 = dr * dr + db * db;
++		const double t = len2 > 0.0
++			? std::clamp(((r - r1) * dr + (b - b1) * db) / len2, 0.0, 1.0)
++			: 0.0;
++		const double d = std::hypot(r1 + t * dr - r, b1 + t * db - b);
++		if (d < best) {
++			best = d;
++			nearR = r1 + t * dr;
++			nearB = b1 + t * db;
++		}
++	}
++
++	if (best <= kMaxCurveDistance)
++		return gains;
++
++	const double k = kMaxCurveDistance / best;
++	return { { std::clamp(static_cast<float>(std::exp(-(nearR + (r - nearR) * k))),
++			      kGainMin, kGainMax),
++		   1.0f,
++		   std::clamp(static_cast<float>(std::exp(-(nearB + (b - nearB) * k))),
++			      kGainMin, kGainMax) } };
++}
++
+ void Awb::queueRequest(typename Module::Context &context,
+ 		       [[maybe_unused]] const uint32_t frame,
+ 		       [[maybe_unused]] typename Module::FrameContext &frameContext,
+@@ -247,7 +295,9 @@ void Awb::process(IPAContext &context,
+ 	const auto gain = [&sum](uint64_t channel) {
+ 		return std::clamp(static_cast<float>(sum.g()) / channel, 0.25f, 4.0f);
+ 	};
+-	const RGB<float> target = { { gain(sum.r()), 1.0, gain(sum.b()) } };
++	RGB<float> target = { { gain(sum.r()), 1.0, gain(sum.b()) } };
++	if (!ctCurve_.empty())
++		target = limitToCurve(target);
+ 
+ 	/*
+ 	 * Move part of the way each time, in proportion (a geometric step),
+diff --git a/src/ipa/simple/algorithms/awb.h b/src/ipa/simple/algorithms/awb.h
+index 536572b..70f7c60 100644
+--- a/src/ipa/simple/algorithms/awb.h
++++ b/src/ipa/simple/algorithms/awb.h
+@@ -40,6 +40,7 @@ public:
+ 
+ private:
+ 	RGB<float> gainsForTemperature(unsigned int temperatureK) const;
++	RGB<float> limitToCurve(const RGB<float> &gains) const;
+ 	unsigned int temperatureForGains(const RGB<float> &gains) const;
+ 
+ 	/* (colour temperature, R/G, B/G) of a grey under that light */

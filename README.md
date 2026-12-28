@@ -82,8 +82,9 @@ In this order, as far as it is planned:
   was tried twice, and WhatsApp signed it out within seconds.
 - **App view: tiles go black.** Open an app (Foot), open the app view and swipe
   halfway to the one before (Firefox): both tiles are black for a second.
-- **Windows wider than the screen.** LibreOffice's Document Recovery is an
-  X11 window 738 points wide on a screen of 450, so its sides are cut off.
+- **Windows bigger than the screen**, for every app at once: the compositor
+  fits them as they open, and scales down those that refuse to be so small.
+  Seen with LibreOffice's Document Recovery, 738 points wide on a screen of 450.
 - **Settings in Omarchy's own menus.** What this build adds is in the Settings
   app for now: all in one place, easy to find and to test. Omarchy has a
   settings menu of its own, and the plan is to move it there later.

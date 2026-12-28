@@ -1608,6 +1608,10 @@ both.
 
 ## Wi-Fi hotspot (2026-12-26)
 
+**2026-12-28, over mobile data: not working yet.** A Pixel joined the hotspot but
+had no internet. The cause isn't known. Until Settings has a page for it,
+`sudo nmcli device wifi show-password` shows the name, the password and a QR code.
+
 Two faults, both fixed in device package 0.6.15:
 
 - **The chip's firmware.** With linux-firmware's (WLAN.HST.1.0.1-05266, 2021)

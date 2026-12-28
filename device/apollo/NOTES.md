@@ -1316,7 +1316,7 @@ before it announced the call as answered, and the Phone app's log shows both
 changes, answered and ended, arriving together 37 s later. The agent now
 announces first, and waits for the switch 3 s at most (`omatel` patch 0003,
 0.3.0.8). Why `callaudiod` answered so late isn't known: the sound itself did
-switch. To be confirmed in a call.
+switch. Confirmed in a call the same evening.
 
 ## A silent call, and where sound plays (2026-12-28)
 

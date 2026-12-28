@@ -39,13 +39,13 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Cameras | ✅ Works | Wide (autofocus), ultrawide, macro and front, processed on the GPU with colour from the stock tuning. The wide takes 27 MP photos, or 108 MP with a button; the lamp lights photos in the dark, and the chip encodes the video, 1080p at up to 60 fps or 4K at 30. They are below stock's ([notes](device/apollo/NOTES.md#cameras-four-sensors-through-camss)) | `apollo-camera enable` |
 | Video codec | ✅ Works | H.264, HEVC, VP8 and VP9 decoding, H.264 and HEVC encoding; 4K60 HEVC plays, and so does HDR (fitted to the screen's normal range). Firefox plays H.264 on the chip and asks sites for it ([notes](device/apollo/NOTES.md#the-video-codec-2026-12-25)) | |
 | Mobile data | ✅ Works | LTE on Three UK, set up from the SIM ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
-| Calls and texts | 🟡 Partly | Calls over VoLTE on the earpiece, with the screen off at the ear. A call rings with the screen off. The ringtone, the loudspeaker and the mute button work. Being finished: texts, a headset, and a call while the phone sleeps ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
+| Calls and texts | 🟡 Partly | Calls over VoLTE on the earpiece, with the screen off at the ear. A call rings with the screen off. The ringtone, the loudspeaker, the mute button and texts both ways work. Being finished: a headset, and a call while the phone sleeps ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-modem enable` |
 | Dual SIM | 🟡 Partly | The modem works with a SIM in either slot, one at a time; Settings chooses it. Both at once, as on Android, needs work: ModemManager runs one SIM ([notes](device/apollo/NOTES.md#two-sims-2026-12-28)) | `apollo-modem enable` |
 | GPS | ✅ Works | In the modem, also without a SIM: outdoors a first position within about a minute, and apps get it ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | the Location tile |
 | NFC | ✅ Works | Finds cards: a contactless bank card read through the driver, beside the cameras on the back. No app uses it yet, and it can't pay ([notes](device/apollo/NOTES.md#nfc-on-the-phone-2026-12-27)) | `apollo-nfc enable` |
 | USB host, Type-C | ✅ Works | A USB drive on an adapter gets its power from the phone, opens by itself and reads and writes at 30 to 40 MB/s (the port is USB 2.0). A thick case can keep the plug from seating ([notes](device/apollo/NOTES.md#usb-host-on-the-phone-2026-12-27)) | `apollo-usbc enable` |
 | IR blaster | ✅ Works | A TV switched on and off and its menu opened and closed from the Remote app ([Omaremote](https://github.com/Imdabossou/Omaremote)) | |
-| Sleep | 🟡 Partly | Sleeps and wakes, also with the modem on and data back after it. The chip's deepest states are still never reached, the modem is away for some seconds after waking, the battery's use asleep isn't measured, and a call didn't wake it in the first test (cause found, the fix isn't tested yet) ([notes](device/apollo/NOTES.md#what-kept-it-out-of-its-deepest-sleep-2026-12-2728)) | `omarchy-toggle omamobile-sleep on` |
+| Sleep | 🟡 Partly | Sleeps and wakes, also with the modem on and data back after it. The chip's deepest states are still never reached, the modem is away for some seconds after waking, the battery's use asleep isn't measured, and a call waking it from a long sleep is still to be confirmed ([notes](device/apollo/NOTES.md#what-kept-it-out-of-its-deepest-sleep-2026-12-2728)) | `omarchy-toggle omamobile-sleep on` |
 | Compute DSP (CDSP) | ❌ Not yet | A processor in the chip for camera and AI work. The secure firmware refuses to start it, and nothing here needs it so far ([notes](device/apollo/NOTES.md#the-compute-dsp-2026-12-28)) | |
 | Clock | ✅ Works | Kept across restarts | |
 | Restart on a hang | ✅ Works | The hardware watchdog, with the crash log kept ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-watchdog enable` |
@@ -61,7 +61,7 @@ In this order, as far as it is planned:
 - **A volume for each app**, as MIUI has.
 - **The deepest sleep.** Tried next: a boot without `clk_ignore_unused`, which
   leaves the bootloader's clocks on. Then the CDSP, which may count as awake.
-- **Calls**: texts, a call waking the phone from sleep, and a headset.
+- **Calls**: a call waking the phone from a long sleep, and a headset.
   Emergency calls stay untried.
 - **The battery's use** over a night asleep, to be measured.
 - **Better photos.** Stock's come from Xiaomi's closed software, some of it on
@@ -110,7 +110,7 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | | general | Shorter exposures against hand shake, a sharper preview, focus on what the zoom shows, no photo out of turn |
 | [`monologue`](packages/monologue) | general | Omarchy's webcam recorder finds a phone's built-in cameras, turns the picture upright, records with the chip's encoder fits on an upright screen, and mirrors only the front camera |
 | [`ffmpeg`](packages/ffmpeg) | device | Video on the chip: decoding without copying (Firefox, mpv), HDR, encoding at any size with every frame kept |
-| [`modemmanager`](packages/modemmanager), [`msm-modem-uim-selection`](packages/msm-modem-uim-selection), [`81voltd`](packages/81voltd) | device | The external modem behind PCIe: mobile data beside calls, the SIM, VoLTE; meant to keep calls coming in after a sleep (not tested yet) |
+| [`modemmanager`](packages/modemmanager), [`msm-modem-uim-selection`](packages/msm-modem-uim-selection), [`81voltd`](packages/81voltd) | device | The external modem behind PCIe: mobile data beside calls, the SIM, VoLTE; the call connection stays up in sleep, and the modem no longer wakes the phone every few seconds |
 | [`callaudiod`](packages/callaudiod) | device | Speakerphone where the speaker and the earpiece are separate voice profiles |
 | [`omaphone`](packages/omaphone) (Phone) | general | A ringing call stays with the shell's Answer and Decline until it is answered |
 | [`omatel-agent`](packages/omatel) | general | Texts resent from Google Messages lose the tag it adds; the original is kept |
@@ -150,6 +150,8 @@ needs, *general* helps any phone, *extra* is a matter of taste.
 | A pull down anywhere on the open quick settings shows every tile | general |
 | The call chip in the bar brings the Phone app to the front | general |
 | A short vibration when a fingerprint unlocks the phone | general |
+| The volume and brightness display shows on the lock screen too, for a call answered there | general |
+| The fingerprint reader works after a sleep that cut a finger check short | device |
 | Apps start with the processor at full speed for 4 seconds (Firefox: 1.0 s to its window instead of 2.2 s) | general |
 | App switching after Android's: the app follows the finger on the home pill, sideways and up into recent apps, with a tick of the motor; the pill is on every screen | extra |
 | The watts beside the battery, off by default | extra |

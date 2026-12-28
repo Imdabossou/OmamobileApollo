@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# systemd runs this around a sleep (system-sleep). A sleep in the middle of a
+# finger check leaves fprintd's claim on the reader stuck: every later check
+# fails at once and the lock says the sensor is unavailable, until fprintd has
+# been idle for 30 s. So it starts afresh after a sleep, if it runs.
+# Omarchy ships the same hook from 4.5; where that is in place this one stands
+# aside. The session stays frozen until this returns: don't wait.
+[ "${1:-}" = post ] || exit 0
+[ -e "${APOLLO_ROOT:-}/usr/lib/systemd/system-sleep/fprintd-resume" ] && exit 0
+systemctl --no-block try-restart fprintd.service || :

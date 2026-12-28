@@ -24,6 +24,9 @@ For every modem:
 - `0005`: no abort before sleep and at shutdown with two bearers connected.
 - `0006`: the IMS connection stays when mobile data ends. NetworkManager ends
   every connection before a sleep, and without IMS no call can come in.
+- `0007`: no reports about each connection's radio (idle, speed, technology).
+  ModemManager did nothing with them, and they woke a sleeping phone every few
+  seconds.
 
 Clap404 ran the first three on a 1.25.95 snapshot (commit `7f0bf17a`); here they apply
 to 1.24.2 without fuzz. If calls or data misbehave on the phone, that

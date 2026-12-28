@@ -1,0 +1,22 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] bearer-qmi: don't ask for event reports nobody uses
+
+Every connected bearer had the modem report dormancy, channel rates, bearer
+technology and more; the handler only logs that one came. Terse mode doesn't
+switch them off, so with a bearer up in sleep (IMS) the modem woke the phone
+when its radio went idle, a few seconds into each sleep, and the traffic after
+waking started it all over. Ask for none of them.
+
+--- a/src/mm-bearer-qmi.c
++++ b/src/mm-bearer-qmi.c
+@@ -1532,7 +1532,9 @@ setup_event_report_unsolicited_events (MMBearerQmi *self,
+                                        GAsyncReadyCallback callback,
+                                        gpointer user_data)
+ {
+-    QmiMessageWdsSetEventReportInput *input = event_report_input_new (TRUE);
++    /* Nothing is done with these reports, but each one wakes a sleeping host.
++     * A lost connection is told by "Packet Service Status" instead. */
++    QmiMessageWdsSetEventReportInput *input = event_report_input_new (FALSE);
+ 
+     qmi_client_wds_set_event_report (client,
+                                      input,

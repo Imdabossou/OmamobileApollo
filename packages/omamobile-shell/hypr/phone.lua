@@ -322,6 +322,11 @@ hl.layer_rule({ match = { namespace = "^osk$" }, above_lock = 2 })
 -- reachable while it's locked. The card offers call actions only.
 hl.layer_rule({ match = { namespace = "^omamobile-call(-top)?$" }, above_lock = 2 })
 
+-- The volume and brightness display above the lock too, for the volume keys
+-- during a call answered there. 1, not 2: it only shows, the lock underneath
+-- keeps every touch.
+hl.layer_rule({ match = { namespace = "^omarchy-osd$" }, above_lock = 1 })
+
 -- The on-screen keyboard's own keys (squeekboard/keyboards/: the action row
 -- Mic, Paste, Emoji and Hide, and the globe). squeekboard can't run a command, so
 -- each key sends an XF86 keysym and these binds act on it. squeekboard puts

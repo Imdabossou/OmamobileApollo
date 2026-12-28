@@ -1270,6 +1270,7 @@ python3 -c 'import json; assert {"id": "omamobile.call"} in json.load(open("prof
   || fail "the profile turns calls on"
 grep -c 'add_plugin omamobile.call' bin/omamobile-setup-user >/dev/null || fail "existing users get calls"
 grep -c 'namespace = "\^omamobile-call(-top)?\$" }, above_lock = 2' hypr/phone.lua >/dev/null || fail "the call card works over the lock"
+grep -c 'namespace = "^omarchy-osd\$" }, above_lock = 1 ' hypr/phone.lua >/dev/null || fail "the volume display shows over the lock and takes no touches"
 if grep -nE 'Dial|execDetached\(\["(sh|bash)' plugins/omamobile.call/*.qml plugins/omamobile.call/*.js | grep -v '^.*://' | grep -c . >/dev/null; then
   fail "the call card never dials or runs a shell"
 fi

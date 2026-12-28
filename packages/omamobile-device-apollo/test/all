@@ -30,7 +30,16 @@ h pre suspend; [[ ! -e $t/calls ]]
 : >"$t/on"; h pre suspend; h post suspend
 [[ $(<"$t/calls") == $'stop iio-sensor-proxy.service hexagonrpcd-sdsp.service\n--no-block start iio-sensor-proxy.service hexagonrpcd-sdsp.service' ]]
 rm -rf "$t"
-grep -q 'system-sleep" "$s/sleep/10-apollo-sensors"' PKGBUILD
+grep -q 'system-sleep" "$s/sleep/10-apollo-sensors" "$s/sleep/20-apollo-fprintd"' PKGBUILD
+# fprintd starts afresh after a sleep, unless Omarchy's own hook does it
+t=$(mktemp -d)
+printf '#!/bin/sh\necho "$*" >>"%s/calls"\n' "$t" >"$t/systemctl"; chmod +x "$t/systemctl"
+h() { PATH=$t:$PATH APOLLO_ROOT=$t sh sleep/20-apollo-fprintd "$@"; }
+h pre suspend; [[ ! -e $t/calls ]]
+h post suspend; [[ $(<"$t/calls") == "--no-block try-restart fprintd.service" ]]
+rm "$t/calls"; mkdir -p "$t/usr/lib/systemd/system-sleep"; : >"$t/usr/lib/systemd/system-sleep/fprintd-resume"
+h post suspend; [[ ! -e $t/calls ]]
+rm -rf "$t"
 grep -qF 'ENV{ACCEL_MOUNT_MATRIX}="-1, 0, 0; 0, -1, 0; 0, 0, 1"' udev/79-apollo-sensors.rules
 echo ok sleep hook
 # the hotspot's firewall: open while it is on, shut after it and for other Wi-Fi

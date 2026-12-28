@@ -1218,6 +1218,34 @@ wasn't asleep ("Stay awake" was on).
 To check: `mmcli -b` shows the `ims` bearer connected after a sleep, and a call
 wakes the phone. `modem-wake` in `/proc/interrupts` counts the modem's wakes.
 
+Second try, with both: the phone had gone to sleep 14 times in under 3 minutes,
+4 to 9 s each, and the call rang and was answered on the lock screen. It was
+awake about half of that time, so this doesn't prove yet that a call wakes it.
+
+**Why the sleeps were short.** Every one ended with `modem-wake`. A probe on
+`qrtr_endpoint_post` (headers only) showed the same first messages after each
+wake: WDS Event Report indications for the `ims` connection. ModemManager has
+the modem report dormancy, channel rates and bearer technology for every
+connection, does nothing with them, and its terse mode leaves them on. Before
+0006 no connection was left in sleep, so nothing came. Now the modem's radio
+went idle a few seconds into each sleep, the report woke the phone, and the
+traffic after waking started it again. modemmanager 1.24.2-2.5 (0007) no longer
+asks for them.
+With it, a 10 minute test on battery, `ims` connected: one modem wake after 28 s,
+then asleep for 9 min 26 s until the RTC alarm that ended the test. Still to
+check: a call after some minutes of sleep.
+
+## The lock screen after a sleep and in a call (2026-12-28)
+
+- **"Fingerprint sensor unavailable".** A sleep in the middle of a finger check
+  left fprintd's claim on the reader stuck ("The device is still busy with
+  another operation"), and each retry of the lock screen kept fprintd from the
+  30 s of rest after which it lets go. `system-sleep/20-apollo-fprintd` starts
+  it afresh after each sleep (device package 0.6.33).
+- **No volume display.** A lock hides every layer that has no `above_lock` rule.
+  `omarchy-osd` has one now, for showing only: touches still go to the lock
+  (omamobile-shell 0.2.219).
+
 ## A silent call, and where sound plays (2026-12-28)
 
 A call connected with no sound from either speaker, the speaker button did

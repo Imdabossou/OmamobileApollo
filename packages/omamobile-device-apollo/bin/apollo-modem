@@ -140,8 +140,15 @@ start() {
   echo 1 >/proc/sys/net/ipv6/conf/mhi_hwip0/disable_ipv6 || true
   ip link set mhi_hwip0 up
   ims &
-  # GPS: engine unlock, then assistance data (orbits, time) for a quick fix
-  [[ -f $GNSS_ON ]] && { /usr/bin/omamobile-gnss unlock; /usr/lib/omamobile-apollo/apollo-gnss-xtra inject; } &
+  # GPS: engine unlock, then assistance data (orbits, time) for a quick fix.
+  # Not in the background: ModemManager starts after this script and asks the
+  # modem once whether it has a GPS. The modem's location service comes up some
+  # seconds after its network link; asked before that, ModemManager offers no
+  # GPS until it starts again. 15 s at most, for a modem without one
+  if [[ -f $GNSS_ON ]]; then
+    OMAMOBILE_GNSS_WAIT=15 /usr/bin/omamobile-gnss unlock || true
+    /usr/lib/omamobile-apollo/apollo-gnss-xtra inject &
+  fi
   return 0
 }
 

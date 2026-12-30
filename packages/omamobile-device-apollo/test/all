@@ -643,6 +643,8 @@ grep -q 'systemctl enable --now apollo-gnss-xtra.timer' "$t/log"
 ! g unlock 2>/dev/null || exit 1                                  # no LOC service yet
 [[ $(LOC=1 g unlock) == "GPS engine unlocked" ]]
 grep -q 'qrtr-seq 3 16 003a:01040001000000' "$t/log"   # Set Engine Lock: none
+# before ModemManager starts, so not in the background
+grep -q '^    OMAMOBILE_GNSS_WAIT=15 /usr/bin/omamobile-gnss unlock || true$' bin/apollo-modem
 ! LOC=1 RESULT=01000400 g unlock 2>/dev/null || exit 1            # refused by the modem
 g off
 [[ ! -f $t/state/enabled ]]

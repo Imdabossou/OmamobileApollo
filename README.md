@@ -16,7 +16,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 
 | Part | Status | Notes | Switch on |
 | --- | --- | --- | --- |
-| Boot | ✅ Works | Kernel 7.2, a community SM8250 tree with the apollo device tree and 70 patches. The phone has one set of boot partitions, so it replaces Android ([notes](device/apollo/NOTES.md#first-time-on-the-phone)) | |
+| Boot | ✅ Works | Kernel 7.2, a community SM8250 tree with the apollo device tree and 73 patches. The phone has one set of boot partitions, so it replaces Android ([notes](device/apollo/NOTES.md#first-time-on-the-phone)) | |
 | Storage | ✅ Works | UFS, behind the read-only partition guard; the Arch root on `userdata` ([notes](device/apollo/NOTES.md#storage-guard)) | |
 | Display | ✅ Works | 1080x2400 at 144 Hz (or 120, 90, 60, 50, 48 and 30), brightness, the bar laid out around the camera hole ([notes](device/apollo/NOTES.md#screen-scale)) | |
 | GPU | ✅ Works | Adreno 650, with Arch Linux ARM's Mesa | |
@@ -138,18 +138,18 @@ Each has its own repository, and works on other phones too.
 ### The kernel
 
 A community SM8250 tree (postmarketOS's, 7.2) with this phone's device tree and
-70 patches, all in [`device/apollo/kernel/`](device/apollo/kernel) by number:
+73 patches, all in [`device/apollo/kernel/`](device/apollo/kernel) by number:
 
 | Part | Patches | What they do |
 | --- | --- | --- |
-| Board and screen | 0001, 0002, 0060, 0062 | The Novatek panel, the chip's vendor name, the display's clock off in sleep and back after it |
-| Touch | 0003, 0026 | The touch chip in the panel, and double tap on a dark screen |
+| Board and screen | 0001, 0002, 0060, 0062, 0071 | The Novatek panel, the chip's vendor name, the display's clock off in sleep and back after it, no kernel warning at the backlight's first brightness |
+| Touch | 0003, 0026, 0073 | The touch chip in the panel, and double tap on a dark screen |
 | Modem | 0004, 0005, 0008, 0011, 0027, 0054-0056 | The external SDX55M modem behind PCIe: starting it without flash, its link to the audio DSP, and keeping it on in sleep |
 | Sound and calls | 0006, 0007, 0025, 0028, 0030, 0051, 0052, 0063-0069 | The speaker amps and microphones, call audio, calls on Bluetooth and USB headsets, calls on a second SIM; amps that start silently, a limit on the earpiece, and no way to reach the amps behind the driver's back, after loud buzzes and booms; an audio DSP that sleeps |
 | Proximity | 0009, 0010, 0029 | Ultrasound in the audio DSP, as this phone has no sensor chip |
 | Fingerprint | 0012 | The call into the secure firmware that Xiaomi's software needs |
 | Battery and charging | 0013, 0020-0022, 0037, 0038, 0041, 0057, 0061 | The charge limit, 33 W through the charge pump, never over the battery's voltage, a full battery shown as 100 %, the coulomb counter |
-| Cameras | 0014-0019, 0024, 0031, 0032, 0039, 0040, 0043, 0044, 0059 | Drivers for the sensors, C-PHY, 27 and 108 MP, 120 fps, the focus motor and the camera's bus |
+| Cameras | 0014-0019, 0024, 0031, 0032, 0039, 0040, 0043, 0044, 0059, 0072 | Drivers for the sensors, C-PHY, 27 and 108 MP, 120 fps, the focus motor and the camera's bus, a macro camera that answers wrongly at first |
 | Video codec | 0034-0036, 0042, 0047 | Hardware decoding and encoding with the phone's own firmware, also upright |
 | Vibration | 0023, 0046, 0048, 0049 | Strength that can be set, no rattle, no endless buzz |
 | Wi-Fi and Bluetooth | 0033, 0070 | The board's own sleep clock, and **Bluetooth's missing antenna supply, which made the range very short** |

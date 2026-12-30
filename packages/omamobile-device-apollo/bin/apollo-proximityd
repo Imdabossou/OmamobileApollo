@@ -85,6 +85,24 @@ earpiece_silent() {
   [[ $(cget "VoiceMMode1 Calibration") == 2 || $(cget "RCV Digital PCM Volume") == 0 ]]
 }
 
+# The earpiece amp's sound as in a call. A test starts in the music's, whose
+# tuning and analog gain (+18 dB) are not what the engine knows: it stays at far
+TUNE=${APOLLO_PROX_TUNE:-/usr/lib/omamobile-apollo/apollo-amp-tune}
+call_sound() {
+  local gain
+  gain=$(cget "RCV Analog PCM Volume")
+  [[ -n $gain && $gain != 0 ]] || return 0   # the earpiece's already
+  echo "$gain" >"$STATE/test-gain"
+  "$TUNE" RCV rcv_voice_delta.txt || log "the earpiece's tuning failed"
+  amix "RCV Analog PCM Volume" 0
+}
+music_sound() {
+  [[ -s $STATE/test-gain ]] || return 0
+  "$TUNE" RCV spk2_playback_delta.txt || log "the speaker's tuning failed"
+  amix "RCV Analog PCM Volume" "$(cat "$STATE/test-gain")"
+  rm -f "$STATE/test-gain"
+}
+
 amix() { amixer -q -c "$CARD" cset "name=$1" "$2" 2>/dev/null || log "mixer: $1 = $2 failed"; }
 
 # The vendor "ultrasound-output", "ultrasound-input" and handset values: the
@@ -206,6 +224,7 @@ screen() { # off | on
 restore() {
   [[ -e $STATE/screen-off ]] && screen on
   engine 0 2>/dev/null
+  music_sound
   links_stop
   [[ -e $STATE/active ]] && routes 0
   rm -f "$STATE/active"
@@ -271,9 +290,10 @@ test_run() {
   echo $! >"$STATE/test-play.pid"
   arecord -q -D "hw:$CARD,1" -t raw -f S16_LE -c 1 -r 48000 /dev/null 2>/dev/null &
   echo $! >"$STATE/test-rec.pid"
+  call_sound
   links_start
   engine 1 || { restore; exit 1; }
-  echo "engine on for ${secs}s; cover the top of the phone and uncover it"
+  echo "engine on for ${secs}s; bring the phone to your ear and take it away"
   end=$((SECONDS + secs))
   while (( SECONDS < end )); do
     printf '%s  proximity %s  %s\n' "$(date +%T)" "$(cat "$d/in_proximity_raw")" "$(cat "$d/last_event")"

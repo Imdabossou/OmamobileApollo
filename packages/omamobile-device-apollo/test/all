@@ -789,6 +789,8 @@ case "$*" in *cget*name=VoiceMMode1\ Calibration*)
   printf "numid=60,iface=MIXER,name='VoiceMMode1 Calibration'\n  ; type=ENUMERATED,access=rw------,values=1,items=3\n  ; Item #0 'None'\n  ; Item #1 'Handset'\n  ; Item #2 'Speaker'\n  : values=%s\n" "$(cat "$T/cal" 2>/dev/null || echo 1)" ;;
 *cget*name=RCV\ Digital\ PCM\ Volume*)
   printf "numid=41,iface=MIXER,name='RCV Digital PCM Volume'\n  ; type=INTEGER,access=rw---R--,values=1,min=0,max=913,step=0\n  : values=%s\n  | dBscale-min=-102.00dB,step=0.12dB,mute=0\n" "$(cat "$T/vol" 2>/dev/null || echo 817)" ;;
+*cget*name=RCV\ Analog\ PCM\ Volume*)
+  printf "numid=42,iface=MIXER,name='RCV Analog PCM Volume'\n  ; type=INTEGER,access=rw---R--,values=1,min=0,max=20,step=0\n  : values=%s\n" "$(cat "$T/gain" 2>/dev/null || echo 18)" ;;
 esac
 SH
 printf '#!/bin/sh\necho "%s $*" >>"$T/log"\nexec sleep 30\n' aplay >"$t/bin/aplay"
@@ -875,6 +877,19 @@ trap - EXIT
 [[ $(cat "$t/sys/class/backlight/bl/bl_power") == 0 ]]        # restored on stop
 [[ $(cat "$t/sys/class/input/input5/inhibited") == 0 ]]
 [[ $(cat "$d/enable") == 0 ]]
+# the test by hand: with the earpiece's tuning and gain, as in a call, and the
+# music's back after it. In the earpiece's profile already: left alone
+printf '#!/bin/sh\necho "tune $*" >>"$T/log"\n' >"$t/bin/tune"; chmod +x "$t/bin/tune"
+pt() { T=$t PATH=$t/bin:$PATH APOLLO_PROX_SYS=$t/sys APOLLO_PROX_PROC=$t/asound APOLLO_PROX_STATE=$t/state \
+  APOLLO_PROX_TUNE=$t/bin/tune bash bin/apollo-proximityd test 1 >/dev/null; }
+: >"$t/log"; pt
+[[ $(grep -E '^tune|cset name=RCV Analog' "$t/log") == "tune RCV rcv_voice_delta.txt
+amixer -q -c X10T cset name=RCV Analog PCM Volume 0
+tune RCV spk2_playback_delta.txt
+amixer -q -c X10T cset name=RCV Analog PCM Volume 18" ]]
+[[ ! -e $t/state/test-gain ]]
+echo 0 >"$t/gain"; : >"$t/log"; pt
+! grep -E '^tune|cset name=RCV Analog' "$t/log" || exit 1
 grep -q '^blacklist q6afe_mius$' modprobe.d/omamobile-apollo-proximity.conf
 ! grep -n 'apollo-proximity' <(sed -n '/for w in/,/done/p' PKGBUILD) || exit 1
 rm -r "$t"

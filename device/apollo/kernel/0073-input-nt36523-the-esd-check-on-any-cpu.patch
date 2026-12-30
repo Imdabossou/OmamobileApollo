@@ -1,0 +1,20 @@
+From: Pascal Garber <1073989+JumpLink@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 10:18:23 +0100
+Subject: [PATCH] Input: nt36523: say where the ESD check may run
+
+A workqueue has to be WQ_PERCPU or WQ_UNBOUND, or the kernel warns. The
+check does not depend on a CPU, as the driver's firmware update, which is
+WQ_UNBOUND already.
+
+---
+--- a/drivers/input/touchscreen/nt36523/nt36xxx.c
++++ b/drivers/input/touchscreen/nt36523/nt36xxx.c
+@@ -1498,7 +1498,7 @@ static int32_t nvt_ts_probe(struct spi_device *client)
+ 	NVT_LOG("NVT_TOUCH_ESD_PROTECT is %d\n", NVT_TOUCH_ESD_PROTECT);
+ #if NVT_TOUCH_ESD_PROTECT
+ 	INIT_DELAYED_WORK(&nvt_esd_check_work, nvt_esd_check_func);
+-	nvt_esd_check_wq = alloc_workqueue("nvt_esd_check_wq", WQ_MEM_RECLAIM, 1);
++	nvt_esd_check_wq = alloc_workqueue("nvt_esd_check_wq", WQ_UNBOUND | WQ_MEM_RECLAIM, 1);
+ 	if (!nvt_esd_check_wq) {
+ 		NVT_ERR("nvt_esd_check_wq create workqueue failed\n");
+ 		ret = -ENOMEM;

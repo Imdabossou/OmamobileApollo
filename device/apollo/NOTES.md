@@ -1092,6 +1092,23 @@ metadata, `filter.smart.disabled`), and stopped once nothing plays into it
 (omamobile-settings 0.1.19). Checked with a song in Firefox on Bluetooth
 headphones: it plays on through both switches. It takes half a second.
 
+## The shell's crash (2026-12-31)
+
+Quickshell crashed on 2026-12-28, as a call came in with dead amps, and on
+2026-12-31, as PipeWire was restarted by hand: the same frames in both. It takes
+any PipeWire error for a lost connection. It then drops the registry first and the
+sound devices one by one, and each one that goes re-evaluates the QML lists of
+devices (`PwObjectTracker`), which bind the next one with the registry already gone:
+`pw_registry_bind(NULL)`. Others have it too, one with the same package on another
+ARM laptop. `packages/quickshell` is Omarchy's with two open pull requests: #1460
+doesn't bind without a registry, and #1478 takes only an error of the core for a lost
+connection, not one of a single device. With it on the phone, PipeWire was restarted
+five times: each gave the shell the error that crashed it (core error -32), and each
+time it stayed up and connected again. An amp that fails (#1478) hasn't happened since.
+
+Build it with `JOBS=7` or fewer on a 16 GB machine: with 16 compilers, the memory guard
+killed one, and the log's end doesn't say so.
+
 ## The speakers' tuning (2026-12-31)
 
 The speakers had no bass and were louder than under Android. The filter in

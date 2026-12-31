@@ -64,7 +64,9 @@ Seen on the phone and not fixed yet:
 - **The sound's switch to a call** was once reported 37 s late. The call itself
   was fine, and nothing waits for it any more; the cause isn't known.
 - **A speaker amp that fails to start** stays silent until a restart.
-- **The shell** crashed once, on an error from the sound server during a call.
+- **The shell** crashed twice on an error from the sound server, once in a call.
+  Fixed in the next release: it stayed up through five restarts of the sound
+  server ([notes](device/apollo/NOTES.md#the-shells-crash-2026-12-31)).
 - **LibreOffice's start window** is cut off at the edge.
 
 ## What is next
@@ -192,6 +194,7 @@ In [`omamobile-device-apollo`](packages/omamobile-device-apollo); all *device*.
 | [`omamessages`](packages/omamessages) (Messages) | general | A newer commit than the last release: a number without a country code goes to the country of the time zone, not to +1 |
 | [`omamobile-omarchy`](packages/omamobile-omarchy) | general | One more patch to Omarchy's lock screen: a short vibration when a fingerprint unlocks |
 | [`hyprland`](packages/hyprland) | general | A window that needs more than the screen, in any app, is drawn smaller so that all of it is there |
+| [`quickshell`](packages/quickshell) | general | The shell no longer crashes when the sound server restarts or a speaker fails to start: two fixes proposed to Quickshell ([#1460](https://github.com/quickshell-mirror/quickshell/pull/1460), [#1478](https://github.com/quickshell-mirror/quickshell/pull/1478)) |
 | | extra | A workspace that follows the finger, for switching apps |
 | [`omamobile-waydroid`](packages/omamobile-waydroid) | general | Android apps through Waydroid. Tested and working on this phone, and our build keeps the cameras working beside it, but it's not in the image at the moment because it drains the battery too fast ([notes](device/apollo/NOTES.md#android-apps-with-waydroid-2026-12-26)) |
 

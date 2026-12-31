@@ -1263,7 +1263,13 @@ phone runs: `ufs_card_gdsc` and the four `hlos1_vote` ones go off, nothing break
 two sleeps on the cable still leave `aosd`/`cxsd`/`ddr` at 0. Off the cable the same:
 4 min 25 s asleep by the power key, with the domains released and the CDSP running and
 asleep, and all three at 0. So neither the cable, those domains nor the CDSP is what
-holds it. What it draws asleep isn't measured yet.
+holds it.
+
+**Measured (2026-12-31)**, off the cable, screen off, no SIM, from the battery's own
+gauge: **asleep 83 mA** on average over 15 min (82 over a shorter one), 1.7 % an hour of
+5000 mAh. **Awake with nothing to do 249 and 314 mA** over 5 min each, 5 to 6 % an hour.
+In the first of those all programs together used about 9 % of one core, so most of it
+is hardware. The modem searching for a network without a SIM is the first suspect.
 
 ## The compute DSP (2026-12-28)
 

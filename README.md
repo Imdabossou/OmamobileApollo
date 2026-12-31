@@ -84,8 +84,9 @@ In this order, as far as it is planned:
   isn't known ([notes](device/apollo/NOTES.md#three-days-awake-2026-12-31)).
 - **Calls** through a USB headset: built, to be tried in a real call. Emergency
   calls stay untried.
-- **The battery's use** over a night asleep, to be measured. Awake with nothing to
-  do it loses 6 to 8 % an hour, which is too much
+- **The battery's use** over a night asleep, still to be tried. In short
+  tests it loses 1.7 % an hour asleep, and 5 to 6 % awake with nothing to do,
+  which is too much
   ([notes](device/apollo/NOTES.md#three-days-awake-2026-12-31)).
 - **Better photos.** Stock's come from Xiaomi's closed software, some of it on
   the CDSP. The CDSP runs now, which alone changes no photo, but our camera could

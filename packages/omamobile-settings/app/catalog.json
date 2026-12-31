@@ -42,6 +42,14 @@
         "requires": "sim"
       },
       {
+        "id": "hotspot",
+        "title": "Hotspot",
+        "detail": "Name, password and QR code",
+        "icon": "hotspot",
+        "page": "hotspot",
+        "requires": "hotspot"
+      },
+      {
         "id": "vibration",
         "title": "Vibration",
         "detail": "Vibration strength",
@@ -110,6 +118,10 @@
   },
   "sim": {
     "title": "SIM cards",
+    "rows": []
+  },
+  "hotspot": {
+    "title": "Hotspot",
     "rows": []
   },
   "vibration": {

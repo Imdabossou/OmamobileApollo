@@ -23,6 +23,7 @@ install -Dm755 "$source_dir/backends/btquality.sh" "$dest/usr/lib/omamobile-sett
 install -Dm644 "$source_dir/vendor/wireplumber/51-omamobile-bluetooth-quality.conf" "$dest/usr/share/wireplumber/wireplumber.conf.d/51-omamobile-bluetooth-quality.conf"
 install -Dm644 "$source_dir/vendor/wireplumber/scripts/omamobile-bluetooth-quality.lua" "$dest/usr/share/wireplumber/scripts/omamobile-bluetooth-quality.lua"
 install -Dm755 "$source_dir/backends/sim.sh" "$dest/usr/lib/omamobile-settings/backends/sim.sh"
+install -Dm755 "$source_dir/backends/hotspot.sh" "$dest/usr/lib/omamobile-settings/backends/hotspot.sh"
 install -Dm755 "$source_dir/backends/equalizer.sh" "$dest/usr/lib/omamobile-settings/backends/equalizer.sh"
 install -Dm644 "$source_dir/vendor/systemd/user/omamobile-equalizer.service" "$dest/usr/lib/systemd/user/omamobile-equalizer.service"
 install -d "$dest/usr/lib/systemd/user/pipewire.service.wants"

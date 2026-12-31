@@ -32,6 +32,7 @@ const QHash<QString, ToolLimits> &toolLimits() {
         {"volume", {}},
         {"btquality", {}},
         {"sim", {}},
+        {"hotspot", {1, 16384, 20000, {{"on", 60000}, {"set", 60000}, {"off", 30000}}}}, // the code's rows; Wi-Fi changes over
     };
     return table;
 }
@@ -42,7 +43,7 @@ void ActionRunner::post(const QString &tool, const QVariantMap &result, int id) 
     QMetaObject::invokeMethod(this, [this, tool, result, id] { emit finished(tool, result, id); }, Qt::QueuedConnection);
 }
 
-int ActionRunner::run(const QString &tool, const QStringList &args) {
+int ActionRunner::run(const QString &tool, const QStringList &args, const QString &input) {
     static const QRegularExpression word("\\A[a-z0-9]{1,16}\\z");
     const int id = ++m_next;
     auto fail = [this, &tool, id](const QString &why) { post(tool, {{"error", why}}, id); return id; };
@@ -73,6 +74,7 @@ int ActionRunner::run(const QString &tool, const QStringList &args) {
         if (e == QProcess::FailedToStart) { post(tool, {{"error", "cannot start the backend"}}, id); p->deleteLater(); }
     });
     p->start();
+    if (!input.isEmpty()) p->write(input.toUtf8());
     p->closeWriteChannel();
     QTimer::singleShot(timeoutMs, p, [p] { if (p->state() != QProcess::NotRunning) p->kill(); });
     return id;

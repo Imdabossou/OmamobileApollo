@@ -31,13 +31,13 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     });
     reloadTheme();
     rebuild();
-    QTimer::singleShot(0, this, [this] { probe("charge"); probe("keyboard"); probe("vibration"); probe("equalizer"); probe("sim"); });
+    QTimer::singleShot(0, this, [this] { probe("charge"); probe("keyboard"); probe("vibration"); probe("equalizer"); probe("sim"); probe("hotspot"); });
 }
 void Backend::probe(const QString &tool) {
     // The same fixed-argument call the page makes (actionrunner.cpp): bash, no startup file, one `get`.
     auto *p = m_probes[tool] = new QProcess(this);
     connect(p, &QProcess::finished, this, [this, p, tool](int code, QProcess::ExitStatus status) {
-        const auto raw = p->readAllStandardOutput().left(4096);
+        const auto raw = p->readAllStandardOutput().left(16384); // hotspot: a QR code's rows
         p->readAllStandardError();
         const auto obj = QJsonDocument::fromJson(raw).object();
         setToolAvailable(tool, code == 0 && status == QProcess::NormalExit && obj["available"].toBool());

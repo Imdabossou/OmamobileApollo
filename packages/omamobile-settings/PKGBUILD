@@ -8,6 +8,7 @@ url="https://github.com/omamobile/omamobile"
 license=(MIT)
 depends=(omarchy bash coreutils gawk jq libpulse pipewire wireplumber systemd brightnessctl polkit python qt6-base qt6-declarative qt6-svg)
 makedepends=(gcc make)
+optdepends=("networkmanager: the Hotspot page" "qrencode: the QR code that joins the hotspot")
 checkdepends=(dbus python)
 
 build() { "$startdir/bin/build"; }

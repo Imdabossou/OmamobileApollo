@@ -12,7 +12,8 @@ class ActionRunner : public QObject {
     Q_OBJECT
 public:
     explicit ActionRunner(QObject *parent = nullptr) : QObject(parent) {}
-    Q_INVOKABLE int run(const QString &tool, const QStringList &args);
+    // input goes to the script's stdin: free text, such as a password, which an argument may not hold.
+    Q_INVOKABLE int run(const QString &tool, const QStringList &args, const QString &input = {});
     // Where the backend scripts live; tests point it at stubs so they don't depend on the host's install.
     void setBackendDir(const QString &dir) { m_dir = dir; }
 signals:

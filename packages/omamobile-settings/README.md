@@ -82,6 +82,11 @@ time. A device package whose phone runs both at once ships `omamobile-sim-main@.
 then chooses which SIM has mobile data by starting that unit, and which one new calls and texts use (omatel's
 `PreferredSim`). The row is there only when the modem has more than one slot.
 
+Hotspot (`backends/hotspot.sh`) switches NetworkManager's connection `Hotspot`, the one the quick settings tile uses, and
+keeps its name and password there. The password is hidden until Show; the QR code (`qrencode`), which holds it, shows only
+when asked for. The first start makes a password if there is none. The row is there only when the Wi-Fi chip can be an
+access point.
+
 Back (Escape, which the phone shell's edge swipe sends, and the Back button)
 leaves a search, then goes up one page. At the top level Escape shows the home
 screen through the shell's `omamobile-home` and Settings stays open; it used to

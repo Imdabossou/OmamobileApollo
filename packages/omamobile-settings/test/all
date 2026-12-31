@@ -12,6 +12,7 @@ build_dir=${OMAMOBILE_SETTINGS_TEST_BUILD_DIR:-"$source_dir/build/tests"}
 "$source_dir/test/equalizer-backend.sh"
 "$source_dir/test/audio-backend.sh"
 "$source_dir/test/sim-backend.sh"
+"$source_dir/test/hotspot-backend.sh"
 # 77: no PipeWire and WirePlumber here to start
 "$source_dir/test/volumes" || [ "$?" = 77 ]
 "$source_dir/test/bluetooth-quality" || [ "$?" = 77 ]

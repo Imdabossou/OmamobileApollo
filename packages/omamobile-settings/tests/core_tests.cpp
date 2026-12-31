@@ -98,6 +98,17 @@ private slots:
         QFile noSim(stubs("off") + "/sim.sh");
         QVERIFY(noSim.open(QIODevice::WriteOnly));
         noSim.write("printf '%s\\n' '{\"available\":false}'\n");
+        // A hotspot that keeps what stdin gives it; "off" fails
+        QFile hot(stubs("on") + "/hotspot.sh");
+        QVERIFY(hot.open(QIODevice::WriteOnly));
+        hot.write("d=$(dirname \"$0\"); echo \"$*\" >> $d/hotspot-calls; e=\n"
+                  "case $1 in set) cat > $d/hotspot-set ;; on) echo x > $d/hotspot-on ;; off) e=',\"error\":\"stuck\"' ;; esac\n"
+                  "v='\"name\":\"Phone\",\"password\":\"12345678\"'; [ ! -e $d/hotspot-set ] || v=$(sed 's/^{//;s/}$//' $d/hotspot-set)\n"
+                  "o=false; [ ! -e $d/hotspot-on ] || o=true\n"
+                  "printf '{\"available\":true,\"on\":%s,%s,\"qr\":[\"11\",\"01\"]%s}\\n' $o \"$v\" \"$e\"\n");
+        QFile noHot(stubs("off") + "/hotspot.sh");
+        QVERIFY(noHot.open(QIODevice::WriteOnly));
+        noHot.write("printf '%s\\n' '{\"available\":false}'\n");
         QFile noEq(stubs("off") + "/equalizer.sh");
         QVERIFY(noEq.open(QIODevice::WriteOnly));
         noEq.write("printf '%s\\n' '{\"available\":false}'\n");
@@ -116,7 +127,7 @@ private slots:
         Backend on;
         on.setBackendDir(stubs("on"));
         QCOMPARE(on.rows().size(), 3);
-        QTRY_COMPARE(on.rows().size(), 8); // Battery, Keyboard, Vibration, Sound and SIM cards
+        QTRY_COMPARE(on.rows().size(), 9); // Battery, Keyboard, Vibration, Sound, SIM cards and Hotspot
         Backend off;
         off.setBackendDir(stubs("off"));
         off.setToolAvailable("charge", true);
@@ -124,6 +135,7 @@ private slots:
         off.setToolAvailable("vibration", true);
         off.setToolAvailable("equalizer", true);
         off.setToolAvailable("sim", true);
+        off.setToolAvailable("hotspot", true);
         QTRY_COMPARE(off.rows().size(), 3); // the probe's answer clears it
     }
     void navigationRejectsUnknownAndHiddenActions() {
@@ -479,6 +491,54 @@ private slots:
         QVERIFY(calls.open(QIODevice::ReadOnly));
         QVERIFY(calls.readAll().startsWith("get\nset 2\nget\n"));
     }
+    void hotspotPageSavesAndHidesThePassword() {
+        ActionRunner runner;
+        runner.setBackendDir(stubs("on"));
+        Backend backend;
+        backend.setBackendDir(stubs("off"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("actions", &runner);
+        QQmlComponent component(&engine, QUrl("qrc:/HotspotPage.qml"));
+        for (const char *f : {"/hotspot-calls", "/hotspot-on", "/hotspot-set"}) QFile::remove(stubs("on") + f);
+        std::unique_ptr<QObject> page(component.create());
+        QVERIFY2(page, qPrintable(component.errorString()));
+        const auto idle = [&page] { return !page->property("busy").toBool(); };
+        const auto part = [&page](const char *name) { return page->findChild<QObject *>(name); };
+        const auto click = [&part](const char *name) { return QMetaObject::invokeMethod(part(name), "clicked"); };
+        QTRY_VERIFY(idle());
+        QCOMPARE(page->property("status").toString(), QString());
+        QCOMPARE(part("hotspotName")->property("text").toString(), QString("Phone"));
+        QCOMPARE(part("hotspotPassword")->property("text").toString(), QString("12345678"));
+        QCOMPARE(part("hotspotPassword")->property("echoMode").toInt(), 2); // TextInput.Password
+        QVERIFY(!part("hotspotSave")->property("enabled").toBool()); // nothing changed
+        QVERIFY(!page->property("showCode").toBool());
+        QVERIFY(click("hotspotReveal"));
+        QCOMPARE(part("hotspotPassword")->property("echoMode").toInt(), 0);
+        QVERIFY(click("hotspotCode"));
+        QVERIFY(page->property("showCode").toBool());
+        part("hotspotPassword")->setProperty("text", "short");
+        QVERIFY(!part("hotspotSave")->property("enabled").toBool());
+        part("hotspotPassword")->setProperty("text", "a \"quoted\" one");
+        QVERIFY(part("hotspotSave")->property("enabled").toBool());
+        // switching it on meanwhile keeps what is being typed
+        QVERIFY(QMetaObject::invokeMethod(page.get(), "ask", Q_ARG(QVariant, "on"), Q_ARG(QVariant, ""), Q_ARG(QVariant, "")));
+        QTRY_VERIFY(idle());
+        QVERIFY(part("hotspotSwitch")->property("checked").toBool());
+        QCOMPARE(part("hotspotPassword")->property("text").toString(), QString("a \"quoted\" one"));
+        QVERIFY(click("hotspotSave"));
+        QTRY_VERIFY(idle());
+        QVERIFY(!page->property("changed").toBool());
+        QFile saved(stubs("on") + "/hotspot-set");
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QCOMPARE(QJsonDocument::fromJson(saved.readAll()).object()["password"].toString(), QString("a \"quoted\" one"));
+        // a refused switch goes back
+        part("hotspotSwitch")->setProperty("checked", false);
+        QVERIFY(QMetaObject::invokeMethod(page.get(), "ask", Q_ARG(QVariant, "off"), Q_ARG(QVariant, ""), Q_ARG(QVariant, "")));
+        QTRY_VERIFY(idle());
+        QVERIFY(part("hotspotSwitch")->property("checked").toBool());
+        QCOMPARE(page->property("status").toString(), QString("stuck"));
+    }
     void simPageWithBothSims() {
         ActionRunner runner;
         runner.setBackendDir(stubs("off")); // no SIM there: the answers are given by hand
@@ -537,7 +597,7 @@ private slots:
         window->resize(360, 700);
         auto *view = window->findChild<QQuickItem *>("pageView");
         QVERIFY(view);
-        for (const char *name : {"display", "sound", "sim", "keyboard", "battery", "accessibility", "vibration"}) {
+        for (const char *name : {"display", "sound", "sim", "hotspot", "keyboard", "battery", "accessibility", "vibration"}) {
             QVERIFY(backend.navigate(name));
             QTRY_VERIFY(view->property("contentHeight").toDouble() >= view->height() && view->height() > 100);
             if (qstrcmp(name, "display") == 0) {

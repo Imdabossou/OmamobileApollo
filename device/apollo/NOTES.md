@@ -1331,10 +1331,19 @@ its version (property 0x1004, status 0x10004). The messages go through queues in
 own memory, with 0x40 written to 0x17c00010 as the doorbell; the answers were polled,
 its interrupts aren't used yet. It has not run a network.
 
-**A driver of our own is written** (`/dev/msm_npu`, with the calls of the vendor's), and
-works in a VM against a stand-in for the NPU. Its first run on the phone (21:33) loaded,
-got its memory mapping and its interrupt, and about a second later the phone hung: most
-likely at the first power-down with the firmware kept loaded. Not solved yet.
+**A driver of our own runs on the phone** (`/dev/msm_npu`, with the calls of the vendor's;
+31 December 2026, 21:41). It maps memory for the NPU (4 KB and 32 MB), starts the firmware,
+gets its answers through the interrupt, and after a second without work switches the NPU
+off with the firmware kept, then wakes it again: four rounds of that, no error. Tried only
+in the first minute after a restart; it has not run a network, and what it uses in battery
+isn't measured.
+
+Its first two runs hung the phone, not at the power-down as first written here but at the
+start: the driver touched the general interrupt registers of the NPU (0x6030, 0x9058 and
+0x905c in the clock block) before the firmware was loaded, which the vendor does only once
+it says ready. With several things brought back to the order of the trial at once (those
+registers, the processor's power control right after power-up, no fast polling while it
+starts) the hang was gone; those registers are the likely cause, not proven alone.
 
 How: a clock driver for mainline, generated
 from the downstream one (43 of its 44 clocks: the trace clock has no source here), and

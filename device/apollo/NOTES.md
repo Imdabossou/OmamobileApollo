@@ -1238,10 +1238,8 @@ and all of them were found on the phone. The patches run on it since
   With the phone awake and silent the ADSP now sleeps too (before: never).
   `aosd`/`cxsd`/`ddr` are still 0. Not explained yet; two leads:
   - `clk_ignore_unused` leaves the bootloader's clocks on. Try without it.
-  - The CDSP has never run (its node is disabled), and may count as awake.
-    Enabling it with the phone's own firmware fails, at boot and later: TZ
-    refuses `auth_and_reset` with -22, though the files are complete and the
-    memory region matches.
+  - The CDSP had never run, and may count as awake. It runs since 2026-12-31
+    ([below](#the-compute-dsp-2026-12-28)).
 - Left for after the first measurement: the regulators stay in high-power mode
   in sleep.
 
@@ -1260,22 +1258,35 @@ Read on the same day, awake, on the boot without `clk_ignore_unused`:
   `3d6a000.gmu`, which has no driver of its own. Power domains the bootloader left on
   stay on with no user, `ufs_card_gdsc` and `pcie_2_gdsc` among them.
 
-Whether either keeps the chip out of its deepest sleep is not tried yet.
+Writing 1 (without a newline) to both `state_synced` files releases them while the
+phone runs: `ufs_card_gdsc` and the four `hlos1_vote` ones go off, nothing breaks, and
+two sleeps on the cable still leave `aosd`/`cxsd`/`ddr` at 0. Off the cable is to be
+tried.
 
 ## The compute DSP (2026-12-28)
 
 The Snapdragon 865 has a fourth Hexagon DSP, the CDSP, for number work: on
-Android the camera's and other AI models run there. It has never run here. Its
-node is disabled in the device tree, and with it enabled TrustZone refuses
-`auth_and_reset` with -22 (invalid argument), at boot and later. The firmware is
-the phone's own and complete, the memory region matches, and TrustZone starts
-the ADSP and SLPI the same way, so the request probably differs from Android's.
-Next: compare it with the downstream kernel's (order, clocks, votes, regions).
+Android the camera's and other AI models run there. TrustZone refused to start it
+(`auth_and_reset` -22) until 2026-12-31.
 
-What it would bring: maybe the deepest sleep, if it counts as awake now. No
-better photos by itself: Xiaomi's camera software is closed, so ours would have
-to be written for it, through FastRPC. The GPU, which processes the pictures
-now, can also join several frames.
+- **Cause:** its connection to the memory was off. Downstream votes for it before
+  the start (`pil-cdsp`, master 154 to `slv-qns-cdsp-mem-noc`); mainline's sm8250
+  node has no `interconnects`, though the driver votes for the path if there is one.
+  Boards such as elish probably start theirs because their interconnects never reach
+  `sync_state` and stay at the boot's maximum votes. Ours do, since `&crypto` is off.
+- **Fix:** the path in the device tree, and its firmware copied from the phone's
+  `modem` partition. Tried by adding the property at run time: up in 0.1 s,
+  `/dev/fastrpc-cdsp` there, and `qcom_stats` shows it asleep when idle.
+- **How it was found:** TrustZone's own answer is 0xffcfffe9; the driver turns it
+  into -22. The firmware matches its signed hashes, a broken signature is refused
+  earlier, by `init_image`, and the memory holds what is written to it (TrustZone
+  wipes all 20 MB when it refuses). TrustZone's log (pointer at 0x146bf720) has no
+  text on this phone.
+- It didn't bring the deepest sleep on the cable; off it is still to be tried.
+
+No better photos by itself: Xiaomi's camera software is closed, so ours would have
+to be written for it, through FastRPC. The GPU, which processes the pictures now, can
+also join several frames.
 
 ## A call to a sleeping phone (2026-12-28)
 

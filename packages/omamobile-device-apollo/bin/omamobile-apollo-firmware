@@ -4,7 +4,7 @@
 
 Everything is opened read-only. Sources, as in Clap404/pmos-xiaomi-apollo,
 whose xiaomi-apollo-firmware this derives from:
-  modem (vfat)       audio DSP, video codec, sensor DSP (staged); the Wi-Fi chip's
+  modem (vfat)       audio DSP, compute DSP, video codec, sensor DSP (staged); the Wi-Fi chip's
                      firmware; the SDX55M modem's images and its MPSS
                      configuration (modem_pr), staged for when the modem is
                      switched on (apollo-modem)
@@ -27,7 +27,7 @@ once, so every driver starts with its firmware. A marker stops a loop.
 """
 import argparse, glob, hashlib, os, struct, subprocess, sys, tempfile, time, zlib
 
-VERSION = "7"
+VERSION = "8"
 FW = "/usr/lib/firmware/updates"
 BOARD = "qcom/sm8250/xiaomi/apollo"
 STATE = "/var/lib/omamobile"
@@ -103,7 +103,8 @@ def from_modem():
         if not any(p.endswith(".mdt") for p in files):
             raise RuntimeError("no adsp.mdt on the modem partition")
         venus = sorted(glob.glob(m + "/image/venus.*"))
-        for p in files + venus + [m + "/image/adspr.jsn", m + "/image/adspua.jsn"]:
+        compute = sorted(glob.glob(m + "/image/cdsp.*") + glob.glob(m + "/image/cdsp*.jsn"))
+        for p in files + compute + venus + [m + "/image/adspr.jsn", m + "/image/adspua.jsn"]:
             install(p, os.path.join(FW, BOARD, os.path.basename(p)))
         # The modem's images, for the sahara loader (qcom/sdx55m/...); its
         # efs*.bin are blank stand-ins, never served (apollo-modem maps the

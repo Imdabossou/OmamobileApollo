@@ -981,6 +981,18 @@
 };
 
 /*
+ * The compute DSP. TrustZone releases it from reset only with its NoC on, which
+ * downstream votes for ("pil-cdsp"). Boards whose interconnects never reach
+ * sync_state have it on by accident; here it is off (see &crypto).
+ */
+&cdsp {
+	firmware-name = "qcom/sm8250/xiaomi/apollo/cdsp.mdt";
+	interconnects = <&compute_noc MASTER_NPU QCOM_ICC_TAG_ALWAYS
+			 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>;
+	status = "okay";
+};
+
+/*
  * The sensor DSP (accelerometer, light, ...). Its firmware is installed only
  * when the sensors are switched on (apollo-sensors enable); until then the
  * remoteproc finds no firmware and stays offline.

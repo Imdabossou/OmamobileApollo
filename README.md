@@ -46,7 +46,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | USB host, Type-C | ✅ Works | A USB drive on an adapter gets its power from the phone, opens by itself and reads and writes at 30 to 40 MB/s (the port is USB 2.0). A thick case can keep the plug from seating ([notes](device/apollo/NOTES.md#usb-host-on-the-phone-2026-12-27)) | `apollo-usbc enable` |
 | IR blaster | ✅ Works | A TV switched on and off and its menu opened and closed from the Remote app ([Omaremote](https://github.com/Imdabossou/Omaremote)) | |
 | Sleep | 🟡 Partly | Sleeps and wakes, also with the modem on and data back after it. The deepest sleep is implemented and under testing (a release's `boot-deep-sleep.img`); the chip has not been seen to reach it yet. The modem is away for some seconds after waking, and the battery's use asleep isn't measured. A call wakes it ([notes](device/apollo/NOTES.md#what-kept-it-out-of-its-deepest-sleep-2026-12-2728)) | `omarchy-toggle omamobile-sleep on` |
-| Compute DSP (CDSP) | ❌ Not yet | A processor in the chip for camera and AI work. The secure firmware refuses to start it, and nothing here needs it so far ([notes](device/apollo/NOTES.md#the-compute-dsp-2026-12-28)) | |
+| Compute DSP (CDSP) | 🟡 Partly | A processor in the chip for camera and AI work. It starts since 2026-12-31, and programs can reach it (FastRPC): the secure firmware refused it while its connection to the memory was off. In the next release; nothing uses it yet ([notes](device/apollo/NOTES.md#the-compute-dsp-2026-12-28)) | |
 | Clock | ✅ Works | Kept across restarts | |
 | Restart on a hang | ✅ Works | The hardware watchdog, with the crash log kept ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-watchdog enable` |
 | Camera stabiliser | ✅ Works | Held in one hand, the picture moves about a third as much from frame to frame with it on (0.21 against 0.71 pixels of 640; [notes](device/apollo/NOTES.md#the-wide-cameras-stabiliser-2026-12-25)) | |
@@ -86,9 +86,8 @@ In this order, as far as it is planned:
   do it loses 6 to 8 % an hour, which is too much
   ([notes](device/apollo/NOTES.md#three-days-awake-2026-12-31)).
 - **Better photos.** Stock's come from Xiaomi's closed software, some of it on
-  the CDSP. Starting the CDSP alone changes no photo, but our camera could then
-  use it, for example to join several frames in the dark. The GPU can do that
-  too, so it need not wait.
+  the CDSP. The CDSP runs now, which alone changes no photo, but our camera could
+  use it, for example to join several frames in the dark. The GPU can do that too.
 - **Android apps** without Waydroid, which used a lot of battery. We are
   experimenting with the
   [Android Translation Layer](https://gitlab.com/android_translation_layer/android_translation_layer),

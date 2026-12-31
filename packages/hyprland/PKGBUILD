@@ -50,6 +50,8 @@
 #    hl.fit_windows, for windows that can't get as narrow as a phone: they are
 #    drawn smaller, so that all of them is on the screen. Off until it is
 #    called. pkgrel 3.9.
+#  - pkgrel 3.10: no source change, a rebuild against Arch Linux ARM's
+#    hyprgraphics 0.9.0 (libhyprgraphics.so=8, built 2026-12-31).
 #  - arch=(aarch64) only.
 #  - build() runs the two cmake steps of `make release` itself, with
 #    CMAKE_SKIP_RPATH (Arch's Makefile sed) and the job count from MAKEFLAGS
@@ -60,7 +62,7 @@
 
 pkgname=(hyprland hyprpm)
 pkgver=0.57.0
-pkgrel=3.9
+pkgrel=3.10
 pkgdesc='a highly customizable dynamic tiling Wayland compositor (Omamobile: DPMS retry, rotation hold, lock surface follows a turn, a finger carries the workspace, windows fit the screen)'
 arch=(aarch64)
 url="https://github.com/hyprwm/Hyprland"

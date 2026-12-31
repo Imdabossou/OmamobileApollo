@@ -51,6 +51,8 @@ test("Remote joins the default after the torch only where it works", () => {
   assert.strictEqual(list.indexOf("remote"), list.indexOf("torch") + 1)
   assert.deepStrictEqual(list.filter((id) => id !== "remote"), M.DEFAULT_LAYOUT)
   assert.deepStrictEqual(M.quickRow(list), M.quickRow(M.defaults()))
+  // and one whose camera app scans QR codes has that tile last
+  assert.deepStrictEqual(M.defaults(false, true), M.DEFAULT_LAYOUT.concat("scan"))
   assert.strictEqual(M.remoteStatus("ready"), "Infrared")
   assert.strictEqual(M.remoteStatus("noapp"), "Not installed")
   assert.strictEqual(M.remoteStatus(undefined), "No infrared")
@@ -104,7 +106,7 @@ test("parseList takes JSON or space- and comma-separated ids", () => {
 
 test("available lists the hidden tiles in catalog order", () => {
   const spare = M.available(M.defaults())
-  assert.deepStrictEqual(spare, ["hotspot", "remote", "stay-awake", "mic", "screenshot", "screen-record"])
+  assert.deepStrictEqual(spare, ["hotspot", "remote", "scan", "stay-awake", "mic", "screenshot", "screen-record"])
   assert.strictEqual(M.available([]).length, M.CATALOG.length)
   assert.deepStrictEqual(M.available(M.CATALOG.map((t) => t.id)), [])
 })

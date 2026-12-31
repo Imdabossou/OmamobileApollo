@@ -278,7 +278,7 @@ Item {
   // (related settings) come with openDetails().
   readonly property var backends: ({
     "wifi": wifi, "bluetooth": bluetooth, "mobile-data": mobileData, "airplane": airplane,
-    "hotspot": hotspot, "dnd": dnd, "torch": torch, "remote": remote, "rotation-lock": rotationLock,
+    "hotspot": hotspot, "dnd": dnd, "torch": torch, "remote": remote, "scan": scan, "rotation-lock": rotationLock,
     "location": location, "nfc": nfc, "battery-saver": batterySaver, "dark-theme": darkTheme,
     "night-light": nightLight, "stay-awake": stayAwake, "mic": mic, "screenshot": screenshot,
     "screen-record": screenRecord, "fingerprint": fingerprint, "keyboard": keyboard,
@@ -295,7 +295,7 @@ Item {
   property var savedLayout: null
   readonly property var layout: savedLayout || defaultLayout()
 
-  function defaultLayout() { return TilesModel.defaults(remote.available) }
+  function defaultLayout() { return TilesModel.defaults(remote.available, scan.available) }
 
   // Collapsed: the first tiles, in whole rows (four upright at two
   // columns, six on the side at three).
@@ -643,6 +643,22 @@ Item {
       if (!available) return
       root.dismiss()
       Quickshell.execDetached(["omamobile-launch", "app", "io.github.imdabossou.Omaremote"])
+    }
+  }
+
+  // The camera app as a QR code scanner. One that already runs is told to
+  // scan and brought to the front: two would fight over the cameras.
+  QtObject {
+    id: scan
+    readonly property bool available: root.probed.scan === "ready"
+    readonly property bool enabled: false
+    readonly property string icon: "󰐲"
+    readonly property string status: available ? "Camera" : "Not installed"
+    function toggle() {
+      if (!available) return
+      root.dismiss()
+      Quickshell.execDetached(["sh", "-c",
+        "if omacam --remote scan 2>/dev/null; then exec omamobile-launch app omacam; fi; exec omamobile-launch cmd -- omacam --scan"])
     }
   }
 

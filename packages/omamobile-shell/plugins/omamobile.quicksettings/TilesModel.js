@@ -21,6 +21,7 @@ var CATALOG = [
   { id: "dnd", label: "Do not disturb" },
   { id: "torch", label: "Torch" },
   { id: "remote", label: "Remote" },
+  { id: "scan", label: "QR scanner" },
   { id: "rotation-lock", label: "Rotation lock" },
   { id: "location", label: "Location" },
   { id: "nfc", label: "NFC" },
@@ -64,10 +65,12 @@ function label(id) {
 }
 
 // A phone with an infrared transmitter and the Remote app has its tile right
-// after the torch; other phones find it under "Add tiles".
-function defaults(hasRemote) {
+// after the torch; other phones find it under "Add tiles". A camera app that
+// scans QR codes has its tile last.
+function defaults(hasRemote, hasScan) {
   var list = DEFAULT_LAYOUT.slice()
   if (hasRemote) list.splice(indexOf(list, "torch") + 1, 0, "remote")
+  if (hasScan) list.push("scan")
   return list
 }
 

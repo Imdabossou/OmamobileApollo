@@ -93,9 +93,11 @@ In this order, as far as it is planned:
   use it, for example to join several frames in the dark. The GPU can do that too.
   After that, an option to clean up noise (the red dots in low light) with a
   small neural network: on the GPU first, on the NPU if that one runs.
-- **Reading QR codes.** The phone shows one for its hotspot but can't read any:
-  the camera app has nothing for it. Wanted: point the camera at a Wi-Fi code and
-  join, and open links the same way, always asking first.
+- **Reading QR codes: built, to be tried on real ones.** The camera now reads
+  Wi-Fi codes, links and text, always asking first, and has a scanner view with a
+  quick settings tile. Tested on made-up pictures and with the phone's camera
+  running, not yet on a printed code or by joining a network. It comes with the
+  next image.
 - **Android apps** without Waydroid, which used a lot of battery. We are
   experimenting with the
   [Android Translation Layer](https://gitlab.com/android_translation_layer/android_translation_layer),
@@ -186,7 +188,7 @@ In [`omamobile-device-apollo`](packages/omamobile-device-apollo); all *device*.
 | --- | --- | --- |
 | [`libcamera`](packages/libcamera) | device | This phone's four sensors, their colour, 27 and 108 MP |
 | | general | Exposure that knows the lens's dark corners, focus in dim light and again on a new scene, the focus motor off when idle, clean picture edges, no colour cast at the start, 30 fps |
-| [`omacam`](packages/omacam) (Camera) | device | Macro, 108 MP, the lamp, less grain in the dark, 60 fps and 4K video, video by the phone's own encoder |
+| [`omacam`](packages/omacam) (Camera) | device | Macro, 108 MP, the lamp, less grain in the dark, 60 fps and 4K video, video by the phone's own encoder, QR codes and a scanner |
 | | general | Shorter exposures against hand shake, a sharper preview, focus on what the zoom shows, no photo out of turn |
 | [`monologue`](packages/monologue) | general | Omarchy's webcam recorder finds a phone's built-in cameras, turns the picture upright, records with the chip's encoder fits on an upright screen, and mirrors only the front camera |
 | [`ffmpeg`](packages/ffmpeg) | device | Video on the chip: decoding without copying (Firefox, mpv), HDR, encoding at any size with every frame kept |
@@ -244,6 +246,7 @@ In [`omamobile-shell`](packages/omamobile-shell) and [`omamobile-settings`](pack
 | LibreOffice opens without its welcome and tips windows | general |
 | Up from the edge closes the quick settings, also with many notifications | general |
 | A pull down anywhere on the open quick settings shows every tile | general |
+| A quick settings tile that opens the camera as a QR code scanner | general |
 | The call chip in the bar brings the Phone app to the front | general |
 | A short vibration when a fingerprint unlocks the phone | general |
 | Two short vibrations when a cable is plugged in | general |

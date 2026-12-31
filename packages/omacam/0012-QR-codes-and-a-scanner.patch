@@ -1,0 +1,1562 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] QR codes, and a scanner
+
+The camera reads QR codes in the picture while taking photos, twice a second
+and on a thread of its own, from the preview frames it already has. A card
+over the bottom of the picture says what a code holds: a Wi-Fi network to join
+(through NetworkManager), a web address with the host it really goes to, or
+text to copy. Nothing happens until its button is pressed, and the card keeps
+its code while that is in sight, so that it can't change under the thumb.
+"Read QR codes" in the settings turns this off.
+
+"omacam --scan", also an action of the desktop entry, opens it as a scanner: a
+frame in the shape of a code, a light, and codes looked for eight times a
+second. An omacam that already runs becomes the scanner instead, and "omacam
+--remote scan" tells it to. The reader is rqrr (Rust, no system library).
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 84439c8..ffe11ca 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -320,6 +320,12 @@ version = "0.1.14"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
+ 
++[[package]]
++name = "foldhash"
++version = "0.2.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
++
+ [[package]]
+ name = "futures-channel"
+ version = "0.3.34"
+@@ -388,6 +394,34 @@ dependencies = [
+  "slab",
+ ]
+ 
++[[package]]
++name = "g2gen"
++version = "1.2.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2c5c1b042097b9fc05991db35ac14ce81de96911ac373fbfc800a3d87dcac148"
++dependencies = [
++ "g2poly",
++ "proc-macro2",
++ "quote",
++ "syn 2.0.119",
++]
++
++[[package]]
++name = "g2p"
++version = "1.2.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6a2fb2916a5196656eaeda350632a13fb562ff01f0c2aecdcee1fe45eceede0e"
++dependencies = [
++ "g2gen",
++ "g2poly",
++]
++
++[[package]]
++name = "g2poly"
++version = "1.2.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a961754eeacdb04c44ab933048356f612bdcd729c9a35c942208b796ee518b1c"
++
+ [[package]]
+ name = "gcd"
+ version = "2.3.0"
+@@ -743,6 +777,9 @@ name = "hashbrown"
+ version = "0.17.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
++dependencies = [
++ "foldhash",
++]
+ 
+ [[package]]
+ name = "heck"
+@@ -888,6 +925,15 @@ version = "0.4.34"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
+ 
++[[package]]
++name = "lru"
++version = "0.18.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ef9ac18847474e638e3702b76c65d4eb93428471a74778ef0f1be711717f89b5"
++dependencies = [
++ "hashbrown",
++]
++
+ [[package]]
+ name = "matchers"
+ version = "0.2.0"
+@@ -1026,6 +1072,7 @@ dependencies = [
+ name = "omacam-core"
+ version = "0.3.3"
+ dependencies = [
++ "rqrr",
+  "serde",
+  "thiserror 2.0.21",
+  "toml 0.9.12+spec-1.1.0",
+@@ -1231,6 +1278,16 @@ version = "0.8.11"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
+ 
++[[package]]
++name = "rqrr"
++version = "0.12.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "92838a153f548690f55cb1c70fa666bc50bf6d3fa14708794f77ccee7c2fca01"
++dependencies = [
++ "g2p",
++ "lru",
++]
++
+ [[package]]
+ name = "rustc-hash"
+ version = "1.1.0"
+diff --git a/README.md b/README.md
+index 68f9c36..caf434d 100644
+--- a/README.md
++++ b/README.md
+@@ -62,6 +62,9 @@ finds.
+   which keeps the shadows and cuts the noise further (`--no-raw-merge`
+   merges the processed frames instead). Hold still while it's taken; the
+   merge takes a few seconds.
++- QR codes: point the camera at one and a card names the network to join, the
++  address to open or the text to copy; nothing happens until you press it.
++  `omacam --scan` opens it as a scanner, with a frame and a light.
+ - The cameras are let go while the window is hidden, so other apps (a
+   browser, a video call) can use them.
+ 
+diff --git a/crates/omacam-core/Cargo.toml b/crates/omacam-core/Cargo.toml
+index 0c79851..85379da 100644
+--- a/crates/omacam-core/Cargo.toml
++++ b/crates/omacam-core/Cargo.toml
+@@ -14,3 +14,5 @@ serde.workspace = true
+ toml.workspace = true
+ thiserror.workspace = true
+ tracing.workspace = true
++# Finds and reads QR codes (codes.rs).
++rqrr = { version = "0.12", default-features = false }
+diff --git a/crates/omacam-core/src/codes.rs b/crates/omacam-core/src/codes.rs
+new file mode 100644
+index 0000000..40efbd9
+--- /dev/null
++++ b/crates/omacam-core/src/codes.rs
+@@ -0,0 +1,382 @@
++//! QR codes in the picture: finding and reading them, and what their text
++//! asks for.
++//!
++//! Nothing here acts on a code. The app shows what it says, and the user
++//! decides ([`Code`]); so everything a card shows comes through [`plain`],
++//! which takes out the characters that could make it read as something else.
++
++/// What a code asks for.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum Code {
++    Wifi(Wifi),
++    /// A web address (http or https).
++    Link(String),
++    /// Anything else, to copy.
++    Text(String),
++}
++
++/// A network to join, as a phone's or router's code gives it.
++#[derive(Clone, PartialEq, Eq)]
++pub struct Wifi {
++    pub ssid: String,
++    /// None for an open network.
++    pub password: Option<String>,
++    pub hidden: bool,
++}
++
++/// Without the password, so that no log ever has it.
++impl std::fmt::Debug for Wifi {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("Wifi")
++            .field("ssid", &self.ssid)
++            .field("password", &self.password.as_ref().map(|_| "…"))
++            .field("hidden", &self.hidden)
++            .finish()
++    }
++}
++
++impl Code {
++    pub fn parse(text: &str) -> Code {
++        if let Some(w) = wifi(text) {
++            return Code::Wifi(w);
++        }
++        let t = text.trim();
++        let scheme = t.split_once("://").map(|(s, _)| s.to_ascii_lowercase());
++        let web = matches!(scheme.as_deref(), Some("http" | "https"));
++        if web && !t.contains(|c: char| c.is_whitespace() || c.is_control()) && host(t).is_some() {
++            return Code::Link(t.to_string());
++        }
++        Code::Text(text.to_string())
++    }
++}
++
++/// `WIFI:T:WPA;S:name;P:password;H:true;;`, fields in any order, with `\`
++/// before a `\`, `;`, `,`, `"` or `:` that belongs to a value. None for
++/// anything else, and for networks that want more than a password.
++fn wifi(text: &str) -> Option<Wifi> {
++    let head = text.get(..5)?;
++    if !head.eq_ignore_ascii_case("WIFI:") {
++        return None;
++    }
++    let mut fields: Vec<(String, String)> = Vec::new();
++    let (mut key, mut value) = (None::<String>, String::new());
++    let mut chars = text[5..].chars();
++    while let Some(c) = chars.next() {
++        match c {
++            '\\' => value.push(chars.next()?),
++            ':' if key.is_none() => key = Some(std::mem::take(&mut value)),
++            ';' => {
++                let v = std::mem::take(&mut value);
++                if let Some(k) = key.take() {
++                    fields.push((k.to_ascii_uppercase(), v));
++                }
++            }
++            c => value.push(c),
++        }
++    }
++    // Some codes lack the last ";".
++    if let Some(k) = key {
++        fields.push((k.to_ascii_uppercase(), value));
++    }
++    let get = |k: &str| fields.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
++    let kind = get("T").unwrap_or_default().to_ascii_uppercase();
++    if kind.contains("EAP") || get("E").is_some_and(|e| !e.is_empty()) {
++        return None;
++    }
++    let ssid = get("S").filter(|s| !s.is_empty() && s.len() <= 32)?;
++    let password = get("P").filter(|p| !p.is_empty() && kind != "NOPASS");
++    // A name or password can't hold a line end or a NUL.
++    let bad = |s: &str| s.contains(['\0', '\n', '\r']);
++    if bad(&ssid) || password.as_deref().is_some_and(bad) {
++        return None;
++    }
++    Some(Wifi {
++        ssid,
++        password,
++        hidden: get("H").is_some_and(|h| h.eq_ignore_ascii_case("true")),
++    })
++}
++
++/// The host a web address goes to: what is before an `@` isn't it.
++pub fn host(url: &str) -> Option<&str> {
++    let rest = url.split_once("://")?.1;
++    // Browsers take a "\" for a "/".
++    let authority = rest.split(['/', '\\', '?', '#']).next()?;
++    let host = authority.rsplit('@').next()?;
++    (!host.is_empty()).then_some(host)
++}
++
++/// `text` on one line, without the characters that don't show or that turn
++/// the direction of what follows.
++pub fn plain(text: &str) -> String {
++    text.chars()
++        .filter(
++            |c| !matches!(*c as u32, 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0xFEFF),
++        )
++        .map(|c| if c.is_control() { ' ' } else { c })
++        .collect::<String>()
++        .trim()
++        .to_string()
++}
++
++/// A picture in shades from black to white.
++pub struct Shades {
++    pub width: usize,
++    pub height: usize,
++    pub data: Vec<u8>,
++}
++
++/// The part of a frame to look at, and how finely.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Pass {
++    /// All that shows, small.
++    Whole,
++    /// Its middle half at full size, for a code far away.
++    Middle,
++    /// All of it, light on dark.
++    Inverted,
++}
++
++impl Pass {
++    /// One after the other, so that a pass stays short.
++    pub fn nth(n: u32) -> Pass {
++        [Pass::Whole, Pass::Middle, Pass::Whole, Pass::Inverted][(n % 4) as usize]
++    }
++}
++
++/// The longest side a pass looks at.
++const LONGEST: usize = 1100;
++
++/// A frame of 4 bytes per pixel, as `pass` wants it; `zoom` is how much of
++/// it is cropped away on the screen.
++pub fn shades(px: &[u8], w: u32, h: u32, stride: u32, zoom: f64, pass: Pass) -> Option<Shades> {
++    let (w, h, stride) = (w as usize, h as usize, stride as usize);
++    if w == 0 || h == 0 || stride < w * 4 || px.len() < stride * (h - 1) + w * 4 {
++        return None;
++    }
++    let mut part = 1.0 / if zoom.is_finite() { zoom.max(1.0) } else { 1.0 };
++    if pass == Pass::Middle {
++        part /= 2.0;
++    }
++    let (cw, ch) = (
++        ((w as f64 * part) as usize).clamp(1, w),
++        ((h as f64 * part) as usize).clamp(1, h),
++    );
++    let (x0, y0) = ((w - cw) / 2, (h - ch) / 2);
++    let step = cw.max(ch).div_ceil(LONGEST).max(1);
++    let (width, height) = (cw / step, ch / step);
++    let flip = if pass == Pass::Inverted { 255 } else { 0 };
++    let mut data = Vec::with_capacity(width * height);
++    for y in 0..height {
++        for x in 0..width {
++            let mut sum = 0u32;
++            for yy in 0..step {
++                let row = (y0 + y * step + yy) * stride + (x0 + x * step) * 4;
++                for p in px[row..row + step * 4].chunks_exact(4) {
++                    // Green counts double; the two others weigh the same,
++                    // whichever comes first.
++                    sum += p[0] as u32 + 2 * p[1] as u32 + p[2] as u32;
++                }
++            }
++            data.push((sum / (4 * (step * step) as u32)) as u8 ^ flip);
++        }
++    }
++    (width > 0 && height > 0).then_some(Shades {
++        width,
++        height,
++        data,
++    })
++}
++
++/// The texts of the codes in the picture, the one nearest the middle first.
++pub fn read(s: &Shades) -> Vec<String> {
++    let mut img = rqrr::PreparedImage::prepare_from_greyscale(s.width, s.height, |x, y| {
++        s.data[y * s.width + x]
++    });
++    let mut found: Vec<(f64, String)> = Vec::new();
++    for grid in img.detect_grids() {
++        let mut bytes = Vec::new();
++        if grid.decode_to(&mut bytes).is_err() || bytes.is_empty() {
++            continue;
++        }
++        // UTF-8 is what phones write; older codes are Latin-1.
++        let text = String::from_utf8(bytes)
++            .unwrap_or_else(|e| e.into_bytes().iter().map(|b| *b as char).collect());
++        let mid =
++            |f: fn(&rqrr::Point) -> i32| grid.bounds.iter().map(|p| f(p) as f64).sum::<f64>() / 4.0;
++        let (x, y) = (mid(|p| p.x), mid(|p| p.y));
++        let far = (x - s.width as f64 / 2.0).hypot(y - s.height as f64 / 2.0);
++        if !found.iter().any(|(_, t)| *t == text) {
++            found.push((far, text));
++        }
++    }
++    found.sort_by(|a, b| a.0.total_cmp(&b.0));
++    found.into_iter().map(|(_, t)| t).collect()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// `WIFI:T:WPA;S:Home;P:se\;cret;;`, as qrencode writes it.
++    const HOME: &[&str] = &[
++        "#######.....#..#..#######",
++        "#.....#.#.#.##.##.#.....#",
++        "#.###.#.....#####.#.###.#",
++        "#.###.#.###..#.##.#.###.#",
++        "#.###.#..#.##.....#.###.#",
++        "#.....#.##.#.##.#.#.....#",
++        "#######.#.#.#.#.#.#######",
++        ".........####.#..........",
++        "#####.####...#.###.#.#.#.",
++        "#...#.....###.####..###..",
++        "##...###..##.###.####.###",
++        "....##..#..##...###...###",
++        "#..########.#.###.#...###",
++        "##...#...#....####.#.....",
++        "#....##.###...#...##.##.#",
++        "#.#....#...#.##.##.....#.",
++        "#.#.###.#.#...#######.#..",
++        "........#.#.....#...#.###",
++        "#######.##..##..#.#.#####",
++        "#.....#..###.##.#...#.###",
++        "#.###.#.#...##..#########",
++        "#.###.#.#####.###.......#",
++        "#.###.#.##...##....#.#..#",
++        "#.....#.#.##...#.####....",
++        "#######.##...#.##.#####.#",
++    ];
++
++    /// A frame of `w` by `h` with the code around (cx, cy), `module` pixels
++    /// to a square, turned by `angle` degrees and seen a little from below.
++    fn frame(w: u32, h: u32, at: (f64, f64), module: f64, angle: f64, inverted: bool) -> Vec<u8> {
++        let n = HOME.len() as f64;
++        let (sin, cos) = angle.to_radians().sin_cos();
++        let mut px = Vec::with_capacity((w * h * 4) as usize);
++        for y in 0..h {
++            for x in 0..w {
++                let (dx, dy) = (x as f64 - at.0, y as f64 - at.1);
++                let far = 1.0 + dy / h as f64 * 0.25;
++                let (dx, dy) = (dx * far, dy * far);
++                let (u, v) = (
++                    (dx * cos + dy * sin) / module + n / 2.0,
++                    (dy * cos - dx * sin) / module + n / 2.0,
++                );
++                let dark = u >= 0.0
++                    && v >= 0.0
++                    && HOME
++                        .get(v as usize)
++                        .and_then(|r| r.as_bytes().get(u as usize))
++                        .is_some_and(|c| *c == b'#');
++                let paper = u > -4.0 && v > -4.0 && u < n + 4.0 && v < n + 4.0;
++                // Not evenly lit, with some grain.
++                let light = 150.0 + 60.0 * x as f64 / w as f64;
++                let grain = ((x * 7919 + y * 104_729) % 23) as f64 - 11.0;
++                let mut l = match (paper, dark) {
++                    (true, true) => light * 0.2,
++                    (true, false) => light,
++                    _ => light * 0.6,
++                } + grain;
++                if inverted && paper {
++                    l = light * 1.2 - l;
++                }
++                let l = l.clamp(0.0, 255.0) as u8;
++                px.extend([l, l, l, 255]);
++            }
++        }
++        px
++    }
++
++    fn look(px: &[u8], w: u32, h: u32, zoom: f64, pass: Pass) -> Vec<String> {
++        read(&shades(px, w, h, w * 4, zoom, pass).unwrap())
++    }
++
++    const TEXT: &str = r"WIFI:T:WPA;S:Home;P:se\;cret;;";
++
++    #[test]
++    fn reads_a_code_however_the_phone_is_held() {
++        for angle in [0.0, 17.0, 45.0, 90.0, 200.0] {
++            let px = frame(1920, 1080, (900.0, 560.0), 14.0, angle, false);
++            assert_eq!(look(&px, 1920, 1080, 1.0, Pass::Whole), [TEXT], "{angle}");
++        }
++    }
++
++    #[test]
++    fn reads_a_far_code_in_the_middle_and_a_light_one() {
++        let px = frame(1920, 1080, (960.0, 540.0), 3.0, 8.0, false);
++        assert_eq!(look(&px, 1920, 1080, 1.0, Pass::Middle), [TEXT]);
++        let px = frame(1280, 960, (640.0, 480.0), 12.0, 5.0, true);
++        assert_eq!(look(&px, 1280, 960, 1.0, Pass::Inverted), [TEXT]);
++    }
++
++    #[test]
++    fn only_what_shows_is_read() {
++        let px = frame(1920, 1080, (250.0, 300.0), 10.0, 0.0, false);
++        assert_eq!(look(&px, 1920, 1080, 1.0, Pass::Whole).len(), 1);
++        assert!(look(&px, 1920, 1080, 3.0, Pass::Whole).is_empty());
++    }
++
++    #[test]
++    fn a_frame_that_is_too_short_is_left_alone() {
++        assert!(shades(&[0; 100], 100, 100, 400, 1.0, Pass::Whole).is_none());
++        assert!(shades(&[0; 100], 0, 0, 0, 1.0, Pass::Whole).is_none());
++        assert!(shades(&[0; 4], 1, 1, 4, f64::NAN, Pass::Middle).is_some());
++        assert!(look(&vec![128; 64 * 64 * 4], 64, 64, 1.0, Pass::Whole).is_empty());
++    }
++
++    fn net(ssid: &str, password: Option<&str>, hidden: bool) -> Code {
++        Code::Wifi(Wifi {
++            ssid: ssid.into(),
++            password: password.map(Into::into),
++            hidden,
++        })
++    }
++
++    #[test]
++    fn wifi_codes() {
++        let p = Code::parse;
++        assert_eq!(p(TEXT), net("Home", Some("se;cret"), false));
++        assert_eq!(
++            p(r#"wifi:S:a\:b\\c\"d\,;H:true;T:SAE;P:x y;;"#),
++            net("a:b\\c\"d,", Some("x y"), true)
++        );
++        assert_eq!(p("WIFI:T:nopass;S:Café;P:;;"), net("Café", None, false));
++        assert_eq!(p("WIFI:S:Open"), net("Open", None, false));
++        assert_eq!(p("WIFI:S:N;P:a:b;;"), net("N", Some("a:b"), false));
++        for text in [
++            "WIFI:T:WPA;P:12345678;;",
++            "WIFI:T:WPA2-EAP;S:Work;E:PEAP;I:me;P:x;;",
++            "WIFI:T:WPA;S:a\nb;P:12345678;;",
++            "WIFI:",
++            "WIFI:S:x\\",
++        ] {
++            assert_eq!(p(text), Code::Text(text.into()));
++        }
++    }
++
++    #[test]
++    fn a_password_is_not_logged() {
++        assert!(!format!("{:?}", Code::parse(TEXT)).contains("cret"));
++    }
++
++    #[test]
++    fn links_and_where_they_really_go() {
++        let link = |t: &str| matches!(Code::parse(t), Code::Link(_));
++        assert!(link("https://example.com/a?b=c"));
++        assert!(link("HTTP://EXAMPLE.COM"));
++        assert!(!link("https://"));
++        assert!(!link("https://exa mple.com"));
++        assert!(!link("javascript:alert(1)"));
++        assert!(!link("file:///etc/passwd"));
++        assert!(!link("tel:+441234"));
++        assert_eq!(host("https://example.com/a@b"), Some("example.com"));
++        assert_eq!(host("https://bank.com@evil.org/x"), Some("evil.org"));
++        assert_eq!(host("https://evil.org\\@bank.com"), Some("evil.org"));
++        assert_eq!(host("https://a.b:8080?x"), Some("a.b:8080"));
++    }
++
++    #[test]
++    fn what_shows_hides_nothing() {
++        assert_eq!(plain(" a\nb\u{202E}c\u{200B}d "), "a bcd");
++    }
++}
+diff --git a/crates/omacam-core/src/lib.rs b/crates/omacam-core/src/lib.rs
+index 756bcce..558b0cb 100644
+--- a/crates/omacam-core/src/lib.rs
++++ b/crates/omacam-core/src/lib.rs
+@@ -9,6 +9,7 @@
+ //! - [`switch`]: the stream state machine that stops one camera and starts
+ //!   the next.
+ //! - [`capture`]: the still-capture sequence.
++//! - [`codes`]: QR codes, read from the preview.
+ //! - [`lowlight`]: the low-light fallback from the telephoto to the main.
+ //! - [`exposure`]: carrying exposure from one camera to the next.
+ //! - [`stabilize`]: video stabilization from the gyroscope.
+@@ -17,6 +18,7 @@
+ 
+ pub mod backend;
+ pub mod capture;
++pub mod codes;
+ pub mod controller;
+ pub mod exposure;
+ pub mod exposure_control;
+diff --git a/crates/omacam/src/app.rs b/crates/omacam/src/app.rs
+index 66bd710..169aeab 100644
+--- a/crates/omacam/src/app.rs
++++ b/crates/omacam/src/app.rs
+@@ -100,6 +100,28 @@ scale.zoom-slider { color: white; }
+   background: var(--accent-bg-color); color: var(--accent-fg-color); font-weight: bold;
+   border-radius: 999px; padding: 4px 12px;
+ }
++.code-card {
++  background: rgba(20,20,20,0.94); color: white; border-radius: 20px;
++  padding: 10px 10px 10px 6px; margin: 0 10px 8px 10px;
++}
++.code-title { font-weight: bold; font-size: 15px; }
++.code-subtitle { font-size: 12px; color: rgba(255,255,255,0.75); }
++.code-small {
++  min-width: 40px; min-height: 44px; padding: 0; border-radius: 999px;
++  background: transparent; color: rgba(255,255,255,0.85); box-shadow: none;
++}
++.code-act {
++  min-width: 76px; min-height: 44px; padding: 0 14px; border-radius: 999px;
++  background: var(--accent-bg-color); color: var(--accent-fg-color); font-weight: bold;
++  box-shadow: none;
++}
++.scan-hint { color: rgba(255,255,255,0.85); min-height: 32px; }
++.scan-row { min-height: 72px; }
++.scan-button {
++  min-width: 96px; min-height: 52px; padding: 0 16px; border-radius: 999px;
++  background: rgba(255,255,255,0.16); color: white; font-weight: bold; box-shadow: none;
++}
++.scan-button:checked { background: white; color: black; }
+ scale.ev-slider { color: #ffd54f; }
+ .note-chip {
+   background: rgba(0,0,0,0.6); color: #ffd54f; font-weight: bold; font-size: 12px;
+@@ -125,6 +147,10 @@ window.turn-180 .turnable, window.turn-180 toast { transform: rotate(180deg); }
+ const EV_SHOWN: Duration = Duration::from_secs(4);
+ /// How long the slider and the zoom readout stay after the last change.
+ const HIDE_AFTER: Duration = Duration::from_millis(1500);
++/// How often the picture is searched for QR codes: in the scanner, and
++/// while taking photos.
++const SCAN_EVERY: Duration = Duration::from_millis(120);
++const LOOK_EVERY: Duration = Duration::from_millis(500);
+ /// How long the window may lose focus before the cameras are let go.
+ const UNFOCUSED_RELEASE: Duration = Duration::from_secs(10);
+ 
+@@ -138,6 +164,12 @@ enum Msg {
+     /// A command on the control socket (`omacam --remote shutter`).
+     Remote(String),
+     VideoSaved(Result<PathBuf, String>),
++    /// The QR codes in the picture.
++    Codes(Vec<String>),
++    /// A press on the card of a code.
++    CodeAction(crate::scan::Action),
++    /// Joining a network from a code ended.
++    Joined(String, Result<(), String>),
+     /// GeoClue couldn't be had (location tags stay empty).
+     NoLocation(String),
+ }
+@@ -267,6 +299,20 @@ struct App {
+     has_gyro: bool,
+     /// GeoClue, while location tags are on.
+     locator: RefCell<Option<crate::location::Locator>>,
++    /// What a QR code in the picture says.
++    code_card: Rc<crate::scan::Card>,
++    /// The scanner view, with controls of its own in the place of the mode
++    /// switch and the shutter row.
++    scanning: Cell<bool>,
++    scan_hint: gtk::Label,
++    scan_row: gtk::CenterBox,
++    scan_light: gtk::ToggleButton,
++    scan_lit: RefCell<Option<crate::flash::Lit>>,
++    shutter_row: gtk::CenterBox,
++    /// Looking for codes: when next, how, and whether a look is under way.
++    code_next: Cell<Instant>,
++    code_pass: Cell<u32>,
++    code_busy: Arc<std::sync::atomic::AtomicBool>,
+ }
+ 
+ /// A recording in progress.
+@@ -703,6 +749,24 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+     controls.append(&pill_row);
+     controls.append(&mode_box);
+     controls.append(&row);
++    // The scanner's own, as high as the two rows they stand in for.
++    let scan_hint = gtk::Label::new(Some("Point the camera at a QR code"));
++    scan_hint.add_css_class("scan-hint");
++    scan_hint.set_visible(false);
++    let scan_light = gtk::ToggleButton::with_label("Light");
++    scan_light.add_css_class("scan-button");
++    scan_light.set_valign(gtk::Align::Center);
++    let scan_leave = gtk::Button::with_label("Camera");
++    scan_leave.add_css_class("scan-button");
++    scan_leave.set_tooltip_text(Some("Back to taking photos"));
++    scan_leave.set_valign(gtk::Align::Center);
++    let scan_row = gtk::CenterBox::new();
++    scan_row.add_css_class("scan-row");
++    scan_row.set_start_widget(Some(&scan_light));
++    scan_row.set_end_widget(Some(&scan_leave));
++    scan_row.set_visible(false);
++    controls.append(&scan_hint);
++    controls.append(&scan_row);
+ 
+     let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+     overlay.set_vexpand(true);
+@@ -715,6 +779,14 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+ 
+     let (tx, rx) = async_channel::unbounded::<Msg>();
+     let held = Rc::new(Cell::new(DeviceOrientation::Normal));
++    let code_card = {
++        let tx = tx.clone();
++        crate::scan::Card::new(move |action| {
++            let _ = tx.send_blocking(Msg::CodeAction(action));
++        })
++    };
++    code_card.root.set_valign(gtk::Align::End);
++    overlay.add_overlay(&code_card.root);
+     let has_gyro = crate::sensors::gyro::available();
+     tracing::info!(has_gyro, "gyroscope");
+     let app = Rc::new(App {
+@@ -805,7 +877,36 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+         controls_turn: Cell::new(0),
+         has_gyro,
+         locator: RefCell::new(None),
++        code_card,
++        scanning: Cell::new(false),
++        scan_hint,
++        scan_row,
++        scan_light: scan_light.clone(),
++        scan_lit: RefCell::new(None),
++        shutter_row: row,
++        code_next: Cell::new(Instant::now()),
++        code_pass: Cell::new(0),
++        code_busy: Arc::default(),
+     });
++    {
++        let a = Rc::downgrade(&app);
++        scan_light.connect_clicked(move |b| {
++            let Some(a) = a.upgrade() else { return };
++            if b.is_active() {
++                let lit = a.lamp.as_ref().and_then(|l| l.light());
++                b.set_active(lit.is_some());
++                *a.scan_lit.borrow_mut() = lit;
++            } else {
++                a.scan_lit.take();
++            }
++        });
++        let a = Rc::downgrade(&app);
++        scan_leave.connect_clicked(move |_| {
++            if let Some(a) = a.upgrade() {
++                a.set_scanning(false);
++            }
++        });
++    }
+     {
+         let a = Rc::downgrade(&app);
+         let sensor = crate::sensors::Accelerometer::claim(held.clone(), move |_| {
+@@ -958,6 +1059,9 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+         a.shutdown();
+         glib::Propagation::Proceed
+     });
++    if app.cli.scan {
++        app.set_scanning(true);
++    }
+     window.present();
+ 
+     if let Some(text) = app.cli.script.clone() {
+@@ -1046,6 +1150,10 @@ async fn run_script(app: Rc<App>, steps: Vec<crate::script::Step>) {
+                 });
+                 app.turn_controls();
+             }
++            Step::Scan(on) => app.set_scanning(on),
++            Step::Code(text) => {
++                app.code_card.found(&[text]);
++            }
+             Step::Quit => {
+                 app.window.close();
+                 return;
+@@ -1376,6 +1484,23 @@ impl App {
+                 *self.last_photo.borrow_mut() = Some(path);
+             }
+             Msg::VideoSaved(Err(e)) => self.error(&format!("Video not saved: {e}")),
++            Msg::Codes(texts) => {
++                // Look the same way again after a find.
++                if texts.is_empty() {
++                    self.code_pass.set(self.code_pass.get().wrapping_add(1));
++                }
++                if self.reads_codes() {
++                    self.code_card.found(&texts);
++                }
++            }
++            Msg::CodeAction(action) => self.code_action(action),
++            Msg::Joined(ssid, result) => {
++                self.code_card.set_busy(false);
++                if result.is_ok() {
++                    self.code_card.hide();
++                }
++                self.say(&crate::scan::joined(&ssid, &result));
++            }
+             Msg::NoLocation(why) => {
+                 tracing::info!(why, "location tags without a location");
+                 // Tried again when the setting is next changed.
+@@ -1384,6 +1509,10 @@ impl App {
+             }
+             Msg::Remote(cmd) => match cmd.as_str() {
+                 "shutter" => self.press_shutter(),
++                "scan" => {
++                    self.set_scanning(true);
++                    self.window.present();
++                }
+                 other => tracing::warn!(command = other, "unknown remote command"),
+             },
+         }
+@@ -1610,6 +1739,132 @@ impl App {
+         }
+     }
+ 
++    /// A short note at the bottom, taken as it is (no markup).
++    fn say(&self, msg: &str) {
++        let toast = adw::Toast::new(msg);
++        toast.set_use_markup(false);
++        toast.set_title(msg);
++        toast.set_timeout(5);
++        self.toasts.add_toast(toast);
++    }
++
++    /// Whether the picture is searched for QR codes now: in the scanner,
++    /// and while taking single photos.
++    fn reads_codes(&self) -> bool {
++        if self.suspended.get() {
++            return false;
++        }
++        self.scanning.get()
++            || (self.settings.borrow().read_codes
++                && self.mode_photo.is_active()
++                && !self.pro_toggle.is_active()
++                && self.countdown.borrow().is_none())
++    }
++
++    /// Look at the newest frame, on a thread of its own.
++    fn look_for_codes(self: &Rc<Self>) {
++        use omacam_core::codes;
++        use std::sync::atomic::Ordering;
++        let now = Instant::now();
++        if now < self.code_next.get() {
++            return;
++        }
++        let scanning = self.scanning.get();
++        self.code_next
++            .set(now + if scanning { SCAN_EVERY } else { LOOK_EVERY });
++        if !self.reads_codes() {
++            self.code_card.leave();
++            return;
++        }
++        self.code_card.tick(scanning);
++        let zoom = self.viewfinder.placement().scale;
++        let Some((px, w, h, stride)) = self.last_pixels.borrow().clone() else {
++            return;
++        };
++        if self.code_busy.swap(true, Ordering::AcqRel) {
++            return;
++        }
++        /// Free again however the look ends.
++        struct Done(Arc<std::sync::atomic::AtomicBool>);
++        impl Drop for Done {
++            fn drop(&mut self) {
++                self.0.store(false, Ordering::Release);
++            }
++        }
++        let done = Done(self.code_busy.clone());
++        let pass = codes::Pass::nth(self.code_pass.get());
++        let tx = self.tx.clone();
++        // Not waited for: the answer comes as a message.
++        drop(gio::spawn_blocking(move || {
++            let _done = done;
++            let texts = codes::shades(px.as_ref(), w, h, stride, zoom, pass)
++                .map(|s| codes::read(&s))
++                .unwrap_or_default();
++            let _ = tx.send_blocking(Msg::Codes(texts));
++        }));
++    }
++
++    fn code_action(self: &Rc<Self>, action: crate::scan::Action) {
++        use crate::scan::Action;
++        match action {
++            Action::Join(w) => {
++                self.code_card.set_busy(true);
++                let tx = self.tx.clone();
++                drop(gio::spawn_blocking(move || {
++                    let result = crate::scan::join(&w);
++                    let _ = tx.send_blocking(Msg::Joined(w.ssid, result));
++                }));
++            }
++            Action::Open(url) => {
++                match gio::AppInfo::launch_default_for_uri(&url, None::<&gio::AppLaunchContext>) {
++                    Ok(()) => self.code_card.hide(),
++                    Err(e) => self.say(&format!("Can't open the link: {e}")),
++                }
++            }
++            Action::Copy(text) => {
++                self.window.clipboard().set_text(&text);
++                self.say("Copied");
++            }
++        }
++    }
++
++    /// The scanner view: a frame over the picture, and in the place of the
++    /// mode switch and the shutter row a hint, the lamp and the way back.
++    fn set_scanning(self: &Rc<Self>, on: bool) {
++        if on && (self.recording.borrow().is_some() || self.scanning.get()) {
++            return;
++        }
++        self.scanning.set(on);
++        if on {
++            // One plain photo preview, from the back.
++            self.pro_toggle.set_active(false);
++            self.mode_photo.set_active(true);
++            let front = self
++                .controller
++                .borrow()
++                .as_ref()
++                .is_some_and(|c| c.view().facing == omacam_core::lens::Facing::Front);
++            if front {
++                self.flip.emit_clicked();
++            }
++            if let Some(id) = self.countdown.borrow_mut().take() {
++                id.remove();
++                self.zoom_indicator.set_visible(false);
++            }
++        } else {
++            self.scan_lit.take();
++            self.scan_light.set_active(false);
++        }
++        self.code_card.hide();
++        self.code_next.set(Instant::now());
++        self.scan_light.set_visible(self.lamp.is_some());
++        self.scan_hint.set_visible(on);
++        self.scan_row.set_visible(on);
++        self.mode_box.set_visible(!on);
++        self.shutter_row.set_visible(!on);
++        self.refresh();
++    }
++
+     /// Bring the controls in line with the controller.
+     fn refresh(self: &Rc<Self>) {
+         let Some(view) = self.controller.borrow().as_ref().map(|c| c.view()) else {
+@@ -1759,9 +2014,11 @@ impl App {
+         } else {
+             None
+         };
++        let scanning = self.scanning.get();
+         self.viewfinder.set_decor(Decor {
+-            aspect,
+-            grid: settings.grid.lines(),
++            aspect: if scanning { None } else { aspect },
++            grid: if scanning { 0 } else { settings.grid.lines() },
++            scan: scanning.then_some(gdk::RGBA::WHITE),
+             histogram,
+             ring,
+         });
+@@ -1800,7 +2057,10 @@ impl App {
+         }
+         self.setting_fps.set(false);
+         self.hdr_toggle.set_visible(
+-            !video_mode && !self.mode_night.is_active() && !self.pro_toggle.is_active(),
++            !video_mode
++                && !scanning
++                && !self.mode_night.is_active()
++                && !self.pro_toggle.is_active(),
+         );
+         let hdr = self.settings.borrow().hdr;
+         if self.hdr_toggle.is_active() != hdr {
+@@ -2223,6 +2483,8 @@ impl App {
+     fn set_suspended(self: &Rc<Self>, suspended: bool) {
+         if suspended {
+             self.stop_recording();
++            self.scan_lit.take();
++            self.scan_light.set_active(false);
+         }
+         if self.suspended.replace(suspended) == suspended {
+             return;
+@@ -2241,6 +2503,7 @@ impl App {
+     }
+ 
+     fn tick(self: &Rc<Self>) {
++        self.look_for_codes();
+         if let Some(out) = self.with_controller(|c| c.tick(Instant::now())) {
+             let focus = self.controller.borrow().as_ref().is_some_and(|c| {
+                 c.view().focus.is_some() || self.viewfinder.decor().ring.is_some()
+@@ -2342,6 +2605,9 @@ impl App {
+     /// The shutter button, a volume key or the control socket: start the
+     /// self-timer if one is set, or cancel a running one.
+     fn press_shutter(self: &Rc<Self>) {
++        if self.scanning.get() {
++            return;
++        }
+         let video = self
+             .controller
+             .borrow()
+diff --git a/crates/omacam/src/main.rs b/crates/omacam/src/main.rs
+index 6d2d634..7c802bf 100644
+--- a/crates/omacam/src/main.rs
++++ b/crates/omacam/src/main.rs
+@@ -8,6 +8,7 @@ mod location;
+ mod photo;
+ mod prefs;
+ mod pro;
++mod scan;
+ mod script;
+ mod sensors;
+ mod settings;
+@@ -80,9 +81,12 @@ pub struct Cli {
+     /// Save photos here instead of the Pictures folder's Camera directory.
+     #[arg(long)]
+     output_dir: Option<PathBuf>,
+-    /// Send a command to the running omacam and exit (`shutter`).
++    /// Send a command to the running omacam and exit (`shutter`, `scan`).
+     #[arg(long, value_name = "COMMAND")]
+     remote: Option<String>,
++    /// Open as a QR code scanner (an omacam that already runs becomes one).
++    #[arg(long)]
++    scan: bool,
+     /// Start on the front camera.
+     #[arg(long)]
+     front: bool,
+@@ -242,6 +246,13 @@ fn init_logging() {
+     }
+ }
+ 
++/// Send a command to the omacam that runs, if one does.
++fn tell_running(cmd: &str) -> std::io::Result<()> {
++    use std::io::Write;
++    std::os::unix::net::UnixStream::connect(app::control_socket_path())?
++        .write_all(format!("{cmd}\n").as_bytes())
++}
++
+ fn main() -> gtk::glib::ExitCode {
+     init_logging();
+     let cli = Cli::parse();
+@@ -252,18 +263,18 @@ fn main() -> gtk::glib::ExitCode {
+         }
+     }
+     if let Some(cmd) = &cli.remote {
+-        use std::io::Write;
+-        let path = app::control_socket_path();
+-        return match std::os::unix::net::UnixStream::connect(&path)
+-            .and_then(|mut s| s.write_all(format!("{cmd}\n").as_bytes()))
+-        {
++        return match tell_running(cmd) {
+             Ok(()) => gtk::glib::ExitCode::SUCCESS,
+             Err(e) => {
+-                eprintln!("omacam: {}: {e}", path.display());
++                eprintln!("omacam: {}: {e}", app::control_socket_path().display());
+                 gtk::glib::ExitCode::FAILURE
+             }
+         };
+     }
++    // Two of them would fight over the cameras.
++    if cli.scan && cli.script.is_none() && !cli.fake && tell_running("scan").is_ok() {
++        return gtk::glib::ExitCode::SUCCESS;
++    }
+     if cli.list {
+         return match list(&cli) {
+             Ok(()) => gtk::glib::ExitCode::SUCCESS,
+diff --git a/crates/omacam/src/prefs.rs b/crates/omacam/src/prefs.rs
+index 45dfb90..23960ee 100644
+--- a/crates/omacam/src/prefs.rs
++++ b/crates/omacam/src/prefs.rs
+@@ -272,6 +272,14 @@ pub fn dialog(
+         .icon_name("preferences-other-symbolic")
+         .build();
+     let adv = adw::PreferencesGroup::builder().title("Advanced").build();
++    adv.add(&switch(
++        "Read QR codes",
++        "While taking photos: offers to join a network or open a link",
++        s.read_codes,
++        &state,
++        &on_change,
++        |s, v| s.read_codes = v,
++    ));
+     adv.add(&switch(
+         "Tap to focus",
+         "Tap the picture to focus there",
+diff --git a/crates/omacam/src/scan.rs b/crates/omacam/src/scan.rs
+new file mode 100644
+index 0000000..1103296
+--- /dev/null
++++ b/crates/omacam/src/scan.rs
+@@ -0,0 +1,353 @@
++//! What a QR code in the picture says, on a card over the bottom of the
++//! viewfinder, and the button that does it. Nothing happens by itself: the
++//! card names the network or the address, and the user presses.
++
++use std::cell::{Cell, RefCell};
++use std::rc::Rc;
++use std::time::{Duration, Instant};
++
++use gtk::pango;
++use gtk::prelude::*;
++use gtk4 as gtk;
++use omacam_core::codes::{host, plain, Code, Wifi};
++
++/// How long the card stays once its code is out of sight.
++const STAYS: Duration = Duration::from_secs(5);
++/// Another code takes the card only when the one on it has been gone this
++/// long, so that it can't change under the thumb.
++const HOLDS: Duration = Duration::from_millis(1500);
++
++/// What a press on the card asks the app for.
++#[derive(Debug, Clone, PartialEq)]
++pub enum Action {
++    Join(Wifi),
++    Open(String),
++    Copy(String),
++}
++
++/// What the card says about a code: icon, title, subtitle, and its button.
++fn says(code: &Code) -> (&'static str, String, String, &'static str, Action) {
++    match code {
++        Code::Wifi(w) => (
++            "network-wireless-symbolic",
++            plain(&w.ssid),
++            match w.password {
++                Some(_) => "Wi-Fi network".into(),
++                None => "Wi-Fi network, open to everyone".into(),
++            },
++            "Join",
++            Action::Join(w.clone()),
++        ),
++        Code::Link(url) => (
++            "web-browser-symbolic",
++            plain(host(url).unwrap_or(url)),
++            plain(url),
++            "Open",
++            Action::Open(url.clone()),
++        ),
++        Code::Text(t) => (
++            "text-x-generic-symbolic",
++            plain(t),
++            "Text".into(),
++            "Copy",
++            Action::Copy(t.clone()),
++        ),
++    }
++}
++
++pub struct Card {
++    pub root: gtk::Box,
++    icon: gtk::Image,
++    title: gtk::Label,
++    subtitle: gtk::Label,
++    copy: gtk::Button,
++    act: gtk::Button,
++    /// The code on the card: its text, what the button does, last seen.
++    shown: RefCell<Option<(String, Action)>>,
++    seen: Cell<Instant>,
++    /// A code the user put away: not shown again while it stays in sight.
++    dismissed: RefCell<Option<(String, Instant)>>,
++    /// Joining: the card stays as it is until that ends.
++    busy: Cell<bool>,
++}
++
++impl Card {
++    pub fn new(on_action: impl Fn(Action) + 'static) -> Rc<Card> {
++        let label = |class: &str, lines: i32| {
++            let l = gtk::Label::new(None);
++            l.add_css_class(class);
++            l.set_xalign(0.0);
++            l.set_ellipsize(pango::EllipsizeMode::End);
++            l.set_lines(lines);
++            l.set_wrap(lines > 1);
++            l.set_wrap_mode(pango::WrapMode::WordChar);
++            l
++        };
++        let button = |text: &str, class: &str| {
++            let b = gtk::Button::with_label(text);
++            b.add_css_class(class);
++            b.set_valign(gtk::Align::Center);
++            b
++        };
++        let icon = gtk::Image::new();
++        icon.set_pixel_size(24);
++        let title = label("code-title", 1);
++        let subtitle = label("code-subtitle", 2);
++        let words = gtk::Box::new(gtk::Orientation::Vertical, 2);
++        words.set_hexpand(true);
++        words.set_valign(gtk::Align::Center);
++        words.append(&title);
++        words.append(&subtitle);
++        let copy = gtk::Button::from_icon_name("edit-copy-symbolic");
++        copy.add_css_class("code-small");
++        copy.set_tooltip_text(Some("Copy"));
++        copy.set_valign(gtk::Align::Center);
++        let close = gtk::Button::from_icon_name("window-close-symbolic");
++        close.add_css_class("code-small");
++        close.set_tooltip_text(Some("Put away"));
++        close.set_valign(gtk::Align::Center);
++        let act = button("", "code-act");
++        let root = gtk::Box::new(gtk::Orientation::Horizontal, 10);
++        root.add_css_class("code-card");
++        root.append(&close);
++        root.append(&icon);
++        root.append(&words);
++        root.append(&copy);
++        root.append(&act);
++        root.set_visible(false);
++        let card = Rc::new(Card {
++            root,
++            icon,
++            title,
++            subtitle,
++            copy,
++            act,
++            shown: RefCell::new(None),
++            seen: Cell::new(Instant::now()),
++            dismissed: RefCell::new(None),
++            busy: Cell::new(false),
++        });
++        let on_action = Rc::new(on_action);
++        let (c, f) = (Rc::downgrade(&card), on_action.clone());
++        card.act.connect_clicked(move |_| {
++            let action = c.upgrade().and_then(|c| c.action());
++            if let Some(a) = action {
++                f(a);
++            }
++        });
++        let (c, f) = (Rc::downgrade(&card), on_action);
++        card.copy.connect_clicked(move |_| {
++            let text = c
++                .upgrade()
++                .and_then(|c| c.shown.borrow().as_ref().map(|s| s.0.clone()));
++            if let Some(t) = text {
++                f(Action::Copy(t));
++            }
++        });
++        let c = Rc::downgrade(&card);
++        close.connect_clicked(move |_| {
++            if let Some(c) = c.upgrade() {
++                let text = c.shown.borrow().as_ref().map(|s| s.0.clone());
++                *c.dismissed.borrow_mut() = text.map(|t| (t, Instant::now()));
++                c.hide();
++            }
++        });
++        card
++    }
++
++    fn action(&self) -> Option<Action> {
++        self.shown.borrow().as_ref().map(|s| s.1.clone())
++    }
++
++    pub fn is_shown(&self) -> bool {
++        self.shown.borrow().is_some()
++    }
++
++    /// The codes in the picture now, the nearest to the middle first.
++    pub fn found(&self, texts: &[String]) {
++        let now = Instant::now();
++        if let Some((t, at)) = self.dismissed.borrow_mut().as_mut() {
++            if texts.contains(t) {
++                *at = now;
++            }
++        }
++        let gone = self
++            .dismissed
++            .borrow()
++            .as_ref()
++            .is_some_and(|d| now - d.1 > HOLDS);
++        if gone {
++            self.dismissed.take();
++        }
++        if self.busy.get() {
++            return;
++        }
++        let shown = self.shown.borrow().as_ref().map(|s| s.0.clone());
++        if shown.as_ref().is_some_and(|t| texts.contains(t)) {
++            self.seen.set(now);
++            return;
++        }
++        let dismissed = self.dismissed.borrow().as_ref().map(|d| d.0.clone());
++        let next = texts.iter().find(|t| dismissed.as_ref() != Some(t));
++        let Some(text) = next.filter(|_| shown.is_none() || now - self.seen.get() > HOLDS) else {
++            return;
++        };
++        let (icon, title, subtitle, act, action) = says(&Code::parse(text));
++        self.icon.set_icon_name(Some(icon));
++        self.title.set_label(&title);
++        self.subtitle.set_label(&subtitle);
++        // The start of an address says more than its end; for a host it is
++        // the end that counts.
++        self.title.set_ellipsize(match action {
++            Action::Open(_) => pango::EllipsizeMode::Start,
++            _ => pango::EllipsizeMode::End,
++        });
++        self.act.set_label(act);
++        self.copy.set_visible(matches!(action, Action::Open(_)));
++        self.seen.set(now);
++        *self.shown.borrow_mut() = Some((text.clone(), action));
++        self.root.set_visible(true);
++    }
++
++    /// Put the card away once its code has been out of sight for a while
++    /// (`keep`: not yet).
++    pub fn tick(&self, keep: bool) {
++        if !keep && !self.busy.get() && self.is_shown() && self.seen.get().elapsed() > STAYS {
++            self.hide();
++        }
++    }
++
++    /// Nothing looks for codes now: away with the card, unless it is still
++    /// joining a network.
++    pub fn leave(&self) {
++        if self.is_shown() && !self.busy.get() {
++            self.hide();
++        }
++    }
++
++    pub fn hide(&self) {
++        self.shown.take();
++        self.root.set_visible(false);
++    }
++
++    pub fn set_busy(&self, busy: bool) {
++        self.busy.set(busy);
++        self.act.set_sensitive(!busy);
++        self.seen.set(Instant::now());
++        if busy {
++            self.act.set_label("Joining…");
++        } else if self.is_shown() {
++            self.act.set_label("Join");
++        }
++    }
++}
++
++/// Join the network, through NetworkManager; Err is what to tell the user.
++/// Blocks until it is connected or has failed.
++pub fn join(w: &Wifi) -> Result<(), String> {
++    let out = std::process::Command::new("nmcli")
++        .args(join_args(w))
++        .env("LC_ALL", "C.UTF-8")
++        .stdin(std::process::Stdio::null())
++        .output()
++        .map_err(|e| format!("NetworkManager's nmcli: {e}"))?;
++    if out.status.success() {
++        return Ok(());
++    }
++    let said = String::from_utf8_lossy(&out.stderr);
++    Err(why(&said))
++}
++
++fn join_args(w: &Wifi) -> Vec<&str> {
++    let mut args = vec!["--wait", "40", "device", "wifi", "connect", &w.ssid];
++    if let Some(p) = &w.password {
++        args.extend(["password", p.as_str()]);
++    }
++    if w.hidden {
++        args.extend(["hidden", "yes"]);
++    }
++    args
++}
++
++/// nmcli's reason, in a few words.
++fn why(said: &str) -> String {
++    let line = said.lines().next().unwrap_or("").trim();
++    let line = line.strip_prefix("Error: ").unwrap_or(line);
++    if line.contains("No network with SSID") {
++        "it isn't in reach".into()
++    } else if line.contains("No Wi-Fi device") || line.contains("is not available") {
++        "turn Wi-Fi on first".into()
++    } else if line.contains("Secrets were required") || line.contains("802-11-wireless-security") {
++        "the password doesn't fit".into()
++    } else if line.is_empty() {
++        "no reason given".into()
++    } else {
++        line.trim_end_matches('.').to_string()
++    }
++}
++
++/// The toast after joining `ssid`.
++pub fn joined(ssid: &str, result: &Result<(), String>) -> String {
++    let name = plain(ssid);
++    match result {
++        Ok(()) => format!("Connected to {name}"),
++        Err(e) => format!("Not connected to {name}: {e}"),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_card_names_the_host_a_link_goes_to() {
++        let (_, title, subtitle, act, action) =
++            says(&Code::parse("https://bank.com@evil.org/login"));
++        assert_eq!((title.as_str(), act), ("evil.org", "Open"));
++        assert_eq!(subtitle, "https://bank.com@evil.org/login");
++        assert_eq!(
++            action,
++            Action::Open("https://bank.com@evil.org/login".into())
++        );
++    }
++
++    #[test]
++    fn the_card_never_shows_a_password() {
++        let (_, title, subtitle, act, _) = says(&Code::parse("WIFI:T:WPA;S:Home;P:hunter22;;"));
++        assert_eq!((title.as_str(), act), ("Home", "Join"));
++        assert!(!subtitle.contains("hunter22"));
++        let open = says(&Code::parse("WIFI:T:nopass;S:Cafe;;"));
++        assert!(open.2.contains("open"));
++    }
++
++    #[test]
++    fn what_nmcli_gets() {
++        let mut w = Wifi {
++            ssid: "My net".into(),
++            password: Some("a b;c".into()),
++            hidden: true,
++        };
++        assert_eq!(
++            join_args(&w)[2..],
++            ["device", "wifi", "connect", "My net", "password", "a b;c", "hidden", "yes"]
++        );
++        w.password = None;
++        w.hidden = false;
++        assert_eq!(join_args(&w)[2..], ["device", "wifi", "connect", "My net"]);
++    }
++
++    #[test]
++    fn reasons_and_toasts() {
++        assert_eq!(
++            why("Error: No network with SSID 'x' found.\n"),
++            "it isn't in reach"
++        );
++        assert!(why(
++            "Error: Connection activation failed: Secrets were required, but not provided."
++        )
++        .contains("password"));
++        assert_eq!(why("Error: Something else.\n"), "Something else");
++        assert_eq!(joined("A&B", &Ok(())), "Connected to A&B");
++        assert_eq!(joined("x", &Err("y".into())), "Not connected to x: y");
++    }
++}
+diff --git a/crates/omacam/src/script.rs b/crates/omacam/src/script.rs
+index 1e3ed2b..d34858a 100644
+--- a/crates/omacam/src/script.rs
++++ b/crates/omacam/src/script.rs
+@@ -6,7 +6,8 @@
+ //! picture), `settings PAGE` and `close-settings`, `shot PATH` (the window
+ //! as a PNG, rendered by the app itself, so it works with the panel off),
+ //! `hold normal|left|right|upside-down` (as if the accelerometer said the
+-//! phone is held so), and `quit`.
++//! phone is held so), `scan on|off`, `code TEXT` (as if a QR code were in
++//! the picture), and `quit`.
+ 
+ use std::path::PathBuf;
+ use std::time::Duration;
+@@ -47,6 +48,10 @@ pub enum Step {
+     Ev(f64),
+     /// How the phone is held, as the accelerometer would say.
+     Hold(String),
++    /// The scanner view on or off.
++    Scan(bool),
++    /// As if a QR code with this text were in the picture.
++    Code(String),
+     Quit,
+ }
+ 
+@@ -114,6 +119,9 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
+             "hold" if matches!(arg, "normal" | "left" | "right" | "upside-down") => {
+                 Step::Hold(arg.into())
+             }
++            "scan" if arg == "on" || arg == "off" => Step::Scan(arg == "on"),
++            // A ";" ends a step, so "%3B" stands for one.
++            "code" if !arg.is_empty() => Step::Code(arg.replace("%3B", ";")),
+             "quit" => Step::Quit,
+             other => return Err(format!("unknown step {other:?}")),
+         });
+@@ -167,6 +175,10 @@ mod tests {
+         assert_eq!(parse("tap 0.25 0.75").unwrap(), vec![Step::Tap(0.25, 0.75)]);
+         assert_eq!(parse("hold left").unwrap(), vec![Step::Hold("left".into())]);
+         assert!(parse("hold sideways").is_err());
++        assert_eq!(
++            parse("scan on; code WIFI:S:x%3B%3B").unwrap(),
++            vec![Step::Scan(true), Step::Code("WIFI:S:x;;".into())]
++        );
+         assert_eq!(
+             parse("settings video; close-settings").unwrap(),
+             vec![Step::Settings("video".into()), Step::CloseSettings]
+diff --git a/crates/omacam/src/settings.rs b/crates/omacam/src/settings.rs
+index ed4c91a..e1eac2c 100644
+--- a/crates/omacam/src/settings.rs
++++ b/crates/omacam/src/settings.rs
+@@ -238,6 +238,8 @@ pub struct Settings {
+     pub full_res: bool,
+     /// The lamp for photos: off, in the dark, or always (the chip).
+     pub flash: FlashMode,
++    /// Read QR codes in the picture (photo mode; the scanner always does).
++    pub read_codes: bool,
+ }
+ 
+ impl Default for Settings {
+@@ -266,6 +268,7 @@ impl Default for Settings {
+             hdr: false,
+             full_res: false,
+             flash: FlashMode::Off,
++            read_codes: true,
+         }
+     }
+ }
+@@ -408,6 +411,7 @@ mod tests {
+             hdr: true,
+             full_res: true,
+             flash: FlashMode::Auto,
++            read_codes: false,
+         };
+         s.save(&p).unwrap();
+         let text = std::fs::read_to_string(&p).unwrap();
+diff --git a/crates/omacam/src/viewfinder.rs b/crates/omacam/src/viewfinder.rs
+index e7e3f3c..d78480d 100644
+--- a/crates/omacam/src/viewfinder.rs
++++ b/crates/omacam/src/viewfinder.rs
+@@ -234,6 +234,9 @@ pub fn draw(
+             );
+         }
+     }
++    if let Some(color) = decor.scan {
++        draw_scan_frame(snapshot, &rect, color);
++    }
+     if let Some(ring) = decor.ring {
+         let (ur, vr) = picture_to_shown(ring.u, ring.v, picture, shown);
+         let (cx, cy) = (
+@@ -247,6 +250,55 @@ pub fn draw(
+     }
+ }
+ 
++/// The scanner's frame: a square with the marks a QR code has in three of
++/// its corners and the small one near the fourth, the picture around it
++/// darkened.
++fn draw_scan_frame(snapshot: &gtk::Snapshot, rect: &graphene::Rect, color: gdk::RGBA) {
++    let side = (rect.width().min(rect.height()) * 0.72).round();
++    // A code's version 1 is 21 squares wide, its corner marks 7.
++    let unit = side / 21.0;
++    let (x, y) = (
++        (rect.x() + (rect.width() - side) / 2.0).round(),
++        (rect.y() + (rect.height() - side) / 2.0).round(),
++    );
++    let square = |x: f32, y: f32, side: f32, round: f32| {
++        gsk::RoundedRect::from_rect(graphene::Rect::new(x, y, side, side), round)
++    };
++    let around = gsk::PathBuilder::new();
++    around.add_rect(rect);
++    around.add_rounded_rect(&square(x, y, side, unit * 2.0));
++    snapshot.append_fill(
++        &around.to_path(),
++        gsk::FillRule::EvenOdd,
++        &gdk::RGBA::new(0.0, 0.0, 0.0, 0.55),
++    );
++    let soft = color.with_alpha(0.55);
++    let dot = |x: f32, y: f32, side: f32, round: f32| {
++        snapshot.push_rounded_clip(&square(x, y, side, round));
++        snapshot.append_color(&soft, &graphene::Rect::new(x, y, side, side));
++        snapshot.pop();
++    };
++    let mark = unit * 5.0;
++    let far = side - mark;
++    for (dx, dy) in [(0.0, 0.0), (far, 0.0), (0.0, far)] {
++        snapshot.append_border(
++            &square(x + dx, y + dy, mark, unit * 1.6),
++            &[(unit * 0.55).max(3.0); 4],
++            &[color; 4],
++        );
++        let inner = unit * 1.9;
++        let off = (mark - inner) / 2.0;
++        dot(x + dx + off, y + dy + off, inner, unit * 0.6);
++    }
++    let small = unit * 2.4;
++    let at = side - small - unit * 1.2;
++    snapshot.append_border(
++        &square(x + at, y + at, small, unit * 0.8),
++        &[(unit * 0.4).max(2.0); 4],
++        &[color; 4],
++    );
++}
++
+ /// Draw one frame into `rect`, the fitted `shown` part of its picture:
+ /// zoomed about the view's center, mirrored, turned upright, at the size
+ /// its coverage of the picture gives it.
+@@ -302,6 +354,8 @@ pub struct Decor {
+     pub ring: Option<Ring>,
+     /// A luma histogram (bins, each 0..1) to draw over the top left.
+     pub histogram: Option<Vec<f32>>,
++    /// The scanner's frame, in this color.
++    pub scan: Option<gdk::RGBA>,
+ }
+ 
+ /// A focus ring at a point of the whole upright picture (0..1).
+diff --git a/pkgbuild/omacam.desktop b/pkgbuild/omacam.desktop
+index b37be9b..93623bc 100644
+--- a/pkgbuild/omacam.desktop
++++ b/pkgbuild/omacam.desktop
+@@ -7,6 +7,11 @@ Exec=omacam
+ Icon=omacam
+ Terminal=false
+ Categories=AudioVideo;Video;Photography;Graphics;
+-Keywords=camera;photo;picture;selfie;zoom;
++Keywords=camera;photo;picture;selfie;zoom;qr;scan;
++Actions=scan;
+ StartupWMClass=omacam
+ X-Purism-FormFactor=Workstation;Mobile;
++
++[Desktop Action scan]
++Name=Scan QR code
++Exec=omacam --scan

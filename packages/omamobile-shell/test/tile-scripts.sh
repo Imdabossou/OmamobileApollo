@@ -41,7 +41,7 @@ stub omamobile-sit 'echo "sit $*" >>'"$log"
 stub pgrep 'exit 1'
 
 mkdir -p "$tmp/dev"
-run() { env -i HOME="$tmp/home" OMAMOBILE_DEV="$tmp/dev" XDG_RUNTIME_DIR="$tmp/run" PATH="$fake:$basic" sh "$@"; }
+run() { env -i HOME="$tmp/home" OMAMOBILE_DATA="$tmp/data" OMAMOBILE_DEV="$tmp/dev" XDG_RUNTIME_DIR="$tmp/run" PATH="$fake:$basic" sh "$@"; }
 
 printf 'wlan unblocked\nbluetooth blocked\nnfc unblocked\n' >"$tmp/state/rfkill"
 echo dark >"$tmp/state/mode"
@@ -50,7 +50,7 @@ echo '{"enabled":false,"temperature":6500}' >"$tmp/state/night"
 
 out=$(run "$dir/tile-state.sh")
 for line in airplane=off hotspot=off powerprofile=balanced theme_mode=dark theme_name=tokyo-night \
-            nightlight=off stayawake=off record=none data=none dictation=none remote=none; do
+            nightlight=off stayawake=off record=none data=none dictation=none remote=none scan=none; do
   grep -cx "$line" <<<"$out" >/dev/null || fail "tile-state.sh prints $line (got: $(tr '\n' ' ' <<<"$out"))"
 done
 pass "tile-state.sh reads every probed tile"
@@ -62,6 +62,11 @@ stub omaremote ':'
 grep -cx "remote=ready" <<<"$(run "$dir/tile-state.sh")" >/dev/null || fail "a transmitter and the app are ready"
 rm "$tmp/dev/lirc0"
 grep -cx "remote=none" <<<"$(run "$dir/tile-state.sh")" >/dev/null || fail "the app without a transmitter is none"
+mkdir -p "$tmp/home/.local/share/applications"
+printf '[Desktop Entry]\nExec=omacam\n' >"$tmp/home/.local/share/applications/omacam.desktop"
+grep -cx "scan=none" <<<"$(run "$dir/tile-state.sh")" >/dev/null || fail "a camera app without a scanner is none"
+printf '[Desktop Action scan]\nExec=omacam --scan\n' >>"$tmp/home/.local/share/applications/omacam.desktop"
+grep -cx "scan=ready" <<<"$(run "$dir/tile-state.sh")" >/dev/null || fail "a camera app with a scanner is ready"
 pass "the Remote tile follows the transmitter and the app"
 
 # Airplane on blocks the radios, remembers which were on, leaves NFC alone;

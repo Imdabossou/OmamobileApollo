@@ -36,6 +36,8 @@
 #   remote        ready with an infrared transmitter (/dev/lirc*) and the
 #                 Remote app (omaremote), noapp without the app, none
 #                 without a transmitter
+#   scan          ready with a camera app that has a QR scanner (omacam), else
+#                 none
 #   dictation     voxtype: on while recording, busy while transcribing, off
 #                 when idle; down when its user service isn't running, none
 #                 without voxtype (in the root image; Remove > Dictation
@@ -106,6 +108,13 @@ for lirc in "${OMAMOBILE_DEV:-/dev}"/lirc*; do
   if have omaremote; then remote=ready; else remote=noapp; fi
 done
 echo "remote=$remote"
+
+# scan: the app's desktop entry names its scanner
+scan=none
+for dir in "${XDG_DATA_HOME:-$HOME/.local/share}" ${OMAMOBILE_DATA:-/usr/share}; do
+  grep -q "^Exec=omacam --scan" "$dir/applications/omacam.desktop" 2>/dev/null && scan=ready
+done
+echo "scan=$scan"
 
 # dictation: the daemon writes idle, recording or transcribing to its state
 # file (state_file = "auto" in Omarchy's voxtype config). A stale file

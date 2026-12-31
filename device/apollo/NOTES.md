@@ -1312,6 +1312,21 @@ from the CDSP. Nothing drives it here. Read from the stock ROM, nothing tried ye
 In order: the clock controller and a start of the firmware, then the driver, then one
 small network through `libnpu.so`.
 
+**First step written, not yet run on the phone.** A clock driver for mainline, generated
+from the downstream one (43 of its 44 clocks: the trace clock has no source here), and
+a trial in three stages: ask TrustZone; power up and down; start the firmware and wait
+for its ready bit. In a VM with this kernel and stand-in registers the clocks come to
+Android's lowest level (core 100 MHz, calculation cores and DSP 300 MHz) and everything
+goes off again, also when the power switch doesn't answer. That says nothing about the
+real NPU. Found on the way:
+
+- Nothing in mainline keeps `GCC_NPU_CFG_AHB_CLK` on, unlike the same clock of the GPU
+  or the video codec. The clock driver holds it: without it a register read hangs.
+- Its two calculation cores share a PLL and must change rate together. Mainline has no
+  dependent clocks, so the first core's clock sets both.
+- Writing 3 to 0x99811c8 lets the NPU's processor power itself up without the
+  interrupt that Android's driver answers later on.
+
 ## A call to a sleeping phone (2026-12-28)
 
 First try: the phone slept for 4 minutes, a call got "not available", and

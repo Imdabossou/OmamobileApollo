@@ -89,7 +89,7 @@ each service with its state. One that crashed, or is enabled and not running, ge
 modem's software, which starts once per boot, the page says to restart the phone. A service that isn't installed isn't
 listed, and one that is switched off reads "Off". The page runs `backends/services.sh`, which only ever starts a service
 that is down (after `reset-failed`, so one that crashed too often isn't refused), waits a second and reads it again. The
-polkit rule `50-omamobile-settings-services.rules` lets the active local user in `wheel` start and reset-failed four
+polkit rule `50-omamobile-settings-services.rules` lets the active local user in `wheel` start and reset-failed six
 system units and nothing else: no stop, no restart. Sound is the user's own systemd and needs no rule.
 
 Omarchy's existing tools continue to provide the other settings changes. Network, wallpaper, app management (beyond the Apps list) and

@@ -215,6 +215,7 @@ In [`omamobile-shell`](packages/omamobile-shell) and [`omamobile-settings`](pack
 | Settings, SIM cards: which slot is used; with two SIMs, the one for mobile data and the one for new calls and texts | general |
 | The Mobile data tile says "Starting" while the modem comes up after a restart | general |
 | Settings, Hotspot: on or off, its name and password, and a QR code to join it | general |
+| Settings, Services: also the modem and calls over 4G, on phones whose modem runs with ModemManager: their state, and a way to start them again after a crash | general |
 | The call card says which of two SIMs rings | general |
 | Settings, Display: windows that fit the screen, on or off | general |
 | Settings pages taller than the screen scroll | general |

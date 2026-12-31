@@ -81,6 +81,14 @@ check "$(run start data)" "{\"services\":[$(s phone ok 0 ''),$(s data ok 0 '')]}
 check "$(calls)" "$(printf 'system reset-failed omamobile-sit-data.service\nsystem start omamobile-sit-data.service')" "only data is started"
 rm "$tmp"/u/*
 
+# phones with ModemManager: off is normal, a crash is not, and both can be started again
+unit ModemManager active running 0 enabled; unit 81voltd inactive dead 0 disabled
+check "$(run get)" "{\"services\":[$(s networkmodem ok 0 ''),$(s volte off 0 '')]}" "ModemManager, no 4G calls"
+unit 81voltd failed failed 2 disabled
+check "$(run start volte)" "{\"services\":[$(s networkmodem ok 0 ''),$(s volte ok 0 '')]}" "4G calls start again"
+check "$(calls)" "$(printf 'system reset-failed 81voltd.service\nsystem start 81voltd.service')" "only 4G calls are started"
+rm "$tmp"/u/*
+
 # refusals
 unit omamobile-modem failed failed 0 enabled
 check "$(run start modem || true)" '{"error":"this service only starts with the phone"}' "modem"
@@ -90,10 +98,10 @@ check "$(run stop bluetooth || true)" '{"error":"usage: get | start ID"}' "other
 check "$(calls)" "" "refusals change nothing"
 check "$(DEAD=1 run get || true)" '{"error":"systemd did not answer"}' "no systemd"
 
-# the polkit rule: these four units, start and reset-failed only, for someone at the phone
+# the polkit rule: these six units, start and reset-failed only, for someone at the phone
 r=$src/vendor/polkit/50-omamobile-settings-services.rules
-grep -qF '/^(NetworkManager|wpa_supplicant|bluetooth|omamobile-sit-data)\.service$/.test(action.lookup("unit"))' "$r" &&
+grep -qF '/^(NetworkManager|wpa_supplicant|bluetooth|omamobile-sit-data|ModemManager|81voltd)\.service$/.test(action.lookup("unit"))' "$r" &&
   grep -qF '(action.lookup("verb") == "start" || action.lookup("verb") == "reset-failed")' "$r" &&
   grep -qF 'subject.local && subject.active && subject.isInGroup("wheel")' "$r" ||
-  { echo "FAIL: polkit: the four units, start and reset-failed only, at the phone" >&2; exit 1; }
+  { echo "FAIL: polkit: the six units, start and reset-failed only, at the phone" >&2; exit 1; }
 echo "services backend: ok"

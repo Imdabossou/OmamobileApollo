@@ -14,6 +14,7 @@ set -euo pipefail
 set +x
 export LC_ALL=C
 fail() { printf '{"error":"%s"}\n' "$1"; exit 2; }
+# The last two are the modem's on phones that use ModemManager in place of omamobile-modem.
 # id, manager, unit, fix, "switched" when being off is normal although the unit is there
 table='network system NetworkManager.service start always
 wifilogin system wpa_supplicant.service start always
@@ -22,7 +23,9 @@ sound user pipewire.service start always
 soundroutes user wireplumber.service start always
 modem system omamobile-modem.service reboot switched
 phone system omamobile-sitd.service reboot switched
-data system omamobile-sit-data.service start switched'
+data system omamobile-sit-data.service start switched
+networkmodem system ModemManager.service start switched
+volte system 81voltd.service start switched'
 usage="usage: get | start ID"
 verb=${1:-}; want=${2:-}
 case $verb in

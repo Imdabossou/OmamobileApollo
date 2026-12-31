@@ -14,7 +14,8 @@ ColumnLayout {
     property int reqId: -1
     property bool failed: false      // a failed start stays on screen until the next tap; a refresh does not erase it
     readonly property var titles: ({ network: qsTr("Network manager"), wifilogin: qsTr("Wi-Fi sign-in"), bluetooth: qsTr("Bluetooth"),
-        sound: qsTr("Sound"), soundroutes: qsTr("Sound outputs and inputs"), modem: qsTr("Modem"), phone: qsTr("Calls and texts"), data: qsTr("Mobile data") })
+        sound: qsTr("Sound"), soundroutes: qsTr("Sound outputs and inputs"), modem: qsTr("Modem"), phone: qsTr("Calls and texts"), data: qsTr("Mobile data"),
+        networkmodem: qsTr("Mobile network"), volte: qsTr("Calls over 4G") })
     function title(id) { return titles[id] || id }
     function detail(s) {
         const again = s.restarts === 1 ? qsTr("restarted by itself once")

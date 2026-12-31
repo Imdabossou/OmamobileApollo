@@ -43,7 +43,7 @@ cp "$here/../plugins/omamobile.voice/"{VoiceLink.js,VoiceLinkClient.qml} "$h/oma
 # fills the plugin's root; the dock and the gesture strips (one per screen,
 # through Variants) become Items with no parent, so they are not drawn.
 sed -i -E \
-  -e '/^    (screen: modelData|anchors \{ (top|bottom): true|exclusionMode:|WlrLayershell\.|color: "transparent"|mask: Region)/d' \
+  -e '/^    (screen: modelData|anchors \{ (top|bottom): true|exclusionMode:|margins\.(top|bottom):|WlrLayershell\.|color: "transparent"|mask: Region)/d' \
   -e '/^      (screen: modelData|anchors \{ (top|bottom): true|exclusionMode:|WlrLayershell\.|color: "transparent"|color: Commons\.Color\.bar\.background|mask: Region)/d' \
   -e 's/^  PanelWindow \{$/  Item { anchors.fill: parent/' \
   -e 's/^    PanelWindow \{$/    Item {/' \

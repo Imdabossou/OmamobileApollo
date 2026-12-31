@@ -213,9 +213,11 @@ Item {
     query = typeof payload.query === "string" ? payload.query : ""
     refreshApps()
     opened = true
-    focusInputOnShow = payload.focus === true
+    // The keyboard only once the drawer is up (settled), so the search row
+    // doesn't move in the middle of the slide.
+    focusInputOnShow = false
+    typeOnceUp = payload.focus === true
     focusDrawer()
-    if (focusInputOnShow) takeKeyboard()
     settleTo(true, gesture ? gestureSpeed : 0)
     gestureSpeed = 0
   }
@@ -227,6 +229,7 @@ Item {
   function close() {
     if (input.activeFocus) sheet.forceActiveFocus()
     takingKeyboard = false
+    typeOnceUp = false
     opened = false
     query = ""
     homeSwipe = false
@@ -366,6 +369,8 @@ Item {
   // field waits for a tap), or the field for an open that asks for it
   // ('{"focus":true}').
   property bool focusInputOnShow: true
+  // An open that asked for the field: it gets it at the end of the slide.
+  property bool typeOnceUp: false
   // The sheet's travel: the drawer window's height once it has one, the
   // screen's before the compositor's first configure.
   readonly property real travel: Math.max(1, drawer.height > 0 ? drawer.height
@@ -399,6 +404,12 @@ Item {
   }
 
   function settled(open) {
+    if (open && opened && typeOnceUp) {
+      typeOnceUp = false
+      focusInputOnShow = true
+      focusDrawer()
+      takeKeyboard()
+    }
     // New icons (an app installed since): after the slide, so the grid
     // doesn't rebuild under it.
     if (open && appLibrary) appLibrary.refreshIcons()
@@ -731,6 +742,27 @@ Item {
   readonly property var phoneMonitor: Quickshell.screens.length > 0 ? Hyprland.monitorFor(Quickshell.screens[0]) : null
   readonly property int stripHeight: StatusModel.wholePixels(touch, phoneMonitor ? phoneMonitor.scale : 0)
 
+  // The status bar's height, as omamobile.bar works it out (barSize).
+  readonly property int barSize: StatusModel.wholePixels(Math.max(44, Style.bar.sizeHorizontal),
+    phoneMonitor ? phoneMonitor.scale : 0)
+  // How much of the drawer the on-screen keyboard covers, from the height
+  // left to a window that does make room for it.
+  readonly property real keyboardLift: oskOpen && drawer.height > 0 && space.height > 0 ? Math.max(0, drawer.height - space.height) : 0
+
+  PanelWindow {
+    id: space
+    screen: drawer.screen
+    visible: drawer.visible
+    anchors { top: true; bottom: true; left: true }
+    implicitWidth: 1
+    exclusionMode: ExclusionMode.Normal
+    color: "transparent"
+    mask: Region {}
+    WlrLayershell.namespace: "omamobile-launcher-space"
+    WlrLayershell.layer: WlrLayer.Top
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+  }
+
   // Not under the lock screen's keyboard: the strip isn't drawn over the
   // lock, but its reserved height would still lift the keyboard and leave a
   // gap. Asked each time the keyboard comes up or goes (it folds and
@@ -845,9 +877,13 @@ Item {
     visible: !root.softwareRender || needed
     mask: Region { item: root.opened ? sheet : null }
     anchors { top: true; bottom: true; left: true; right: true }
-    // Normal: fit between the bar and the on-screen keyboard, like Android's
-    // adjustResize. The home pill's strip stays below it.
-    exclusionMode: ExclusionMode.Normal
+    // From the bar to the home pill's strip, keyboard or not: the keyboard
+    // comes up over it, and only the search row and the end of the grid move
+    // above it (keyboardLift). Fitted above the keyboard, the window changed
+    // size as it came: the icons smeared, or the home screen showed through.
+    exclusionMode: ExclusionMode.Ignore
+    margins.top: root.barSize
+    margins.bottom: root.stripShown ? root.stripHeight : 0
     color: "transparent"
     WlrLayershell.namespace: "omamobile-launcher"
     WlrLayershell.layer: WlrLayer.Top
@@ -1170,6 +1206,7 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
+        anchors.bottomMargin: root.keyboardLift
         // Always the dock's height, always shown: it rides up with the
         // sheet over the dock's own pill and comes to rest exactly on it.
         height: root.dockBarHeight

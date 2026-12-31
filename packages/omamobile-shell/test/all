@@ -199,7 +199,12 @@ assert "color: Commons.Color.bar.background" in strip, "bar-coloured"
 assert "visible: root.stripShown" in strip
 assert "mask:" not in strip, "touch wherever it shows"
 assert "margins.bottom: root.stripHeight" in dock, "the dock stands on the strip"
-assert "margins.bottom" not in window("omamobile-launcher"), "the drawer leaves the strip its place"
+drawer = window("omamobile-launcher")
+assert "exclusionMode: ExclusionMode.Ignore" in drawer, "the drawer keeps its size as the keyboard comes and goes"
+assert "margins.bottom: root.stripShown ? root.stripHeight : 0" in drawer, "the drawer leaves the strip its place"
+assert "margins.top: root.barSize" in drawer, "and the bar"
+assert "exclusionMode: ExclusionMode.Normal" in window("omamobile-launcher-space"), "measures the keyboard"
+assert "anchors.bottomMargin: root.keyboardLift" in src, "the search row stays above the keyboard"
 def vis(w):
     v = re.search(r"^\s*visible: (.*)$", w, re.M).group(1)
     # A named condition on the launcher's root reads as its definition.

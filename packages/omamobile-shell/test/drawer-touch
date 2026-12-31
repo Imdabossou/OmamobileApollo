@@ -45,7 +45,7 @@ window = block(src.index("  PanelWindow {\n    id: drawer"))
 # The layer-shell window becomes an Item over the harness.
 window = window.replace("  PanelWindow {", "  Item {\n    anchors.fill: parent", 1)
 window = "\n".join(l for l in window.split("\n")
-                   if not re.match(r"^    (anchors \{ top|exclusionMode:|margins\.bottom:|WlrLayershell\.|  : root\.takingKeyboard|color: \"transparent\"|mask: Region)", l))
+                   if not re.match(r"^    (anchors \{ top|exclusionMode:|margins\.(top|bottom):|WlrLayershell\.|  : root\.takingKeyboard|color: \"transparent\"|mask: Region)", l))
 cell = block(src.index("  component AppCell: Item {"))
 
 out = """import QtQuick
@@ -72,6 +72,7 @@ Item {
   readonly property bool drawerVisible: drawer.visible
   property bool opened: false
   property bool oskOpen: false
+  property real keyboardLift: 0
   function keyboardCall(method) { calls = calls.concat([method]) }
   property string query: ""
   property var apps: []

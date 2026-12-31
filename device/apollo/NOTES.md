@@ -1327,6 +1327,12 @@ real NPU. Found on the way:
 - Writing 3 to 0x99811c8 lets the NPU's processor power itself up without the
   interrupt that Android's driver answers later on.
 
+**What sits above it** (from the stock vendor image, 2026-12-31): `libnpu.so` holds the
+compiler from a network to NPU code as well as the calls that load and run it, and needs
+only Android's C library, its log and `libcdsprpc.so` (two mapping calls). So it may run
+here on a bionic C library with `/dev/msm_npu` and `/dev/ion` in place. Its one user is
+`libhta.so`, which Qualcomm's SNPE uses for its "AIP" runtime.
+
 ## A call to a sleeping phone (2026-12-28)
 
 First try: the phone slept for 4 minutes, a call got "not available", and

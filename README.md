@@ -90,6 +90,8 @@ In this order, as far as it is planned:
 - **Better photos.** Stock's come from Xiaomi's closed software, some of it on
   the CDSP. The CDSP runs now, which alone changes no photo, but our camera could
   use it, for example to join several frames in the dark. The GPU can do that too.
+  After that, an option to clean up noise (the red dots in low light) with a
+  small neural network: on the GPU first, on the NPU if that one runs.
 - **Android apps** without Waydroid, which used a lot of battery. We are
   experimenting with the
   [Android Translation Layer](https://gitlab.com/android_translation_layer/android_translation_layer),

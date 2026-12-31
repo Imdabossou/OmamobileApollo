@@ -1245,6 +1245,23 @@ and all of them were found on the phone. The patches run on it since
 - Left for after the first measurement: the regulators stay in high-power mode
   in sleep.
 
+## Three days awake (2026-12-31)
+
+From 2026-12-28 17:54 to 2026-12-31 15:21 the phone lay on a desk with Stay awake on,
+so it never tried to sleep: nothing about the deepest sleep to learn from it. UPower's
+history has the draw awake, off the charger: 99 to 17 % in 13 h, 95 to 35 % in 8 h and
+95 to 18 % in 10 h, so 6 to 8 % an hour. Whether the screen was lit isn't recorded.
+
+Read on the same day, awake, on the boot without `clk_ignore_unused`:
+
+- `pd_ignore_unused` is still on the command line ("Not disabling unused power
+  domains").
+- `gcc-sm8250` and `sm8250-gpucc` never get their `sync_state`: they wait for
+  `3d6a000.gmu`, which has no driver of its own. Power domains the bootloader left on
+  stay on with no user, `ufs_card_gdsc` and `pcie_2_gdsc` among them.
+
+Whether either keeps the chip out of its deepest sleep is not tried yet.
+
 ## The compute DSP (2026-12-28)
 
 The Snapdragon 865 has a fourth Hexagon DSP, the CDSP, for number work: on

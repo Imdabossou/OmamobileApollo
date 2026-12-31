@@ -50,8 +50,8 @@ private slots:
         QFile v(stubs("on") + "/vibration.sh");
         QVERIFY(v.open(QIODevice::WriteOnly));
         v.write("printf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/vibration-calls\"\n"
-                "case \"$*\" in get) s=100 e= ;; 'set strength 30') s=60 e=',\"error\":\"no\"' ;; *) s=$3 e= ;; esac\n"
-                "printf '{\"available\":true,\"strength\":%s%s}\\n' $s \"$e\"\n");
+                "p=true; case \"$*\" in get) s=100 e= ;; 'set strength 30') s=60 e=',\"error\":\"no\"' ;; 'set plug off') s=0 p=false e= ;; *) s=$3 e= ;; esac\n"
+                "printf '{\"available\":true,\"strength\":%s,\"plug\":%s%s}\\n' $s $p \"$e\"\n");
         QFile noMotor(stubs("off") + "/vibration.sh");
         QVERIFY(noMotor.open(QIODevice::WriteOnly));
         noMotor.write("printf '%s\\n' '{\"available\":false}'\n");
@@ -311,9 +311,16 @@ private slots:
         QVERIFY(commit(0));
         QTRY_VERIFY(!page->property("busy").toBool());
         QCOMPARE(value->property("text").toString(), QString("Off"));
+        auto *plug = page->findChild<QObject *>("vibrationPlug");
+        QVERIFY(plug && plug->property("checked").toBool());
+        plug->setProperty("checked", false);
+        QVERIFY(QMetaObject::invokeMethod(plug, "toggled"));
+        QTRY_VERIFY(!page->property("busy").toBool());
+        QVERIFY(!plug->property("checked").toBool());
+        QCOMPARE(page->property("plug").toString(), QString("off"));
         QFile calls(stubs("on") + "/vibration-calls");
         QVERIFY(calls.open(QIODevice::ReadOnly));
-        QCOMPARE(calls.readAll(), QByteArray("get\nset strength 60\nset strength 30\nset strength 0\n"));
+        QCOMPARE(calls.readAll(), QByteArray("get\nset strength 60\nset strength 30\nset strength 0\nset plug off\n"));
     }
     void vibrationPageSaysWhenThereIsNoMotor() {
         ActionRunner runner;

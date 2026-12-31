@@ -61,6 +61,7 @@ it also turns that on or off, picks the English spelling a swipe gives and wheth
 A fifth page, Vibration, sets how strong the motor plays, from off to 100 % (`backends/vibration.sh`, feedbackd's own
 cap `max-haptic-strength`), and plays a tick at the new strength. Its row shows only where feedbackd has that key and
 the phone has a vibration motor. How finely the steps feel is up to the motor's kernel driver.
+It also switches the two ticks as a cable is plugged in, where the shell plays them (`omamobile-plug-tick`).
 
 A sixth page, Sound, has a volume for media, one for ringtones and notifications, and one for alarms, as on Android
 (`backends/volume.sh`; WirePlumber's `omamobile-volumes.lua` gives the output the volume of what rings, and media its own

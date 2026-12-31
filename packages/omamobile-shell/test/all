@@ -1622,6 +1622,9 @@ else
   pass "Back: the keyboard first, then the topmost shell surface, then Escape; every surface on and off the list"
 fi
 
+bash test/plug-tick.sh || fail "the vibration as a cable is plugged in"
+pass "omamobile-plug-tick: two ticks, none when switched off"
+
 # Back threshold feedback handler state only; never invoke feedbackd.
 rc=0; out=$(python3 -B test/back-haptic.py 2>&1) || rc=$?
 if [[ $rc == 77 ]]; then

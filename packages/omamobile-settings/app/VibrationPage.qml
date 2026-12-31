@@ -11,6 +11,7 @@ ColumnLayout {
     property bool available: false
     property int strength: -1 // what the phone holds; -1 before the first read
     property int chosen: 100  // the slider's value
+    property string plug: ""  // on, off, or "" where the shell plays nothing for a cable
     property string status: qsTr("Reading the vibration setting...")
     property bool busy: true
     property int reqId: -1
@@ -19,6 +20,8 @@ ColumnLayout {
         busy = false
         if (r.available !== undefined) available = r.available === true
         if (available && r.strength !== undefined) strength = r.strength
+        if (available) plug = typeof r.plug === "boolean" ? (r.plug ? "on" : "off") : ""
+        plugSwitch.checked = plug === "on"
         // back to what the phone holds, also after a set that failed
         if (strength >= 0) { chosen = strength; slider.value = Qt.binding(() => page.chosen) }
         status = r.error ? r.error : available ? "" : qsTr("Settings cannot set the vibration strength on this phone.")
@@ -59,6 +62,18 @@ ColumnLayout {
         visible: page.available
         text: qsTr("For keys, gestures, calls and notifications. Let go of the slider to feel it.")
         color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
+    RowLayout {
+        visible: page.available && page.plug !== ""
+        Layout.fillWidth: true; Layout.topMargin: 8; spacing: 12
+        SettingsLabel { text: qsTr("When a cable is plugged in"); font.weight: Font.DemiBold; color: backend.foreground; wrapMode: Text.Wrap; Layout.fillWidth: true }
+        SettingsSwitch {
+            id: plugSwitch
+            objectName: "vibrationPlug"
+            Accessible.name: qsTr("Vibrate when a cable is plugged in")
+            enabled: !page.busy
+            onToggled: { page.busy = true; page.reqId = actions.run("vibration", ["set", "plug", checked ? "on" : "off"]) }
+        }
     }
     SettingsLabel { visible: page.status !== ""; text: page.status; color: backend.muted; font.pixelSize: SettingsStyle.fontPx(13); wrapMode: Text.Wrap; Layout.fillWidth: true }
     Item { Layout.fillHeight: true }

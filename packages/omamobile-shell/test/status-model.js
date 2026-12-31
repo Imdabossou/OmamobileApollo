@@ -144,3 +144,9 @@ const wiredConn = { type: WIRED, connected: true, name: "eth0" }
 assert.strictEqual(M.findDevice([wiredConn, awareUnmanaged, p2pManaged, wlan0], WIFI), wlan0)
 assert.strictEqual(M.findDevice([awareUnmanaged], WIFI), awareUnmanaged)
 console.log("ok - status model: managed primary Wi-Fi selection")
+
+assert.strictEqual(M.justPlugged(true, 5000, 0), false, "plugged in since before the start")
+assert.strictEqual(M.justPlugged(false, 5000, 1000), false)
+assert.strictEqual(M.justPlugged(true, 5000, 4500), false, "a charger agreeing on a voltage")
+assert.strictEqual(M.justPlugged(true, 5000, 4000), true)
+console.log("ok - status model: a cable plugged in")

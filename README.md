@@ -76,14 +76,15 @@ In this order, as far as it is planned:
   ([notes](device/apollo/NOTES.md#the-speakers-tuning-2026-12-31)).
 - **Both SIMs at once**: calls and texts on either, with the SIM for each
   picked in Settings. Built, to be tried with two SIMs; then VoLTE on the second.
-- **A volume for each app**, as MIUI has.
 - **The deepest sleep**: implemented, under testing. It is a boot without
   `clk_ignore_unused`, which leaves the bootloader's clocks on: a release's
   `boot-deep-sleep.img`, and on the owner's phone now. It sleeps and wakes;
   whether it gets all the way down is still to be measured off the cable.
 - **Calls** through a USB headset: built, to be tried in a real call. Emergency
   calls stay untried.
-- **The battery's use** over a night asleep, to be measured.
+- **The battery's use** over a night asleep, to be measured. Awake with nothing to
+  do it loses 6 to 8 % an hour, which is too much
+  ([notes](device/apollo/NOTES.md#three-days-awake-2026-12-31)).
 - **Better photos.** Stock's come from Xiaomi's closed software, some of it on
   the CDSP. Starting the CDSP alone changes no photo, but our camera could then
   use it, for example to join several frames in the dark. The GPU can do that
@@ -205,7 +206,7 @@ In [`omamobile-shell`](packages/omamobile-shell) and [`omamobile-settings`](pack
 | Double tap to wake | device |
 | The bar and the quick settings clock laid out around a camera hole in the corner | device |
 | Settings, Display: 144 to 30 Hz, automatic brightness, backlight saving, the notification light | device |
-| Settings, Vibration: on or off, and how strong | general |
+| Settings, Vibration: on or off, how strong, and whether a cable that is plugged in is felt | general |
 | Settings, Sound: the stock phone's equalizer for everything that plays, with its presets | device |
 | Settings, Sound: where sound plays and which microphone records | general |
 | Settings, Sound: the quality of Bluetooth headphones with LDAC: adaptive, always highest (990 kbit/s) or far reach (330) | general |
@@ -237,6 +238,7 @@ In [`omamobile-shell`](packages/omamobile-shell) and [`omamobile-settings`](pack
 | A pull down anywhere on the open quick settings shows every tile | general |
 | The call chip in the bar brings the Phone app to the front | general |
 | A short vibration when a fingerprint unlocks the phone | general |
+| Two short vibrations when a cable is plugged in | general |
 | Music pauses when a call rings and plays on after it; the ringtone then has its full volume | general |
 | A held volume key moves the level one step at a time; its repeats ran over each other and made it jump | general |
 | No app's sound can reach the earpiece or speaker of a call, where the amps are turned up for a voice; it plays on headphones or waits | device |

@@ -265,6 +265,16 @@ Item {
   readonly property int batteryPercent: hasBattery ? Math.round(battery.percentage * 100) : -1
   readonly property bool charging: hasBattery && battery.state === UPowerDeviceState.Charging
 
+  // A vibration as a cable is plugged in, charging or not (a charge limit
+  // may hold it). Settings, Vibration switches it off.
+  property real unpluggedAt: 0
+  readonly property bool plugged: !UPower.onBattery
+  onPluggedChanged: {
+    if (StatusModel.justPlugged(plugged, Date.now(), unpluggedAt)) Quickshell.execDetached(["omamobile-plug-tick"])
+    if (!plugged) unpluggedAt = Date.now()
+  }
+  Component.onCompleted: if (!plugged) unpluggedAt = Date.now()
+
   // The watts beside the battery (bar.batteryPower), from the kernel's own
   // reading: the phone's battery, not a headset's, which has a scope.
   property string batteryDir: ""

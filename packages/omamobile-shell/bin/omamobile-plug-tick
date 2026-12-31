@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Two short vibrations: the phone is plugged in. The status bar runs it as power arrives (omamobile.bar), and so does
+# Settings, Vibration, to feel it by. Not with the toggle file that page makes; feedbackd's profile and strength hold.
+[ -e "$HOME/.local/state/omarchy/toggles/omamobile-no-plug-tick" ] && exit 0
+command -v fbcli >/dev/null 2>&1 || exit 0
+# fbcli stops the tick when its input ends, so that stays open for a second
+sleep 1 | fbcli -E button-pressed >/dev/null 2>&1 &
+sleep 0.2
+sleep 1 | fbcli -E button-pressed >/dev/null 2>&1
+wait

@@ -258,6 +258,13 @@ function wholePixels(size, scale) {
   return size
 }
 
+// Whether power has just arrived. unpluggedAt: when it was last seen gone, 0
+// for not yet: the first reading after a start is no cable plugged in. Nor is
+// a gap of under a second, which a fast charger makes as it agrees on a voltage.
+function justPlugged(plugged, now, unpluggedAt) {
+  return plugged === true && unpluggedAt > 0 && now - unpluggedAt >= 1000
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     findDevice: findDevice, connectedNetwork: connectedNetwork, wifiIcon: wifiIcon, networkIcon: networkIcon,
@@ -267,6 +274,6 @@ if (typeof module !== "undefined") {
     batteryPowerShown: batteryPowerShown, batteryWatts: batteryWatts, addWatts: addWatts, wattsText: wattsText,
     BATTERY_STYLES: BATTERY_STYLES, STATUS_ICONS: STATUS_ICONS,
     stampOf: stampOf, parseStamp: parseStamp, unreadCount: unreadCount, unreadStored: unreadStored,
-    parseCutout: parseCutout, wholePixels: wholePixels
+    parseCutout: parseCutout, wholePixels: wholePixels, justPlugged: justPlugged
   }
 }

@@ -59,7 +59,7 @@ Seen on the phone and not fixed yet:
 - **Opening search from the home screen's bar** smears the app icons as they come
   up. Opening the app drawer with a swipe doesn't.
 - **"No modem"** shows for about a minute after a restart, while the modem starts.
-  Now "Starting", and meant to be 8 seconds shorter: to be confirmed on the phone.
+  Now 8 seconds shorter (measured), and the tile says "Starting": in the next release.
 - **The speakers** are loud but have no bass.
 - **The sound's switch to a call** was once reported 37 s late. The call itself
   was fine, and nothing waits for it any more; the cause isn't known.

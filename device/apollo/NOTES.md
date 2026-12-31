@@ -1116,8 +1116,9 @@ The same dips at 700 and 4000 Hz in both say that it is read right. Ours filters
 the bottom speaker only: the earpiece plays everything, 5 dB down, which is loud and
 thin. Android's never amplifies (at most -1.8 dB) and cuts more below 100 Hz, so it is
 no harder on the speakers. Its filters in PipeWire's `bq_raw` measure as above in a
-private PipeWire and WirePlumber. Not on the phone yet, and without the bass enhancer
-and the compressor.
+private PipeWire and WirePlumber. On the phone for a listening test since 2026-12-31,
+without the bass enhancer and the compressor: at 20 % volume the amps' protection
+counted no excursion over its limit.
 
 ## The speaker buzz (2026-12-28)
 
@@ -1646,9 +1647,10 @@ both.
 ## The modem's start (2026-12-31)
 
 ModemManager came up 17 s after the modem did. `msm-modem-uim-selection` runs in
-between, and its first request, sent as the modem's UIM service appears, was never
-answered: qmicli waits 10 s for that, and the next one is answered at once. It now
-asks again after 2 s (`0003` in that package). Letting go of the SIM session the modem
+between. The modem's UIM service isn't on QRTR yet at its first look, so it tried
+`/dev/wwan0qmi0`, which never answers on this modem: qmicli waits 10 s for that. It
+now gets 2 s (`0003` in that package): 11.2 s became 3.2 s, and ModemManager
+starts 25 s after the kernel, not 35. Letting go of the SIM session the modem
 had before takes 5 s more. Meanwhile the Mobile data tile says "Starting": while
 ModemManager waits for its turn, and in its first 20 s.
 

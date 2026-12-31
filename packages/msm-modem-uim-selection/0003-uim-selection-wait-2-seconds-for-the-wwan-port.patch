@@ -1,0 +1,20 @@
+uim-selection: wait 2 seconds for the wwan port
+
+At a start the SDX55M's UIM service is not on QRTR yet at the first look. The
+script then tried /dev/wwan0qmi0, which does not answer on this modem, and
+qmicli waited 10 seconds: ModemManager came up that much later.
+
+--- a/msm-modem-uim-selection
++++ b/msm-modem-uim-selection
+@@ -80,8 +80,10 @@
+ 	# Check if the qmi device from wwan driver exists and answers.
+ 	# Using --device-open-qmi flag as we may have libqmi
+ 	# version that can't automatically detect the type yet.
++	# On an SDX55M whose QRTR services are not up yet this port is there but
++	# never answers, and qmicli waits 10 seconds (it catches SIGTERM).
+ 	elif [ -e "/dev/wwan0qmi0" ] &&
+-		qmicli --silent -d /dev/wwan0qmi0 --device-open-qmi --uim-noop > /dev/null 2>&1
++		timeout -s KILL 2 qmicli --silent -d /dev/wwan0qmi0 --device-open-qmi --uim-noop > /dev/null 2>&1
+ 	then
+ 		QMICLI_MODEM="qmicli --silent -d /dev/wwan0qmi0 --device-open-qmi"
+ 		echo "Using /dev/wwan0qmi0"

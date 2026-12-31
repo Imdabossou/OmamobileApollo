@@ -93,6 +93,9 @@ In this order, as far as it is planned:
   use it, for example to join several frames in the dark. The GPU can do that too.
   After that, an option to clean up noise (the red dots in low light) with a
   small neural network: on the GPU first, on the NPU if that one runs.
+- **Reading QR codes.** The phone shows one for its hotspot but can't read any:
+  the camera app has nothing for it. Wanted: point the camera at a Wi-Fi code and
+  join, and open links the same way, always asking first.
 - **Android apps** without Waydroid, which used a lot of battery. We are
   experimenting with the
   [Android Translation Layer](https://gitlab.com/android_translation_layer/android_translation_layer),

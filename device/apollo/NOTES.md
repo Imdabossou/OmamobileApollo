@@ -1331,6 +1331,11 @@ its version (property 0x1004, status 0x10004). The messages go through queues in
 own memory, with 0x40 written to 0x17c00010 as the doorbell; the answers were polled,
 its interrupts aren't used yet. It has not run a network.
 
+**A driver of our own is written** (`/dev/msm_npu`, with the calls of the vendor's), and
+works in a VM against a stand-in for the NPU. Its first run on the phone (21:33) loaded,
+got its memory mapping and its interrupt, and about a second later the phone hung: most
+likely at the first power-down with the firmware kept loaded. Not solved yet.
+
 How: a clock driver for mainline, generated
 from the downstream one (43 of its 44 clocks: the trace clock has no source here), and
 a trial in three stages: ask TrustZone; power up and down; start the firmware and wait

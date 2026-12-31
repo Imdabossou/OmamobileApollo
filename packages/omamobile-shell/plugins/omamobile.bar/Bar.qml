@@ -143,7 +143,10 @@ Item {
   }
   Timer { id: cellRestart; interval: 5000; onTriggered: if (root.showCell) cellWatch.running = true }
   onShowCellChanged: { if (!showCell) cellRestart.stop(); cellWatch.running = showCell }
-  Component.onCompleted: cellWatch.running = showCell
+  Component.onCompleted: {
+    if (!plugged) unpluggedAt = Date.now()
+    cellWatch.running = showCell
+  }
 
   // A call in progress: a chip with its time beside the clock. omatel's
   // agent through bin/omamobile-call-watch --observe (the call card runs
@@ -273,7 +276,6 @@ Item {
     if (StatusModel.justPlugged(plugged, Date.now(), unpluggedAt)) Quickshell.execDetached(["omamobile-plug-tick"])
     if (!plugged) unpluggedAt = Date.now()
   }
-  Component.onCompleted: if (!plugged) unpluggedAt = Date.now()
 
   // The watts beside the battery (bar.batteryPower), from the kernel's own
   // reading: the phone's battery, not a headset's, which has a scope.

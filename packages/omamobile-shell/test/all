@@ -1622,6 +1622,7 @@ else
   pass "Back: the keyboard first, then the topmost shell surface, then Escape; every surface on and off the list"
 fi
 
+find plugins widgets -name '*.qml' -exec python3 -B test/qml-twice.py {} + || fail "a property set twice: the shell would not load that file"
 bash test/plug-tick.sh || fail "the vibration as a cable is plugged in"
 pass "omamobile-plug-tick: two ticks, none when switched off"
 

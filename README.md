@@ -93,11 +93,6 @@ In this order, as far as it is planned:
   use it, for example to join several frames in the dark. The GPU can do that too.
   After that, an option to clean up noise (the red dots in low light) with a
   small neural network: on the GPU first, on the NPU if that one runs.
-- **Reading QR codes: built, to be tried on real ones.** The camera now reads
-  Wi-Fi codes, links and text, always asking first, and has a scanner view with a
-  quick settings tile. Tested on made-up pictures and with the phone's camera
-  running, not yet on a printed code or by joining a network. It comes with the
-  next image.
 - **Android apps** without Waydroid, which used a lot of battery. We are
   experimenting with the
   [Android Translation Layer](https://gitlab.com/android_translation_layer/android_translation_layer),
@@ -246,7 +241,7 @@ In [`omamobile-shell`](packages/omamobile-shell) and [`omamobile-settings`](pack
 | LibreOffice opens without its welcome and tips windows | general |
 | Up from the edge closes the quick settings, also with many notifications | general |
 | A pull down anywhere on the open quick settings shows every tile | general |
-| A quick settings tile that opens the camera as a QR code scanner | general |
+| The camera reads QR codes: join a Wi-Fi network (tried with a Pixel's code, 2026-12-31), open a link or copy text, always asking first; and a quick settings tile that opens it as a scanner. Comes with the next image | general |
 | The call chip in the bar brings the Phone app to the front | general |
 | A short vibration when a fingerprint unlocks the phone | general |
 | Two short vibrations when a cable is plugged in | general |

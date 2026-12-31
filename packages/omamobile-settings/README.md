@@ -53,17 +53,17 @@ terminals' font size) and `omarchy-hyprland-toggle no-animations` (also blur and
 runs `backends/accessibility.sh`, which reads the size back from `~/.config/omarchy/shell.toml` and the animations from
 the running Hyprland, and puts the flag back when Hyprland didn't take it (with no running Hyprland it keeps the flag for the next start and says so). A control whose command is missing isn't shown.
 
-A fourth page, Keyboard, sets the on-screen keyboard's height, 80 to 200 %, for the phone held upright and on its side,
+A Keyboard page sets the on-screen keyboard's height, 80 to 200 %, for the phone held upright and on its side,
 with a field to try it. Where the keyboard has swipe typing (squeekboard from github.com/Imdabossou/SqueekboardSwipe)
 it also turns that on or off, picks the English spelling a swipe gives and whether the keyboard learns words
 (`backends/keyboard.sh`, squeekboard's own GSettings keys). Its row shows where the on-screen keyboard is squeekboard.
 
-A fifth page, Vibration, sets how strong the motor plays, from off to 100 % (`backends/vibration.sh`, feedbackd's own
+A Vibration page sets how strong the motor plays, from off to 100 % (`backends/vibration.sh`, feedbackd's own
 cap `max-haptic-strength`), and plays a tick at the new strength. Its row shows only where feedbackd has that key and
 the phone has a vibration motor. How finely the steps feel is up to the motor's kernel driver.
 It also switches the two ticks as a cable is plugged in, where the shell plays them (`omamobile-plug-tick`).
 
-A sixth page, Sound, has a volume for media, one for ringtones and notifications, and one for alarms, as on Android
+A Sound page has a volume for media, one for ringtones and notifications, and one for alarms, as on Android
 (`backends/volume.sh`; WirePlumber's `omamobile-volumes.lua` gives the output the volume of what rings, and media its own
 back afterwards; with media playing the ringtone itself is made quieter instead; a call's output is left alone). It chooses where sound plays and which microphone records (`backends/audio.sh`, PipeWire's defaults),
 how good Bluetooth headphones with LDAC sound (`backends/btquality.sh`: adaptive, always 990 kbit/s, or always 330 for the
@@ -74,7 +74,25 @@ differ a little). `backends/equalizer.sh` runs it as a PipeWire filter in front 
 `omamobile-equalizer.service`, and only while a level isn't 0. A phone's own speaker filter
 comes after it if its `filter.smart.after` names `omamobile-equalizer` and its `filter.smart.target` is a node name on one
 line (the Mi 10T Pro's is; the Pixel 7 Pro's isn't yet, so there it only works on other outputs).
-Omarchy's existing tools continue to provide the other settings changes. Network, wallpaper, app management and
+
+An Apps page lists the apps the app drawer shows (the same desktop entries, Hidden/NoDisplay/OnlyShowIn/NotShowIn
+filters and Omarchy's `launcher.hides`), and for one app shows its package, version and installed size from pacman
+(`pacman -Qo`, `-Qi`, read-only) and an Open button (`omamobile-launch`, `gtk-launch` without it). The page runs
+`backends/apps.sh`; the list loads only when the page opens, shows the last saved list
+(`~/.cache/omamobile/apps.json`) at once and replaces it with a fresh scan at nice 10 and idle I/O. Uninstalling is not
+offered: removing a package can take parts of the phone's system with it.
+The hidden rules are copied from Omarchy's `shell/services/hidden-entries.sh` and `shell/services/AppLibrary.qml`
+(under `/usr/share/omarchy`); when those change, update `apps.sh` to match.
+
+A Services page shows what runs behind Wi-Fi, Bluetooth, sound and cellular: one line that sums it up, then
+each service with its state. One that crashed, or is enabled and not running, gets a "Start again" button; for the
+modem's software, which starts once per boot, the page says to restart the phone. A service that isn't installed isn't
+listed, and one that is switched off reads "Off". The page runs `backends/services.sh`, which only ever starts a service
+that is down (after `reset-failed`, so one that crashed too often isn't refused), waits a second and reads it again. The
+polkit rule `50-omamobile-settings-services.rules` lets the active local user in `wheel` start and reset-failed four
+system units and nothing else: no stop, no restart. Sound is the user's own systemd and needs no rule.
+
+Omarchy's existing tools continue to provide the other settings changes. Network, wallpaper, app management (beyond the Apps list) and
 recording controls are separate future contributions with their own runtime
 contracts and tests; this catalog does not offer those routes.
 

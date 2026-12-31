@@ -232,7 +232,7 @@ In [`omamobile-shell`](packages/omamobile-shell) and [`omamobile-settings`](pack
 | The search box on the home screen opens the apps with the keyboard up in one tap, and brings it back after Back | general |
 | An app swiped away in recent apps asks "Save changes?" right there, with its own buttons | general |
 | Programs built on Electron get a scale that fits the phone | general |
-| The keyboard starts again after a crash and closes on the way home; a held key's bell doesn't pile up | general |
+| The keyboard closes on the way home; a held key's bell doesn't pile up | general |
 | LibreOffice opens without its welcome and tips windows | general |
 | Up from the edge closes the quick settings, also with many notifications | general |
 | A pull down anywhere on the open quick settings shows every tile | general |
@@ -319,7 +319,7 @@ What works on each phone, and the notes behind it: [docs/DEVICES.md](docs/DEVICE
 
 **Installing a release?** Follow [docs/INSTALL.md](docs/INSTALL.md): it installs a downloaded, signed release bundle, with no build and no checkout of this repository. The steps below build everything yourself.
 
-The installer is new: expect rough edges. You need a Pixel 7 Pro with an unlocked bootloader, an Omarchy (Arch) laptop with Docker, `android-tools` and `e2fsprogs`, and Google's factory image for the phone. Stock Android stays on slot A as the way back; installing erases `userdata`. Emergency calls (911, 112) don't work on this phone yet. Keep another phone for emergencies.
+The installer is new: expect rough edges. You need a Pixel 7 Pro with an unlocked bootloader, an Omarchy (Arch) laptop with Docker, `android-tools` and `e2fsprogs`, and Google's factory image for the phone. Stock Android stays on slot A as the way back; installing erases `userdata`. The data on the phone isn't encrypted yet, and the bootloader stays unlocked, so someone who has the phone and a computer can read it ([docs/INSTALL.md](docs/INSTALL.md)). Emergency calls (911, 112) don't work on this phone yet. Keep another phone for emergencies.
 
 ```sh
 tools/build-packages                 # Omamobile's packages for aarch64 (out/repo)
@@ -351,6 +351,7 @@ The kernel and boot images come from `bin/omamobile kernel`, `modules`, `initram
 | [`docker/`](docker) | Ubuntu 24.04 build environment |
 | [`docs/DEVICES.md`](docs/DEVICES.md) | Supported-devices matrix |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | Where things stand and the plan to a working phone |
+| [`docs/MODEM-HUSKY.md`](docs/MODEM-HUSKY.md) | The Pixel 8 Pro's modem on test builds: what works, what doesn't, and which PR carries what |
 | [`docs/POWER-BASELINES.md`](docs/POWER-BASELINES.md) | Battery baselines and full discharges, one row per device and run |
 | [`docs/DEMO.md`](docs/DEMO.md) | Fictional demo data, screenshots and screen recordings for the website and videos ([`tools/phone-demo`](tools/phone-demo)) |
 | [`docs/RELEASES.md`](docs/RELEASES.md) | How builds and releases work for several devices: device descriptors, the kernel package, release bundles |

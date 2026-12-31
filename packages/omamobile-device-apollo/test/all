@@ -374,9 +374,9 @@ for c in VIDEO_S5KHMX VIDEO_S5K3T2 VIDEO_S5K5E9 VIDEO_AK7375 VIDEO_DW9714 LEDS_Q
 for m in s5khmx s5k3t2 s5k5e9; do
   grep -qF "+obj-\$(CONFIG_VIDEO_${m^^}) += $m.o" $k/0017-*.patch
   grep -q "compatible = \"samsung,$m\"" $k/sm8250-xiaomi-apollo.dts
-  grep -q "REGISTER_CAMERA_SENSOR_HELPER(\"$m\"" ../libcamera/0058-*.patch
+  grep -q "REGISTER_CAMERA_SENSOR_HELPER(\"$m\"" ../libcamera/0058-*Xiaomi*.patch
 done
-grep -q 'REGISTER_CAMERA_SENSOR_HELPER("ov13b10"' ../libcamera/0058-*.patch
+grep -q 'REGISTER_CAMERA_SENSOR_HELPER("ov13b10"' ../libcamera/0058-*Xiaomi*.patch
 # white balance reads the temperature that picks the matrix off the ctCurve
 grep -qF '+	context.activeState.awb.temperatureK = ctCurve_.empty() ? estimateCCT(rgbGains)' ../libcamera/0059-*.patch
 grep -q '^  patch -Np1 < ../0059-ipa-simple-awb-' ../libcamera/PKGBUILD
@@ -401,7 +401,7 @@ grep -qF '+	if (csiphy->cfg.csi2->cphy)' $k/0019-*.patch
 # each sensor's tuning carries the stock colour starting points: lens
 # shading, a white balance curve and colour matrices whose rows sum to 1,
 # at rising colour temperatures
-python3 -I - ../libcamera/0058-*.patch <<'PY'
+python3 -I - ../libcamera/0058-*Xiaomi*.patch <<'PY'
 import re, sys
 patch = open(sys.argv[1]).read()
 for m in ("s5khmx", "s5k5e9", "s5k3t2", "ov13b10"):

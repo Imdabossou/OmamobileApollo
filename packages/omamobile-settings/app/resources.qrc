@@ -16,6 +16,8 @@
     <file>icons/sim.svg</file>
     <file>HotspotPage.qml</file>
     <file>icons/hotspot.svg</file>
+    <file>AppsPage.qml</file>
+    <file>ServicesPage.qml</file>
     <file>icons/battery.svg</file>
     <file>icons/display.svg</file>
     <file>catalog.json</file>

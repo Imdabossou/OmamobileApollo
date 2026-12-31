@@ -118,10 +118,10 @@ diff --git a/src/ipa/simple/data/meson.build b/src/ipa/simple/data/meson.build
 index eaef79f..c6768dd 100644
 --- a/src/ipa/simple/data/meson.build
 +++ b/src/ipa/simple/data/meson.build
-@@ -2,10 +2,14 @@
- 
- conf_files = files([
+@@ -4,11 +4,15 @@ conf_files = files([
+     'gc13a2.yaml',
      'imx386.yaml',
+     'imx896.yaml',
 +    'ov13b10.yaml',
      's5k3j1.yaml',
 +    's5k3t2.yaml',
@@ -130,6 +130,7 @@ index eaef79f..c6768dd 100644
      's5kgn1.yaml',
      's5kgn8.yaml',
 +    's5khmx.yaml',
+     's5kjd1.yaml',
      'uncalibrated.yaml',
  ])
  

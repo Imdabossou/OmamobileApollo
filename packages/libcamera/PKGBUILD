@@ -184,6 +184,9 @@
 #    uncalibrated tuning file (it ran with no helper before).
 #  - 0057-ipa-simple-Autofocus-on-the-Pixel-9a-s-main-camera.patch: contrast
 #    autofocus on the Pixel 9a's main camera, through its LC898129 lens driver.
+#  - 0058-libcamera-Add-the-sensors-of-the-Motorola-Edge-50-Fu.patch: the three cameras
+#    of the Motorola Edge 50 Fusion (IMX896, GC13A2, S5KJD1): black level, gain
+#    model, lens shading and autofocus, measured on the phone.
 #  - 0058-libcamera-Add-the-Xiaomi-Mi-10T-Pro-s-sensors.patch: the Mi 10T
 #    Pro's four cameras behind camss (S5KHMX, S5K5E9, S5K3T2, OV13B10):
 #    helpers (linear gain, the stock tuning's black level), properties and
@@ -216,7 +219,7 @@
 #    a room lit by a blue lamp stays blue, without four times the red grain.
 #  - 0069-software_isp-Fade-the-colour-of-noise-in-the-shadows.patch:
 #    black in the dark is black, not red dots.
-#  - pkgrel 4.34, so it sorts above Arch Linux ARM's 0.7.2-4.
+#  - pkgrel 4.35, so it sorts above Arch Linux ARM's 0.7.2-4.
 #
 # Maintainers of the original: David Runge, Carl Smedstad.
 
@@ -229,7 +232,7 @@ pkgname=(
   python-libcamera
 )
 pkgver=0.7.2
-pkgrel=4.34
+pkgrel=4.35
 pkgdesc="A complex camera support library for Linux, Android, and ChromeOS (Omamobile: gs201 CSIS)"
 arch=(aarch64)
 url="https://libcamera.org/"
@@ -319,6 +322,7 @@ source=(
   0055-software_isp-debayer_egl-Correct-defective-pixels-be.patch
   0056-libcamera-Add-the-Samsung-S5KGN8-sensor.patch
   0057-ipa-simple-Autofocus-on-the-Pixel-9a-s-main-camera.patch
+  0058-libcamera-Add-the-sensors-of-the-Motorola-Edge-50-Fu.patch
   0058-libcamera-Add-the-Xiaomi-Mi-10T-Pro-s-sensors.patch
   0059-ipa-simple-awb-Read-the-colour-temperature-off-the-c.patch
   0060-libcamera-Power-the-focus-motor-only-while-a-camera-.patch
@@ -391,7 +395,8 @@ sha512sums=('a5656356617a01a7e8feb535380869d38b7c58139c7f99385af355629d3e1927bbd
             '4f618bd8f45eb5499dce75be70f62f7091fa61f3121a8067fcb38fcdb9eb778cc1d8f2c94daed0f5f9815bb8da1712f0515e2332544273595df18b1a422a0706'
             '9bdbac40cf508f2068e4570da62d736509f0ef0617e60723ddcfdfb7f42d04c0d9f856faae52756b74b4d5971e6ada5ac61109f7b411c45a40ccb830b4249ade'
             'ce713ca43e1a10001d1a433af097d7720448e6bcda7f6ccce6855bf6ac0fae87df0b0507cceab34d39af62cafb2b4861c790b4f156d4e6ec05b070f80f451f4a'
-            '6fcae7e102573b7a68948641c1ff13a974cf1c37f4d00ad1d1d195c6f068ee1f03417a8bf72e0a3fdc7e485c06f31b7553141c48e1f4da7586a24f617bdddf30'
+            '0bd2d8e72cda2e1713e6bb6fea2a5baef4e23dc099479745f089d2f02d21d2ec88df5368ccfb602b8f8899d499b5b56bb53e0f621b7b2c1d4b16db222951051d'
+            'cac5017d8e52b5682179b57472d77e3f8f81347dd5e17879cfc4ce0747ffdf1f48bcdc5f6a86fe1fdf9cca3c89590f68cdf7a15c2e8ce33d239360ed4a65665c'
             'ccaebc49a7db3c38c3988eecc97abed1a508af5c7f608bca6dd77b4a48330f6c22a0a3c81415d3d0e5f398757eafad5cba7d32d0241003edc67282619e4397ad'
             '7ba951e6faa6d399d7dcfb0ce349005a05d648153c2425ef7fa0fb0cb11672837f2494f9d6be1e56db2065ddc1841755b7e313ae3b74f1c703818c10bb536b4a'
             '92bf71d8a1754464efa7f01c9b8c1377821f18206489ebef24505ed83d260af538415aea3f63392328b1ed5194561d9cda08fd5c13dfbf54f4c8c04470e57732'
@@ -462,7 +467,8 @@ b2sums=('1dbd3f78f8d9a2484331798b18b871d7585b5928988e91d586366049d85e3f126e7cfc5
         'd58a82be4991c6b4d46be10d0c2c21e7c4a5898c0f997bf64bc2b21702c5071e8e04020faf1389e7091b2f9060a71f41f3f15d8d7b491a167fef650588ecf889'
         '82d09fef3abf67f5c3c6905d056faba7ba6b20edc3d9f6aa887d50c4372a2af770517e8974a53c3fd460fd0eec045804a3cf64191cfe966ec7fc11d23a61426a'
         '1269473d5f4c8b327560312d1793f9f559bf82e178ecb35bb811d40ecdc5768ee803b27387951cfe62b070f6e60920f84ad669d246dcd0ad1732e3ba6b7f7e7b'
-        '93ef92dfe5604168385e670c492b5a7544e1a52d5876021f56866654a4c2eeaf50c2035f616787d89a68e122cf81c5d74edd0922dedf5e73f8082f20ebf93ce8'
+        'f76218780d8f07c32fd461f4ae6b0f1e531708035e5211116cca74020c506b38211446a9b543423bc1afe52b96ce5882039b8ae90c4b0ce7c87c89ed75e7f7a1'
+        '60001d2c535f479fc2cc89714b0e0d3bd5e3d32925e61f4cda42ce5b2da1c73ef15cbbdc706bc8a6138835059f61410d143ab6cd8bad3684f0d6f9ee5d389c06'
         'cb359e49ca360389a6fd4cf6fefd7ac11006c10d33df20c33e482ffd3997650a7ba4571461dd651389bcb864af9c291730e3a36ba5208da35dc66b539ed25f90'
         '59efda1af98d8cc30b64af0ea3ae98e15b17840e1bdcc628f7a971c3d048726b717498ae9e53964b2bfc8ce2b40bede77c02b4fc1d3dde94a34608fea20dc3fb'
         '6a20ea4bfa4b78dff4439d915a050512995e2e5760e6d9f75ea6215585cccb56d58a18942db51757a0abd0247e1750857cd263b1b3b75f7d750ed2df026a8d27'
@@ -545,6 +551,7 @@ prepare() {
   patch -Np1 < ../0055-software_isp-debayer_egl-Correct-defective-pixels-be.patch
   patch -Np1 < ../0056-libcamera-Add-the-Samsung-S5KGN8-sensor.patch
   patch -Np1 < ../0057-ipa-simple-Autofocus-on-the-Pixel-9a-s-main-camera.patch
+  patch -Np1 < ../0058-libcamera-Add-the-sensors-of-the-Motorola-Edge-50-Fu.patch
   patch -Np1 < ../0058-libcamera-Add-the-Xiaomi-Mi-10T-Pro-s-sensors.patch
   patch -Np1 < ../0059-ipa-simple-awb-Read-the-colour-temperature-off-the-c.patch
   patch -Np1 < ../0060-libcamera-Power-the-focus-motor-only-while-a-camera-.patch

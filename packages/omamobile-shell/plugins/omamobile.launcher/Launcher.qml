@@ -211,7 +211,7 @@ Item {
     try { payload = JSON.parse(payloadJson || "{}") } catch (e) { payload = ({}) }
     var gesture = payload.gesture === true
     query = typeof payload.query === "string" ? payload.query : ""
-    refreshApps()
+    if (!gesture || query !== "" || apps.length === 0) refreshApps()
     opened = true
     // The keyboard only once the drawer is up (settled), so the search row
     // doesn't move in the middle of the slide.

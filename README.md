@@ -31,7 +31,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Fast charging | ✅ Works | 33 W with a USB-PD PPS charger (10 V, 3 A or more), through the charge pump: about 27 W from the charger and 5 A into the battery, and from 42 % to 67 % in 13 minutes. Held at the battery's limit of 4.45 V, and easing off from 40 °C; off until switched on ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | `apollo-fastcharge enable` |
 | Vibration | ✅ Works | AW8697, for typing and alerts ([notes](device/apollo/NOTES.md#vibration)) | `apollo-vibration enable` |
 | Torch | ✅ Works | The quick settings tile ([notes](device/apollo/NOTES.md#modem-on-the-phone-2026-12-24)) | `apollo-camera enable` |
-| Speakers, microphones | ✅ Works | Both speakers with the phone's own calibration, and the microphones, through PipeWire | |
+| Speakers, microphones | ✅ Works | Both speakers with the phone's own calibration and the filters of Xiaomi's music tuning, and the microphones, through PipeWire. The loudest setting is held 11 dB lower than the speakers can go, where they started to distort ([notes](device/apollo/NOTES.md#the-speakers-tuning-2026-12-31)) | |
 | Sensors | ✅ Works | Through the sensor DSP; auto-rotate ([notes](device/apollo/NOTES.md#sleep-on-the-phone-2026-12-24)) | `apollo-sensors enable` |
 | Automatic brightness | ✅ Works | Off until switched on in Settings, Display. It reads the light sensors on the front and the back and learns from the slider ([notes](device/apollo/NOTES.md#automatic-brightness-2026-12-25)) | |
 | Proximity in calls | ✅ Works | There is no chip: ultrasound in the audio DSP. The screen goes off at the ear in a call ([notes](device/apollo/NOTES.md#proximity-ultrasound-in-the-adsp)) | `apollo-proximity enable` |
@@ -56,11 +56,8 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 
 Seen on the phone and not fixed yet:
 
-- **Opening search from the home screen's bar** smears the app icons as they come
-  up. Opening the app drawer with a swipe doesn't.
 - **"No modem"** shows for about a minute after a restart, while the modem starts.
   Now 8 seconds shorter (measured), and the tile says "Starting": in the next release.
-- **The speakers** are loud but have no bass.
 - **The sound's switch to a call** was once reported 37 s late. The call itself
   was fine, and nothing waits for it any more; the cause isn't known.
 - **A speaker amp that fails to start** stays silent until a restart.
@@ -74,11 +71,9 @@ Seen on the phone and not fixed yet:
 In this order, as far as it is planned:
 
 - **The [known issues](#known-issues)** above.
-- **Tuning the phone's speakers**: they play much louder than under Xiaomi's
-  Android, as far as the ear can tell, but with no bass. Found: Android's music
-  goes through a tuning of its own, with 5 to 7 dB more at 120 to 150 Hz than ours
-  ([notes](device/apollo/NOTES.md#the-speakers-tuning-2026-12-31)). The same
-  filters are ready to be heard on the phone.
+- **More of Android's speaker tuning**: its filters are in, for more bass; the
+  bass enhancer and the compressor that follow them there aren't
+  ([notes](device/apollo/NOTES.md#the-speakers-tuning-2026-12-31)).
 - **Both SIMs at once**: calls and texts on either, with the SIM for each
   picked in Settings. Built, to be tried with two SIMs; then VoLTE on the second.
 - **A volume for each app**, as MIUI has.
@@ -168,7 +163,7 @@ In [`omamobile-device-apollo`](packages/omamobile-device-apollo); all *device*.
 | --- | --- |
 | First start | [`omamobile-apollo-firmware`](packages/omamobile-device-apollo/bin/omamobile-apollo-firmware) copies the phone's firmware from its own Android partitions, so none is shipped here; [`apollo-addr`](packages/omamobile-device-apollo/bin/apollo-addr) and [`apollo-identity`](packages/omamobile-device-apollo/bin/apollo-identity) give it its own Wi-Fi and Bluetooth addresses and its name; [`omamobile-apollo-display-wait`](packages/omamobile-device-apollo/bin/omamobile-apollo-display-wait) waits for the screen |
 | Safety | A read-only guard on every partition but the system's own (`udev/10-omamobile-storage.rules`); [`apollo-watchdog`](packages/omamobile-device-apollo/bin/apollo-watchdog) restarts a hung phone |
-| Speakers | [`apollo-speaker-cal`](packages/omamobile-device-apollo/bin/apollo-speaker-cal), [`apollo-amp-tune`](packages/omamobile-device-apollo/bin/apollo-amp-tune), [`apollo-alsa-state`](packages/omamobile-device-apollo/bin/apollo-alsa-state) and [`apollo-sound-wait`](packages/omamobile-device-apollo/bin/apollo-sound-wait): the factory calibration and Cirrus's protection, loaded before any sound; a speaker filter |
+| Speakers | [`apollo-speaker-cal`](packages/omamobile-device-apollo/bin/apollo-speaker-cal), [`apollo-amp-tune`](packages/omamobile-device-apollo/bin/apollo-amp-tune), [`apollo-alsa-state`](packages/omamobile-device-apollo/bin/apollo-alsa-state) and [`apollo-sound-wait`](packages/omamobile-device-apollo/bin/apollo-sound-wait): the factory calibration and Cirrus's protection, loaded before any sound; a [speaker filter](packages/omamobile-device-apollo/pipewire/50-apollo-speaker-eq.conf) with Xiaomi's music tuning and a limit on the loudness |
 | Calls | [`apollo-voicecal`](packages/omamobile-device-apollo/bin/apollo-voicecal) (Xiaomi's call tuning), [`apollo-call-mute`](packages/omamobile-device-apollo/bin/apollo-call-mute), [`apollo-call-headset`](packages/omamobile-device-apollo/bin/apollo-call-headset) (Bluetooth and USB headsets), [`apollo-call-line`](packages/omamobile-device-apollo/bin/apollo-call-line) (the SIM a call is on); WirePlumber scripts that keep app sound out of a call and move sound to a headset when it connects |
 | Modem and SIMs | [`apollo-modem`](packages/omamobile-device-apollo/bin/apollo-modem), [`apollo-efs-sync`](packages/omamobile-device-apollo/bin/apollo-efs-sync), [`apollo-qrtr-seq`](packages/omamobile-device-apollo/bin/apollo-qrtr-seq), [`apollo-mobile-data`](packages/omamobile-device-apollo/bin/apollo-mobile-data) (data set up from the SIM), [`apollo-sim-watch`](packages/omamobile-device-apollo/bin/apollo-sim-watch) (a SIM put in later), [`apollo-sim-main`](packages/omamobile-device-apollo/bin/apollo-sim-main) (which SIM has data); the hotspot |
 | Location | [`omamobile-gnss`](packages/omamobile-device-apollo/bin/omamobile-gnss) and [`apollo-gnss-xtra`](packages/omamobile-device-apollo/bin/apollo-gnss-xtra): GPS in the modem, with assistance data for a quick first fix |

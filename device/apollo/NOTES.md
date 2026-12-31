@@ -1133,9 +1133,15 @@ The same dips at 700 and 4000 Hz in both say that it is read right. Ours filters
 the bottom speaker only: the earpiece plays everything, 5 dB down, which is loud and
 thin. Android's never amplifies (at most -1.8 dB) and cuts more below 100 Hz, so it is
 no harder on the speakers. Its filters in PipeWire's `bq_raw` measure as above in a
-private PipeWire and WirePlumber. On the phone for a listening test since 2026-12-31,
+private PipeWire and WirePlumber. In the package since omamobile-device-apollo 0.6.38,
 without the bass enhancer and the compressor: at 20 % volume the amps' protection
-counted no excursion over its limit.
+counted no excursion over its limit, and by ear it's better than ours was.
+
+Above 65 % on the volume slider the speakers distort (by ear, not measured), so what
+was 65 % is now 100 %: the slider is cubic, and 0.65^3 (-11.2 dB) is in the filter's
+gain. It holds for everything that plays through the speaker sink, ringtones too;
+Settings' equalizer makes room for its boosts and can't pass it. Headphones, Bluetooth
+and calls don't go through the filter.
 
 ## The speaker buzz (2026-12-28)
 

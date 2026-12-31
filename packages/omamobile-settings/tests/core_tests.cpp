@@ -820,6 +820,14 @@ private slots:
         QVERIFY(backend.icon("../catalog").isEmpty());
         QVERIFY(backend.icon("unknown").isEmpty());
         QVERIFY(backend.icon("system").startsWith("data:image/svg+xml;base64,"));
+        // #9ece6a stands for the theme's colour; an icon in any other keeps that one in every theme
+        const auto names = QDir(":/icons").entryList({"*.svg"});
+        QVERIFY(!names.isEmpty());
+        for (const auto &name : names) {
+            QFile file(":/icons/" + name);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QVERIFY2(!file.readAll().replace("#9ece6a", "").contains('#'), qPrintable(name));
+        }
     }
     void atomicThemeReplacementIsObserved() {
         const auto directory = QDir::homePath() + "/.local/state/omarchy/current/theme";

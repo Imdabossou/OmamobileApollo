@@ -90,7 +90,7 @@ per boot, on the phone; the README's table says which have worked since.
 | USB host, Type-C | the port's driver `qcom_pmic_tcpm` (blacklisted) picks the USB role: device to a computer, host to an OTG adapter (5 V to it, USB 2.0); without it USB stays a peripheral (`role-switch-default-mode`). After host mode udev rule 81 binds the USB network gadget again (`apollo-usb-gadget`). Starts at the next restart only | `apollo-usbc enable`, restart |
 | IR blaster | an IR LED on SPI 2 (Xiaomi's `ir-spi`), mainline `ir_spi` (on since device package 0.6.13; `apollo-ir disable` stops it), `/dev/lirc0` for the user at the screen; sending with the Remote app (Omaremote, its own repository, `packages/omaremote`) or `ir-ctl` (v4l-utils) | |
 | GPU cooling | `CONFIG_DEVFREQ_THERMAL`: without it the GPU's thermal zones (85 °C) had nothing to slow down ("Couldn't register GPU cooling device") | on |
-| Restart on a hang | systemd pets the SoC watchdog (`qcom_wdt`): 30 s without it restarts the phone. The kernel reports lockups and restarts on a hard one (`panic=10`); the log survives in ramoops and `systemd-pstore` (on) keeps it in `/var/lib/systemd/pstore` | `apollo-watchdog enable`, restart |
+| Restart on a hang | systemd pets the SoC watchdog (`qcom_wdt`): 30 s without it restarts the phone. The kernel reports lockups and restarts on a hard one (`panic=10`); the log survives in ramoops and `systemd-pstore` (on) keeps it in `/var/lib/systemd/pstore`. On 2026-12-31 a restart that got stuck after a driver crash stayed stuck for half an hour: the 2 min set for restarts was refused, as this watchdog counts to 32 s at most. Now 30 s; not yet seen to rescue one | `apollo-watchdog enable`, restart |
 | Fast charging (33 W) | kernel patches 0020 (BQ25970 driver safe to drive) and 0021 (PM8150B hands charging to the pump), the pump and a sink-only PD port in the DT, `bq25970_charger` and `qcom_pmic_tcpm` blacklisted, `apollo-fastchargd` (the policy, `apollo-fastcharge.service`); Daily use, below | `apollo-fastcharge enable` |
 | Clock across restarts | the PM8150 RTC can't be set from Linux; `apollo-rtc` keeps the offset on userdata (saved at network sync, hourly, at shutdown) | on by default |
 
@@ -1322,7 +1322,14 @@ small network through `libnpu.so`.
 trial: TrustZone took Xiaomi's own firmware and started it, and 20 ms later it said it
 was ready (status 0x6b, no error, no watchdog). It stopped when told to and the power
 went off. Seen twice, each time from a freshly loaded clock driver; powering up and
-down without the firmware worked four times out of four. Nobody has given it any work.
+down without the firmware worked four times out of four.
+
+**It answers (same evening, 21:05).** Told the lowest power level, it confirmed. A
+loopback command with 0x4e505521 came back with the same number, status 0, and it
+listed its abilities (property 0x1005: 0x2007, 5; meaning unknown). It refused to give
+its version (property 0x1004, status 0x10004). The messages go through queues in its
+own memory, with 0x40 written to 0x17c00010 as the doorbell; the answers were polled,
+its interrupts aren't used yet. It has not run a network.
 
 How: a clock driver for mainline, generated
 from the downstream one (43 of its 44 clocks: the trace clock has no source here), and

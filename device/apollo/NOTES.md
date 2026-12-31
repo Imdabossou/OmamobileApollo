@@ -1260,8 +1260,10 @@ Read on the same day, awake, on the boot without `clk_ignore_unused`:
 
 Writing 1 (without a newline) to both `state_synced` files releases them while the
 phone runs: `ufs_card_gdsc` and the four `hlos1_vote` ones go off, nothing breaks, and
-two sleeps on the cable still leave `aosd`/`cxsd`/`ddr` at 0. Off the cable is to be
-tried.
+two sleeps on the cable still leave `aosd`/`cxsd`/`ddr` at 0. Off the cable the same:
+4 min 25 s asleep by the power key, with the domains released and the CDSP running and
+asleep, and all three at 0. So neither the cable, those domains nor the CDSP is what
+holds it. What it draws asleep isn't measured yet.
 
 ## The compute DSP (2026-12-28)
 
@@ -1282,7 +1284,7 @@ Android the camera's and other AI models run there. TrustZone refused to start i
   earlier, by `init_image`, and the memory holds what is written to it (TrustZone
   wipes all 20 MB when it refuses). TrustZone's log (pointer at 0x146bf720) has no
   text on this phone.
-- It didn't bring the deepest sleep on the cable; off it is still to be tried.
+- It didn't bring the deepest sleep, on the cable or off it.
 
 No better photos by itself: Xiaomi's camera software is closed, so ours would have
 to be written for it, through FastRPC. The GPU, which processes the pictures now, can

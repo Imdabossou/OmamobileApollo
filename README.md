@@ -78,8 +78,9 @@ In this order, as far as it is planned:
   picked in Settings. Built, to be tried with two SIMs; then VoLTE on the second.
 - **The deepest sleep**: implemented, under testing. It is a boot without
   `clk_ignore_unused`, which leaves the bootloader's clocks on: a release's
-  `boot-deep-sleep.img`, and on the owner's phone now. It sleeps and wakes;
-  whether it gets all the way down is still to be measured off the cable.
+  `boot-deep-sleep.img`, and on the owner's phone now. It sleeps and wakes,
+  but doesn't get all the way down, on the cable or off it; what still holds it
+  isn't known ([notes](device/apollo/NOTES.md#three-days-awake-2026-12-31)).
 - **Calls** through a USB headset: built, to be tried in a real call. Emergency
   calls stay untried.
 - **The battery's use** over a night asleep, to be measured. Awake with nothing to

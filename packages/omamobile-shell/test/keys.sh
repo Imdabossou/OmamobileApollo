@@ -67,6 +67,23 @@ echo true >"$t/locked"
 reset; keys volume-up; [[ $(cat "$log") == "volume raise" ]] || fail "a locked phone changes the volume, never takes a photo"
 echo "ok - volume keys: camera shutter in front, volume otherwise"
 
+# A held key: a step that is still under way isn't joined by another, while
+# presses of their own all count, one after the other.
+if [[ ! $qemu ]]; then
+  cp "$t/bin/omarchy-audio-output-volume" "$t/volume.quick"
+  cat >"$t/bin/omarchy-audio-output-volume" <<STUB
+#!/bin/bash
+echo "start" >>"$log"; sleep 0.4; echo "end" >>"$log"
+STUB
+  reset; for i in 1 2 3 4 5 6 7 8; do keys volume-up & sleep 0.025; done; wait
+  (($(grep -c start "$log") <= 2)) || fail "a held key's repeats pile up"
+  grep -A1 start "$log" | grep -v -- -- | uniq -d | grep -q . && fail "two steps at once"
+  reset; for i in 1 2 3; do keys volume-up & sleep 0.25; done; wait
+  [[ $(tr '\n' ' ' <"$log") == "start end start end start end " ]] || fail "separate presses all count, one at a time"
+  mv "$t/volume.quick" "$t/bin/omarchy-audio-output-volume"
+  echo "ok - volume keys: held, one step at a time"
+fi
+
 # The power key's short press, by lock state and screen state. hyprctl answers
 # both the window class and the monitors' dpmsStatus; the backlight tools are
 # stubs, and with no backlight device name (omarchy-hw-display answers nothing)

@@ -56,8 +56,6 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 
 Seen on the phone and not fixed yet:
 
-- **Holding a volume key** makes the level jump about (up, 0 %, 50, 0, 60). Single
-  presses are the way round it for now.
 - **Opening search from the home screen's bar** smears the app icons as they come
   up. Opening the app drawer with a swipe doesn't.
 - **"No modem"** shows for about a minute after a restart, while the modem starts.
@@ -72,7 +70,7 @@ Seen on the phone and not fixed yet:
 
 In this order, as far as it is planned:
 
-- **The [known issues](#known-issues)** above, the volume keys first.
+- **The [known issues](#known-issues)** above.
 - **A Settings page for the hotspot**: its name and password, and a QR code to
   join it.
 - **Tuning the phone's speakers**: they play much louder than under Xiaomi's
@@ -241,6 +239,7 @@ In [`omamobile-shell`](packages/omamobile-shell) and [`omamobile-settings`](pack
 | The call chip in the bar brings the Phone app to the front | general |
 | A short vibration when a fingerprint unlocks the phone | general |
 | Music pauses when a call rings and plays on after it; the ringtone then has its full volume | general |
+| A held volume key moves the level one step at a time; its repeats ran over each other and made it jump | general |
 | No app's sound can reach the earpiece or speaker of a call, where the amps are turned up for a voice; it plays on headphones or waits | device |
 | The volume and brightness display shows on the lock screen too, for a call answered there | general |
 | The fingerprint reader works after a sleep that cut a finger check short | device |

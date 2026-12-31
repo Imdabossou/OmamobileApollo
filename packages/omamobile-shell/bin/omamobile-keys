@@ -54,6 +54,8 @@ window=500
 hold=0.6
 # Volume down waits this long for power before it lowers the volume.
 volume_wait=0.15
+# A volume press this soon (ms) after the last one is a held key repeating.
+volume_repeat=120
 
 recent() {
   [[ -f $state/$1 ]] && (($(now) - $(<"$state/$1") <= window))
@@ -70,6 +72,22 @@ camera_in_front() {
   [[ $(hyprctl activewindow -j 2>/dev/null | python3 -c 'import json,sys
 try: print(json.load(sys.stdin).get("class", ""))
 except Exception: print("")') == omacam ]] && ! locked
+}
+
+# One step up or down, one at a time: a step reads the level, then writes it,
+# and takes longer than the gap between a held key's repeats. Steps on top of
+# each other undid one another, and reads that failed in the crowd showed 0 %.
+# A repeat that finds a step under way is dropped; a press of its own waits.
+change_volume() {
+  local step=$1 gap=$2 lock
+  exec {lock}>"$state/volume.lock"
+  if ((gap < volume_repeat)); then
+    flock -n "$lock" || return 0
+  else
+    flock -w 2 "$lock" || return 0
+  fi
+  omarchy-audio-output-volume "$step" {lock}>&-
+  exec {lock}>&-
 }
 
 # Power + Volume Up push-to-talk (docs/VOICE-PLAN.md): only when the user
@@ -491,7 +509,7 @@ case "${1:-}" in
       # One photo per press: key repeat while held takes no more.
       ((press - previous < 700)) || omacam --remote shutter
     else
-      omarchy-audio-output-volume raise
+      change_volume raise $((press - previous))
     fi
     ;;
   volume-down)
@@ -509,12 +527,12 @@ case "${1:-}" in
       :
     # Key repeat while held (or a quick second press): lower right away.
     elif ((press - previous < 700)); then
-      omarchy-audio-output-volume lower
+      change_volume lower $((press - previous))
     # A fresh press: give power a moment to join, then lower the volume.
     else
       (
         sleep "$volume_wait"
-        [[ -f $state/power ]] || in_chord || omarchy-audio-output-volume lower
+        [[ -f $state/power ]] || in_chord || change_volume lower $((press - previous))
       ) >/dev/null 2>&1 &
     fi
     ;;

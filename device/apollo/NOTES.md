@@ -1290,6 +1290,28 @@ No better photos by itself: Xiaomi's camera software is closed, so ours would ha
 to be written for it, through FastRPC. The GPU, which processes the pictures now, can
 also join several frames.
 
+## The NPU (2026-12-31)
+
+The Snapdragon 865 also has an NPU: a block of its own for neural networks, apart
+from the CDSP. Nothing drives it here. Read from the stock ROM, nothing tried yet:
+
+- **Its start** goes the CDSP's way: signed firmware (`npu.mdt`, `npu.b00` to `b06`,
+  1.6 MB, in the `modem` image), which TrustZone checks and starts, PAS id 0x17,
+  in 5 MB at 0x86900000. Mainline's sm8250.dtsi reserves that memory already
+  (`npu_mem`), and has the NPU's bus nodes and its `gcc` clocks.
+- **Missing in mainline:** its clock controller (`qcom,npucc-kona-v2` at 0x9980000,
+  with `npu_core_gdsc` at 0x9981004) and the driver itself (`qcom,msm-npu`: TCM
+  0x9900000, core 0x99f0000, four interrupts from SPI 0x16c, SMMU streams 0x1081 to
+  0x10c2, GLINK as remote 10, six power levels). Both are in the downstream kernel,
+  which is GPL.
+- **Above the kernel:** Android's `libnpu.so` turns a network into what the firmware
+  runs, and talks to `/dev/msm_npu`. It is closed and built for Android; `libhta.so`
+  is its user. Without a replacement for it, or a way to run it, a started NPU does
+  nothing.
+
+In order: the clock controller and a start of the firmware, then the driver, then one
+small network through `libnpu.so`.
+
 ## A call to a sleeping phone (2026-12-28)
 
 First try: the phone slept for 4 minutes, a call got "not available", and

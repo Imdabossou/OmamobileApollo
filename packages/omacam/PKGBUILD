@@ -16,7 +16,7 @@
 # bin/cross, about 3 minutes cold, seconds after).
 pkgname=omacam
 pkgver=0.3.3
-pkgrel=12
+pkgrel=13
 pkgdesc="Camera: a phone camera with lens switching by zoom, on libcamera"
 arch=(aarch64)
 url="https://github.com/omamobile/omacam"
@@ -38,6 +38,7 @@ depends=(
   'libcamera<0.8'
   libcamera-ipa
   libjpeg-turbo
+  'zxing-cpp>=3'        # QR codes
 )
 makedepends=(cargo clang pkgconf)
 optdepends=('loupe: open the last photo from the gallery button'
@@ -68,7 +69,7 @@ sha256sums=('76d7ac24adbf13b502d4b4ee174c4b48e7b937f036b45561bf4abdd9118f9ff8'
             'c71e4c1c806e57555dbadb3c07539aad33fb7c2784da7922da4473dd0970d8e4'
             'c891f80d0ff804fd3369b72da41b49916465246aed15f6113323c989522721d0'
             '3bc95de75f2c5d03b9271777584fa97355c213ff2ebda02741fc890a027398e0'
-            'd4498bd62812e21bd3abcee46acf28fc0cc1253cb46d69706f505b49e9163cac')
+            '731ded25a2de4ed141faf71dac8362ee5d0e4a5578b534ed09ed3838c6b7ba25')
 
 prepare() {
   cd "omacam-$pkgver"

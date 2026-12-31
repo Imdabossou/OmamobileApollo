@@ -24,7 +24,7 @@ status)
 enable)
 	mkdir -p "${DROPIN%/*}"
 	printf '%s\n' "# Written by apollo-watchdog: restart the phone when it hangs" \
-		"[Manager]" "RuntimeWatchdogSec=30s" "RebootWatchdogSec=2min" >"$DROPIN"
+		"[Manager]" "RuntimeWatchdogSec=30s" "RebootWatchdogSec=30s" >"$DROPIN"
 	echo "switched on from the next restart (apollo-watchdog status then shows it)"
 	;;
 disable)

@@ -24,7 +24,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | Buttons | ✅ Works | Power, volume up and volume down | |
 | USB networking | ✅ Works | SSH over the cable to a computer | |
 | Wi-Fi | ✅ Works | About 100 MB/s each way; power saving on, with the chip on the board's own sleep clock ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
-| Wi-Fi hotspot | ✅ Works | Shares mobile data, tried with a Pixel (2026-12-28). Its name and password can't be set in Settings yet. With the Wi-Fi firmware from the phone's own partition ([notes](device/apollo/NOTES.md#wi-fi-hotspot-2026-12-26)) | |
+| Wi-Fi hotspot | ✅ Works | Shares mobile data, tried with a Pixel (2026-12-28). Settings sets its name and password and shows a QR code to join it. With the Wi-Fi firmware from the phone's own partition ([notes](device/apollo/NOTES.md#wi-fi-hotspot-2026-12-26)) | |
 | Bluetooth | ✅ Works | **Range fixed (2026-12-28):** music used to cut out a room away, because a power supply that Xiaomi's Android switches on with Bluetooth, most likely the antenna's, was missing from our device tree and the kernel driver. With it on, the same walk has no cuts ([notes](device/apollo/NOTES.md#bluetooth-range-2026-12-28)). Sound moves to a headset by itself when it connects, and calls use it with its microphone; the speaker button moves a call to the phone and back. Settings > Sound picks another output or microphone, and the quality of LDAC headphones: adaptive, always highest or furthest reach. Low Energy, aptX HD and the headset calls' LC3-SWB, mSBC and CVSD were measured against a computer ([notes](device/apollo/NOTES.md#bluetooth-on-the-phone-2026-12-25)) | |
 | Battery | ✅ Works | Level, a charge limit in Settings; set to power off cleanly at 3 % (not reached yet) ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
 | Charging | ✅ Works | About 1 A at 5 V, under the battery's limit and stopping by itself at the charge limit ([notes](device/apollo/NOTES.md#daily-use-battery-sleep-waking)) | |
@@ -59,6 +59,7 @@ Seen on the phone and not fixed yet:
 - **Opening search from the home screen's bar** smears the app icons as they come
   up. Opening the app drawer with a swipe doesn't.
 - **"No modem"** shows for about a minute after a restart, while the modem starts.
+  Now "Starting", and meant to be 8 seconds shorter: to be confirmed on the phone.
 - **The speakers** are loud but have no bass.
 - **The sound's switch to a call** was once reported 37 s late. The call itself
   was fine, and nothing waits for it any more; the cause isn't known.
@@ -71,13 +72,11 @@ Seen on the phone and not fixed yet:
 In this order, as far as it is planned:
 
 - **The [known issues](#known-issues)** above.
-- **A Settings page for the hotspot**: its name and password, and a QR code to
-  join it.
 - **Tuning the phone's speakers**: they play much louder than under Xiaomi's
-  Android, as far as the ear can tell, but with no bass. Find out what Xiaomi's
-  sound processing did, and do the same.
-- **"Starting" instead of "No modem"** in the first minute after a restart,
-  while the modem comes up.
+  Android, as far as the ear can tell, but with no bass. Found: Android's music
+  goes through a tuning of its own, with 5 to 7 dB more at 120 to 150 Hz than ours
+  ([notes](device/apollo/NOTES.md#the-speakers-tuning-2026-12-31)). The same
+  filters are ready to be heard on the phone.
 - **Both SIMs at once**: calls and texts on either, with the SIM for each
   picked in Settings. Built, to be tried with two SIMs; then VoLTE on the second.
 - **A volume for each app**, as MIUI has.
@@ -214,6 +213,8 @@ In [`omamobile-shell`](packages/omamobile-shell) and [`omamobile-settings`](pack
 | Settings, Sound: the quality of Bluetooth headphones with LDAC: adaptive, always highest (990 kbit/s) or far reach (330) | general |
 | Settings, Sound: volumes of their own for media, ringtone and notifications, and alarms, as on Android; the volume keys change the one that sounds, and a call keeps its own | general |
 | Settings, SIM cards: which slot is used; with two SIMs, the one for mobile data and the one for new calls and texts | general |
+| The Mobile data tile says "Starting" while the modem comes up after a restart | general |
+| Settings, Hotspot: on or off, its name and password, and a QR code to join it | general |
 | The call card says which of two SIMs rings | general |
 | Settings, Display: windows that fit the screen, on or off | general |
 | Settings pages taller than the screen scroll | general |

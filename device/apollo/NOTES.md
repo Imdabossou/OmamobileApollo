@@ -1092,6 +1092,33 @@ metadata, `filter.smart.disabled`), and stopped once nothing plays into it
 (omamobile-settings 0.1.19). Checked with a song in Firefox on Bluetooth
 headphones: it plays on through both switches. It takes half a second.
 
+## The speakers' tuning (2026-12-31)
+
+The speakers had no bass and were louder than under Android. The filter in
+`50-apollo-speaker-eq.conf` came from the vendor ACDB, app type 69937, which on
+Android is the low-latency path: system sounds. Music (69936, deep buffer) has no
+filter there; it goes through Xiaomi's closed ADSP module 0x1000a100. That module's
+settings are readable, in `vendor/lib/rfsa/adsp/misound_res.bin` (tags stored
+backwards, "SPKD" for the speakers):
+
+- `COEF`: biquads (b0 b1 b2 a0 a1 a2) for each sample rate, 25 at 48 kHz, 10 of
+  which do nothing; `SCAL`: a gain for each of 25 volume steps, all 1.
+- `NORM`, `MOVI`, `GAME`: a gain (`AMP0`, 0.85 for music), then `PBE0`, a bass
+  enhancer (130 Hz), `MBC0`, a compressor of five bands (300, 1000, 3000, 6000 and
+  18000 Hz; thresholds -6 to -12 dB, ratio 2 to 3), and `LMT0`, a limiter at -0.1 dB.
+
+| Hz | 50 | 100 | 120 | 150 | 200 | 300 | 500 | 1000 | 3000 | 4000 | 10000 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| music on Android, dB | -39.7 | -16.0 | -10.4 | -5.5 | -4.9 | -5.1 | -9.1 | -9.0 | -9.8 | -15.6 | -5.3 |
+| ours, bottom speaker | -22.4 | -17.8 | -15.5 | -12.6 | -9.2 | -6.5 | -7.1 | -6.8 | -6.2 | -14.5 | -9.4 |
+
+The same dips at 700 and 4000 Hz in both say that it is read right. Ours filters
+the bottom speaker only: the earpiece plays everything, 5 dB down, which is loud and
+thin. Android's never amplifies (at most -1.8 dB) and cuts more below 100 Hz, so it is
+no harder on the speakers. Its filters in PipeWire's `bq_raw` measure as above in a
+private PipeWire and WirePlumber. Not on the phone yet, and without the bass enhancer
+and the compressor.
+
 ## The speaker buzz (2026-12-28)
 
 The loud buzz ("BRRR") at the start of a sound, often with a video or a
@@ -1615,6 +1642,15 @@ both.
   teaches nothing.
 - Each step of a ramp through logind would be a D-Bus call, so a udev rule lets
   the `video` group write the level.
+
+## The modem's start (2026-12-31)
+
+ModemManager came up 17 s after the modem did. `msm-modem-uim-selection` runs in
+between, and its first request, sent as the modem's UIM service appears, was never
+answered: qmicli waits 10 s for that, and the next one is answered at once. It now
+asks again after 2 s (`0003` in that package). Letting go of the SIM session the modem
+had before takes 5 s more. Meanwhile the Mobile data tile says "Starting": while
+ModemManager waits for its turn, and in its first 20 s.
 
 ## Wi-Fi hotspot (2026-12-26)
 

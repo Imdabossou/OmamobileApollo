@@ -1299,7 +1299,7 @@ also join several frames.
 ## The NPU (2026-12-31)
 
 The Snapdragon 865 also has an NPU: a block of its own for neural networks, apart
-from the CDSP. Nothing drives it here. Read from the stock ROM, nothing tried yet:
+from the CDSP. Nothing uses it here yet, but its firmware starts (below). Read from the stock ROM:
 
 - **Its start** goes the CDSP's way: signed firmware (`npu.mdt`, `npu.b00` to `b06`,
   1.6 MB, in the `modem` image), which TrustZone checks and starts, PAS id 0x17,
@@ -1318,13 +1318,18 @@ from the CDSP. Nothing drives it here. Read from the stock ROM, nothing tried ye
 In order: the clock controller and a start of the firmware, then the driver, then one
 small network through `libnpu.so`.
 
-**First step written, not yet run on the phone.** A clock driver for mainline, generated
+**Its firmware runs (31 December 2026, 20:09).** On the phone, with the modules of the
+trial: TrustZone took Xiaomi's own firmware and started it, and 20 ms later it said it
+was ready (status 0x6b, no error, no watchdog). It stopped when told to and the power
+went off. Seen twice, each time from a freshly loaded clock driver; powering up and
+down without the firmware worked four times out of four. Nobody has given it any work.
+
+How: a clock driver for mainline, generated
 from the downstream one (43 of its 44 clocks: the trace clock has no source here), and
 a trial in three stages: ask TrustZone; power up and down; start the firmware and wait
 for its ready bit. In a VM with this kernel and stand-in registers the clocks come to
 Android's lowest level (core 100 MHz, calculation cores and DSP 300 MHz) and everything
-goes off again, also when the power switch doesn't answer. That says nothing about the
-real NPU. Found on the way:
+goes off again, also when the power switch doesn't answer. Found on the way:
 
 - Nothing in mainline keeps `GCC_NPU_CFG_AHB_CLK` on, unlike the same clock of the GPU
   or the video codec. The clock driver holds it: without it a register read hangs.
@@ -1332,6 +1337,17 @@ real NPU. Found on the way:
   dependent clocks, so the first core's clock sets both.
 - Writing 3 to 0x99811c8 lets the NPU's processor power itself up without the
   interrupt that Android's driver answers later on.
+- Reading core + 0x1010 gives an SError and a restart. The error and watchdog status
+  that Android reads are in the clock block, at 0x9010 and 0x9030.
+- Five of its clocks have `enable_safe_config` downstream: they move to the crystal
+  before their source goes off. With plain `clk_rcg2_ops` the next access to the clock
+  block, a reset, hung the CPU for good (three restarts by the watchdog).
+  `clk_rcg2_shared_no_init_park_ops` is the same thing in mainline and cured it.
+- Stopping the firmware puts the clock block back to its defaults, PLL settings
+  included, so a second start fails ("npu_cc_pll0 failed to enable"). Android leaves the
+  firmware loaded and only powers it down; the driver has to do that too, or write the
+  settings again. Unloading the clock driver after a start is no way out: it crashed.
+- Never read the whole register map of `gcc` through debugfs: the phone restarted.
 
 **What sits above it** (from the stock vendor image, 2026-12-31): `libnpu.so` holds the
 compiler from a network to NPU code as well as the calls that load and run it, and needs

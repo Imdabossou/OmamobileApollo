@@ -13,5 +13,7 @@ on whichever QRTR node publishes the UIM service (an external SDX55M is node
   script: the first line comes first. With one card nothing changes. `SIM_SLOT=2` in
   `/etc/omamobile/sim.conf` gives slot 2's card the first line, which has
   mobile data and VoLTE.
+- `0003`: the first request after a start can stay unanswered. Ask again after
+  2 seconds rather than the 10 qmicli waits.
 
 `test/all` runs the script against a pretend modem.

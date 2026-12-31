@@ -11,7 +11,7 @@
 
 pkgname=msm-modem-uim-selection
 pkgver=13
-pkgrel=2
+pkgrel=3
 pkgdesc="Select the SIM application on Qualcomm modems before ModemManager starts"
 arch=(any)
 url="https://gitlab.postmarketos.org/postmarketOS/msm-modem"
@@ -20,10 +20,12 @@ depends=(sh libqmi qrtr systemd)
 makedepends=(meson)
 source=("msm-modem-$pkgver.tar.gz::https://gitlab.postmarketos.org/postmarketOS/msm-modem/-/archive/$pkgver/msm-modem-$pkgver.tar.gz"
         0001-uim-selection-find-the-modem-on-any-QRTR-node.patch
-        0002-uim-selection-start-the-second-line.patch)
+        0002-uim-selection-start-the-second-line.patch
+        0003-uim-selection-ask-again-after-2-seconds.patch)
 sha256sums=('1718fb1d9888e99f8e3ddff5a549076b3f74d9efbb47d7700b6afa4238c77f7f'
             'adda2c8839153894b0f8bafb9268cebd9fab4909beb2ea9230835da45bdafa2a'
-            '4cf0a7113d1ff7f36b784587972ffe7f263d09245f73bf96b20ae59520975845')
+            '4cf0a7113d1ff7f36b784587972ffe7f263d09245f73bf96b20ae59520975845'
+            'bd43213a3b50a77747b3c813d450c972a21c51d78e13e946d486bc2a45a3c7da')
 
 prepare() {
   cd msm-modem-$pkgver

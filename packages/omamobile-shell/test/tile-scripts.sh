@@ -29,7 +29,7 @@ case $1 in
     new=$([ "$1" = block ] && echo blocked || echo unblocked)
     awk -v t="$2" -v s="$new" '"'"'$1 == t { $2 = s } { print }'"'"' "$f" >"$f.new" && cat "$f.new" >"$f" ;;
 esac'
-stub nmcli 'echo "nmcli $*" >>'"$log"'; [ "$1" = -t ] && cat '"$tmp"'/state/active 2>/dev/null; exit 0'
+stub nmcli 'echo "nmcli $*" >>'"$log"'; [ "$*" = "connection show Hotspot" ] && { [ -e '"$tmp"'/state/hotspot ]; exit; }; [ "$1" = -t ] && cat '"$tmp"'/state/active 2>/dev/null; exit 0'
 stub powerprofilesctl 'echo balanced'
 stub omarchy-theme-color 'cat '"$tmp"'/state/mode'
 stub omarchy-theme-set 'echo "theme-set $*" >>'"$log"
@@ -96,8 +96,10 @@ run "$dir/tile-action.sh" battery-saver on
 run "$dir/tile-action.sh" stay-awake off
 run "$dir/tile-action.sh" mobile-data on
 run "$dir/tile-action.sh" hotspot on
+: >"$tmp/state/hotspot" # and one with a name and password of its own
+run "$dir/tile-action.sh" hotspot on
 for line in "powerprofiles autodetect power-saver" "idle allow-idle" "sit data on" \
-            "nmcli device wifi hotspot con-name Hotspot"; do
+            "nmcli device wifi hotspot con-name Hotspot" "nmcli connection up Hotspot"; do
   grep -cxF "$line" "$log" >/dev/null || fail "tile-action.sh runs: $line"
 done
 pass "tile-action.sh drives battery saver, stay awake, mobile data and hotspot"
@@ -172,6 +174,20 @@ rm -f "$tmp/state/refused"
 out=$(no_modem)
 expect "$out" "data=none" "no sitd state is no modem"
 [[ $(grep -c '^data_' <<<"$out") -eq 0 ]] || fail "no reason file: no data_status (got: $(tr '\n' ' ' <<<"$out"))"
+# ModemManager on its way up, or only just there
+stub systemctl '[ "$1" = show ] && cat '"$tmp"'/state/mm'
+now=$(awk '{ printf "%d", $1 * 1000000 }' /proc/uptime)
+for mm in "Job=77 ActiveState=inactive ActiveEnterTimestampMonotonic=0" "ActiveState=activating ActiveEnterTimestampMonotonic=0" \
+          "ActiveState=active ActiveEnterTimestampMonotonic=$now"; do
+  tr ' ' '\n' <<<"$mm" >"$tmp/state/mm"
+  expect "$(no_modem)" "data_status=Starting" "a modem that is starting: $mm"
+done
+for mm in "ActiveState=inactive ActiveEnterTimestampMonotonic=0" "ActiveState=failed ActiveEnterTimestampMonotonic=$now" \
+          "ActiveState=active ActiveEnterTimestampMonotonic=$((now - 60000000))"; do
+  tr ' ' '\n' <<<"$mm" >"$tmp/state/mm"
+  [[ $(no_modem) != *data_status* ]] || fail "not a modem that is starting: $mm"
+done
+rm "$fake/systemctl"
 printf 'Off after a hang or reset\nsecond line ignored\n' > "$tmp/state/refused"
 out=$(no_modem)
 expect "$out" "data=none" "a refused start is still no modem (the tile stays dimmed)"

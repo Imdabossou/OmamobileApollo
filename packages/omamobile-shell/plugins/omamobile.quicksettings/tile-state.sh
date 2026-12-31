@@ -198,5 +198,16 @@ sys.exit(0 if isinstance(s, dict) and s.get("available") and not s.get("running"
     echo "data_switch=off"
     [ -n "$why" ] || why="Modem off"
   fi
+  # After a start the modem needs a while: ModemManager still waits for it, or
+  # came up less than 20 seconds ago and is looking at it.
+  if [ -z "$why" ] && have systemctl && have awk; then
+    why=$(t systemctl show -p Job -p ActiveState -p ActiveEnterTimestampMonotonic ModemManager.service | awk -F= '
+      { v[$1] = $2 }
+      END {
+        getline up < "/proc/uptime"
+        age = up - v["ActiveEnterTimestampMonotonic"] / 1000000
+        if (v["Job"] > 0 || v["ActiveState"] == "activating" || (v["ActiveState"] == "active" && age < 20)) print "Starting"
+      }')
+  fi
   if [ -n "$why" ]; then echo "data_status=$why"; fi
 fi

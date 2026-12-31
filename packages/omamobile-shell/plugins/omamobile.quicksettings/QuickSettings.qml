@@ -446,6 +446,8 @@ Item {
       onStreamFinished: {
         root.probed = TilesModel.parseProbe(text)
         if (root.actionQueue.length === 0 && !actionProc.running) root.optimistic = ({})
+        // the tile follows a modem that is starting
+        if (root.opened && root.probed.data_status === "Starting") probeLater.restart()
       }
     }
   }

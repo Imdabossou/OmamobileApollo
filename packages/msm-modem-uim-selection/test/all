@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # The SIM selection against a pretend modem: one card in either slot, both,
-# a second card that shows up late, a slot chosen for the first line, a modem with one active slot, and a second
+# a second card that shows up late, a first request without an answer, a slot chosen for the first line, a modem with one active slot, and a second
 # line that refuses. SELECTION is the patched script; without it, it's made
 # from the package's source tarball if that is here, or else this is skipped.
 set -euo pipefail
@@ -37,6 +37,9 @@ card() {
   printf "\t\tPIN1 state: 'disabled'\n"
 }
 for a; do case $a in
+  --uim-noop)
+    # $T/deaf: the first request is never answered
+    if [[ -e $T/deaf ]]; then rm "$T/deaf"; exec /usr/bin/sleep 10; fi ;;
   --uim-get-card-status)
     n=$(($(cat "$T/n" 2>/dev/null || echo 0) + 1)); echo $n > "$T/n"
     printf "Provisioning applications:\n\tPrimary GW:   session doesn't exist\n\tPrimary 1X:   session doesn't exist\n"
@@ -68,6 +71,9 @@ run() { # name, files, expected requests
 }
 p1='slot=1,activate=yes,session-type=primary-gw-provisioning,aid=A0:00:01'
 p2='slot=2,activate=yes,session-type=primary-gw-provisioning,aid=A0:00:02'
+began=$SECONDS
+run "a first request without an answer" "deaf 1" "$p1"
+((SECONDS - began < 6)) || { echo "FAIL it waited $((SECONDS - began)) s for the first answer"; exit 1; }
 s2='slot=2,activate=yes,session-type=secondary-gw-provisioning,aid=A0:00:02'
 run "no card" "" ""
 run "one card in slot 1" "1" "$p1"

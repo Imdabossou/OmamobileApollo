@@ -1395,6 +1395,12 @@ slight tint at some strengths; giving each color its own average back removes it
 driver loads at boot and the NPU stays off until the first photo. If the phone stops while
 the NPU is busy, a mark stays behind and the next boot leaves the NPU alone.
 
+- The same network on the GPU (`packages/photo-clean`: ncnn on Mesa's Vulkan driver, all
+  open) gives the same picture, 46 dB from full precision, in 34 s. One 256x256 piece in
+  one go is too long for the kernel: msm takes half a second without progress for a hang
+  and resets the GPU. So each layer is sent by itself, 0.1 s at most. ncnn's default method
+  (Winograd in blocks of 6) took 67 s, blocks of 2 take 34 s, and a plain convolution
+  was a "hang" again. Pieces of 384 were slower. The NPU is ten times as fast.
 - The driver has to know the NPU's hardware version before its first use: the compiler asks
   for that first, took our 0 for an unknown chip, and the first network after a boot failed.
   Now the question switches the NPU on once.

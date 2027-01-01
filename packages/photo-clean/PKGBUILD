@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: MIT
+#
+# photo-clean: takes the grain out of dark photos, on the GPU. The camera
+# (omacam's patch 0013) sends a photo to /run/photo-clean.sock and saves what
+# comes back as a copy; its setting shows while the socket exists. The
+# network is FFDNet, run by ncnn through Vulkan. model.py made its files.
+# A trial, in no image yet: a full photo takes an Adreno 650 34 seconds.
+pkgname=photo-clean
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Takes the grain out of dark photos, for the camera"
+arch=(aarch64)
+url="https://github.com/Imdabossou/OmamobileApollo"
+license=('MIT')
+depends=(gcc-libs glibc ncnn systemd vulkan-driver)
+options=('!debug')
+source=(photo-clean.cpp photo-clean.socket photo-clean@.service
+        ffdnet.param ffdnet.bin LICENSE.ffdnet)
+sha256sums=('c7ab270ea76132021afed19d53e93308c1bf9bd15ccf4306dec4e673ea3f1608'
+            '8305b6a318a5ed4d7fa03373b090323a26e39b1d9f980028eaa7f6001ed4e398'
+            '6ee4efe280d9a4f94329063ffdc0ad6de351b3b24cc8123f0615b84ca605adbe'
+            '6f7a16e47eb59ac4ef64396d17d8e5b29b7004f3b2d227cd52f8fe14ad865df9'
+            '9d7693fdb4f15f1460650aea18f3656363a7e96b3e7ae16105a05842240cc54c'
+            '448e69b705d64f21bf8cb86562301e0edd99ac79026064ddd75af8242b067be5')
+
+build() {
+  g++ -std=c++17 $CPPFLAGS $CXXFLAGS -Wall -Wextra photo-clean.cpp -o photo-clean $LDFLAGS -lncnn
+}
+
+check() {
+  # Not a request: an error, and nothing in the answer.
+  [[ -z $(./photo-clean . </dev/null) ]]
+}
+
+package() {
+  install -Dm755 photo-clean "$pkgdir/usr/lib/photo-clean/photo-clean"
+  install -Dm644 -t "$pkgdir/usr/share/photo-clean" ffdnet.param ffdnet.bin
+  install -Dm644 -t "$pkgdir/usr/lib/systemd/system" photo-clean.socket photo-clean@.service
+  install -d "$pkgdir/usr/lib/systemd/system/sockets.target.wants"
+  ln -s ../photo-clean.socket "$pkgdir/usr/lib/systemd/system/sockets.target.wants/"
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE.ffdnet
+}

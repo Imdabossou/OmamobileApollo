@@ -93,8 +93,10 @@ In this order, as far as it is planned:
   use it, for example to join several frames in the dark. The GPU can do that too.
   After that, an option to clean up noise (the red dots in low light) with a
   small neural network. On our own phone the NPU does that (about 3 seconds a
-  photo), and the camera has the setting. For the public image it needs a way
-  without Qualcomm's closed compiler, such as the GPU.
+  photo), and the camera has the setting. For the public image there is
+  [`photo-clean`](packages/photo-clean), which does the same on the GPU with open
+  software only. It works, but takes 34 seconds a photo, so it is not in the image
+  yet: it needs a smaller network.
 - **Android apps** without Waydroid, which used a lot of battery. We are
   experimenting with the
   [Android Translation Layer](https://gitlab.com/android_translation_layer/android_translation_layer),

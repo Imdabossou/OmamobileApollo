@@ -1,0 +1,13 @@
+[Unit]
+Description=Takes the grain out of dark photos
+
+[Socket]
+ListenStream=/run/photo-clean.sock
+SocketMode=0660
+SocketGroup=video
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

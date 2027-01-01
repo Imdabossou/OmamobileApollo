@@ -1,0 +1,574 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] Clean up dark photos, where the phone has a cleaner
+
+"Clean up dark photos" in the settings, off by default, also saves a copy of a
+grainy photo without its grain. The photo itself is saved as always, at once;
+the copy follows a few seconds later as IMG_..._clean.jpg.
+
+A service does the cleaning: it listens on /run/photo-clean.sock, takes a
+picture and gives it back. How is its own business, such as a neural
+processor or the GPU; the app only knows the socket, and shows the setting
+only where there is one. It asks for a photo taken at a gain of 4 or more
+whose grain it can measure, and says how strong that is. A photo from a mode
+with very many pixels goes at half the size, as its grain is smeared over
+several of them.
+
+Closing the camera no longer loses a photo that is still being saved.
+
+diff --git a/crates/omacam-fake/src/lib.rs b/crates/omacam-fake/src/lib.rs
+index 02ac506..fbc3eb8 100644
+--- a/crates/omacam-fake/src/lib.rs
++++ b/crates/omacam-fake/src/lib.rs
+@@ -267,6 +267,21 @@ fn fit(size: Size, max: Size) -> Size {
+ /// A test card: a tinted gradient, a center cross (to check crop and
+ /// rotation centring), a block in the top-left corner (to check
+ /// orientation) and a bar that moves with the frame count.
++/// Grain like a sensor's, from a gain of 8 on.
++fn add_grain(px: &mut [u8], gain: f32, seed: u32) {
++    if gain < 8.0 {
++        return;
++    }
++    let n = gain.min(40.0) as i32;
++    let mut r = seed.wrapping_mul(2_654_435_761) | 1;
++    for v in px {
++        r ^= r << 13;
++        r ^= r >> 17;
++        r ^= r << 5;
++        *v = (i32::from(*v) + (r >> 8) as i32 % (2 * n + 1) - n).clamp(0, 255) as u8;
++    }
++}
++
+ fn render(stream: &Stream) -> Vec<u8> {
+     let Size { width, height } = stream.size;
+     let (w, h) = (width as usize, height as usize);
+@@ -461,18 +476,21 @@ fn step(s: &mut Stream, sink: &EventSink, opts: &Options, epoch: Instant) {
+     let start = s.controls.exposure_us.unwrap_or(settle_t) as f64;
+     let k = 0.5f64.powi(s.sequence.min(30) as i32);
+     let exposure = (settle_t as f64 + (start - settle_t as f64) * k) as i32;
++    let gain = s.settings.gain.manual().unwrap_or(settle_gain);
++    let mut picture = render(s);
++    add_grain(&mut picture, gain * digital, s.sequence);
+     sink(Event::Frame(Frame {
+         generation: s.generation,
+         camera: s.camera.clone(),
+         size: s.size,
+         stride: s.size.width * 4,
+         layout: PixelLayout::Xrgb8888,
+-        data: FrameData::Memory(render(s)),
++        data: FrameData::Memory(picture),
+         meta: FrameMeta {
+             sequence: s.sequence,
+             timestamp_ns: now.duration_since(epoch).as_nanos() as u64,
+             exposure_us: Some(s.settings.shutter.manual().unwrap_or(exposure)),
+-            analog_gain: Some(s.settings.gain.manual().unwrap_or(settle_gain)),
++            analog_gain: Some(gain),
+             digital_gain: Some(digital),
+             lens_position: Some(s.settings.lens.manual().unwrap_or(0.5)),
+             ..FrameMeta::default()
+diff --git a/crates/omacam/src/app.rs b/crates/omacam/src/app.rs
+index 728126b..59286eb 100644
+--- a/crates/omacam/src/app.rs
++++ b/crates/omacam/src/app.rs
+@@ -159,6 +159,10 @@ enum Msg {
+     /// The newest frame is in the frame slot.
+     FrameReady,
+     Saved(Result<(PathBuf, photo::Bgrx), String>),
++    /// The copy of this photo without its grain is saved, or failed.
++    Cleaned(PathBuf, Result<(PathBuf, photo::Bgrx), String>),
++    /// Nothing more follows for a photo.
++    SaveDone,
+     /// A burst merged into one picture, ready to save.
+     Merged(Result<Box<Picture>, String>),
+     /// A command on the control socket (`omacam --remote shutter`).
+@@ -195,6 +199,8 @@ impl Fps {
+ struct App {
+     cli: Cli,
+     window: adw::ApplicationWindow,
++    /// Keep the app running, one for each photo still being saved.
++    saving: RefCell<Vec<gtk::gio::ApplicationHoldGuard>>,
+     toasts: adw::ToastOverlay,
+     viewfinder: Viewfinder,
+     pills: gtk::Box,
+@@ -791,6 +797,7 @@ fn build(gtk_app: &adw::Application, cli: Cli) {
+     let app = Rc::new(App {
+         cli,
+         window: window.clone(),
++        saving: RefCell::default(),
+         toasts,
+         viewfinder,
+         pills,
+@@ -1469,6 +1476,19 @@ impl App {
+                 *self.last_photo.borrow_mut() = Some(path);
+             }
+             Msg::Saved(Err(e)) => self.error(&format!("Photo not saved: {e}")),
++            Msg::Cleaned(original, Ok(copy)) => {
++                // The button shows the newest photo, which may be another.
++                if self.last_photo.borrow().as_ref() == Some(&original) {
++                    self.handle(Msg::Saved(Ok(copy)));
++                }
++                self.say("Saved a cleaned-up copy");
++            }
++            Msg::Cleaned(_, Err(e)) => {
++                self.error(&format!("The photo is saved, but not cleaned up: {e}"));
++            }
++            Msg::SaveDone => {
++                self.saving.borrow_mut().pop();
++            }
+             Msg::Merged(result) => {
+                 self.merging.set(None);
+                 match result {
+@@ -1650,6 +1670,7 @@ impl App {
+             portrait_aspect: settings.aspect.portrait_ratio(),
+             medium: settings.resolution == crate::settings::Resolution::Medium,
+             mirror: settings.mirror_front && p.lens.role == Role::Front,
++            clean: settings.clean_dark && crate::clean::available(),
+             exif: exif::Info {
+                 make,
+                 model,
+@@ -1668,10 +1689,24 @@ impl App {
+         };
+         self.developing
+             .set(p.frame.raw.as_ref().is_some_and(|r| r.blocks));
++        // Closing the camera now doesn't lose the photo.
++        if let Some(app) = self.window.application() {
++            self.saving.borrow_mut().push(app.hold());
++        }
+         let tx = self.tx.clone();
+         std::thread::spawn(move || {
+             let result = encode_and_write(&p, &dir, &stamp, opts).map_err(|e| format!("{e:#}"));
++            drop(p);
++            let (result, job) = match result {
++                Ok((path, thumb, job)) => (Ok((path, thumb)), job),
++                Err(e) => (Err(e), None),
++            };
+             let _ = tx.send_blocking(Msg::Saved(result));
++            if let Some(job) = job {
++                let result = crate::clean::run(&job).map_err(|e| format!("{e:#}"));
++                let _ = tx.send_blocking(Msg::Cleaned(job.original, result));
++            }
++            let _ = tx.send_blocking(Msg::SaveDone);
+         });
+     }
+ 
+@@ -3264,6 +3299,10 @@ impl App {
+     }
+ 
+     fn shutdown(self: &Rc<Self>) {
++        if !self.saving.borrow().is_empty() {
++            // This process stays a moment; commands are for the next one.
++            let _ = std::fs::remove_file(control_socket_path());
++        }
+         self.finish_recording(true);
+         self.lit.take();
+         self.suspended.set(true);
+@@ -3297,6 +3336,8 @@ struct PhotoOptions {
+     medium: bool,
+     /// Mirror left-right (front camera photos saved as previewed).
+     mirror: bool,
++    /// Also make a copy without grain, if it has any.
++    clean: bool,
+     /// Device and time; the rest is filled from the picture.
+     exif: exif::Info,
+ }
+@@ -3306,7 +3347,7 @@ fn encode_and_write(
+     dir: &std::path::Path,
+     stamp: &str,
+     opts: PhotoOptions,
+-) -> anyhow::Result<(PathBuf, photo::Bgrx)> {
++) -> anyhow::Result<(PathBuf, photo::Bgrx, Option<crate::clean::Job>)> {
+     let started = Instant::now();
+     let full = p.frame.raw.as_ref().filter(|r| r.blocks);
+     let size = full.map_or(p.frame.size, |r| r.size);
+@@ -3372,7 +3413,12 @@ fn encode_and_write(
+         gain = ?p.frame.meta.analog_gain,
+         "photo encoded"
+     );
+-    Ok((path, photo::thumbnail(&img)))
++    let thumb = photo::thumbnail(&img);
++    let job = opts
++        .clean
++        .then(|| crate::clean::job(img, gain, &path, &info, opts.quality))
++        .flatten();
++    Ok((path, thumb, job))
+ }
+ 
+ /// The freedesktop camera shutter sound, through libcanberra's player, or
+diff --git a/crates/omacam/src/clean.rs b/crates/omacam/src/clean.rs
+new file mode 100644
+index 0000000..549a01d
+--- /dev/null
++++ b/crates/omacam/src/clean.rs
+@@ -0,0 +1,301 @@
++//! Less grain in a dark photo, from a cleaner on this phone: a service that
++//! takes a picture on a local socket and gives it back without its grain.
++//! What does the work (a neural processor, the GPU) is the service's
++//! business. Without one the app doesn't offer it.
++//!
++//! The request is `CLN1`, then width, height and strength as little-endian
++//! u32, then the RGB pixels; the answer is `CLN1`, a zero, and the pixels.
++
++use std::io::{Read, Write};
++use std::os::unix::net::UnixStream;
++use std::path::{Path, PathBuf};
++use std::sync::Mutex;
++use std::time::Duration;
++
++use anyhow::{bail, Context, Result};
++
++use crate::exif;
++use crate::photo::{self, Bgrx};
++
++const SOCKET: &str = "/run/photo-clean.sock";
++const MAGIC: &[u8; 4] = b"CLN1";
++/// What the cleaner takes, per side and in all.
++const SIDES: std::ops::RangeInclusive<u32> = 512..=8192;
++const MAX_PIXELS: u64 = 16_000_000;
++/// The gain, analog times digital, from which a photo can have grain worth
++/// cleaning. In better light fine texture would be taken for it.
++const MIN_GAIN: f64 = 4.0;
++/// Grain below this, in steps of 255, doesn't show.
++const MIN_GRAIN: f64 = 3.5;
++/// A short side above this comes from a sensor mode with smeared grain.
++const FINE_SIDE: u32 = 3000;
++
++/// Further tries when it answers nothing.
++const TRIES: u32 = 3;
++
++/// Whether this phone has a cleaner.
++pub fn available() -> bool {
++    Path::new(SOCKET).exists()
++}
++
++/// A saved photo to make a clean copy of.
++pub struct Job {
++    img: Bgrx,
++    strength: u32,
++    /// The photo as it was saved.
++    pub original: PathBuf,
++    exif: exif::Info,
++    quality: i32,
++}
++
++/// The job for a photo just saved to `original`; None when it has no grain
++/// to speak of or a size the cleaner doesn't take.
++pub fn job(img: Bgrx, gain: f64, original: &Path, exif: &exif::Info, quality: i32) -> Option<Job> {
++    if gain < MIN_GAIN {
++        return None;
++    }
++    // In a mode with very many pixels the grain is smeared over several of
++    // them and would pass for detail: half the size brings it back.
++    let mut img = img;
++    while img.width.min(img.height) > FINE_SIDE {
++        img = photo::half(&img);
++    }
++    let img = even(img);
++    if !SIDES.contains(&img.width)
++        || !SIDES.contains(&img.height)
++        || u64::from(img.width) * u64::from(img.height) > MAX_PIXELS
++    {
++        return None;
++    }
++    let grain = grain(&img);
++    tracing::debug!(grain, gain, "grain in the photo");
++    (grain >= MIN_GRAIN).then(|| Job {
++        strength: (grain * 3.3).round().clamp(15.0, 60.0) as u32,
++        exif: exif::Info {
++            width: img.width,
++            height: img.height,
++            ..exif.clone()
++        },
++        img,
++        original: original.to_owned(),
++        quality,
++    })
++}
++
++/// Clean it, one photo at a time, and save the copy beside the original.
++pub fn run(job: &Job) -> Result<(PathBuf, Bgrx)> {
++    static ONE: Mutex<()> = Mutex::new(());
++    let _one = ONE
++        .lock()
++        .unwrap_or_else(std::sync::PoisonError::into_inner);
++    let started = std::time::Instant::now();
++    // It takes one photo at a time, and turns the next one away until it has
++    // put everything from the last one back.
++    let mut tries = 0;
++    let clean = loop {
++        let answer = UnixStream::connect(SOCKET)
++            .context("no cleaner")
++            .and_then(|s| ask(s, &job.img, job.strength));
++        match answer {
++            Ok(clean) => break clean,
++            Err(e) if tries == TRIES => return Err(e),
++            Err(e) => tracing::debug!(error = %format!("{e:#}"), "cleaner busy"),
++        }
++        tries += 1;
++        std::thread::sleep(Duration::from_millis(700));
++    };
++    let jpeg = exif::insert(&photo::encode_jpeg(&clean, job.quality)?, &job.exif);
++    let path = beside(&job.original);
++    photo::write_atomically(&path, &jpeg)?;
++    tracing::info!(
++        strength = job.strength,
++        ms = started.elapsed().as_millis() as u64,
++        "photo cleaned"
++    );
++    Ok((path, photo::thumbnail(&clean)))
++}
++
++/// `IMG_1.jpg` becomes `IMG_1_clean.jpg`.
++fn beside(original: &Path) -> PathBuf {
++    let stem = original.file_stem().unwrap_or_default().to_string_lossy();
++    original.with_file_name(format!("{stem}_clean.jpg"))
++}
++
++fn ask(mut stream: UnixStream, img: &Bgrx, strength: u32) -> Result<Bgrx> {
++    stream.set_read_timeout(Some(Duration::from_secs(60)))?;
++    stream.set_write_timeout(Some(Duration::from_secs(60)))?;
++    let mut request = Vec::with_capacity(16 + img.data.len() / 4 * 3);
++    request.extend_from_slice(MAGIC);
++    for v in [img.width, img.height, strength] {
++        request.extend_from_slice(&v.to_le_bytes());
++    }
++    for p in img.data.chunks_exact(4) {
++        request.extend_from_slice(&[p[2], p[1], p[0]]);
++    }
++    stream.write_all(&request).context("the cleaner hung up")?;
++    let mut head = [0; 8];
++    stream
++        .read_exact(&mut head)
++        .context("the cleaner gave no answer")?;
++    if &head[..4] != MAGIC || head[4..] != [0; 4] {
++        bail!("the cleaner failed");
++    }
++    // The request's memory takes the answer.
++    request.truncate(request.len() - 16);
++    stream
++        .read_exact(&mut request)
++        .context("the cleaner stopped halfway")?;
++    Ok(Bgrx {
++        width: img.width,
++        height: img.height,
++        data: request
++            .chunks_exact(3)
++            .flat_map(|p| [p[2], p[1], p[0], 255])
++            .collect(),
++    })
++}
++
++/// Without the last column or row where the count is odd.
++fn even(img: Bgrx) -> Bgrx {
++    let (w, h) = (img.width & !1, img.height & !1);
++    if (w, h) == (img.width, img.height) {
++        return img;
++    }
++    let data = img
++        .data
++        .chunks_exact(img.width as usize * 4)
++        .take(h as usize)
++        .flat_map(|row| &row[..w as usize * 4])
++        .copied()
++        .collect();
++    Bgrx {
++        width: w,
++        height: h,
++        data,
++    }
++}
++
++/// How strong the grain is, in steps of 255, in the grainiest color. Over
++/// blocks, of which the calmer ones count: edges and lights aren't grain.
++/// Blocks near black or white hide theirs.
++fn grain(img: &Bgrx) -> f64 {
++    const BLOCK: usize = 32;
++    /// Neighbors share their grain, pixels this far apart don't.
++    const APART: usize = 4;
++    let (w, h) = (img.width as usize, img.height as usize);
++    let blocks = (w.saturating_sub(APART) / BLOCK) * (h / BLOCK);
++    (0..3)
++        .filter_map(|c| {
++            let mut found = Vec::new();
++            for by in 0..h / BLOCK {
++                for bx in 0..w.saturating_sub(APART) / BLOCK {
++                    let (mut level, mut diff) = (0u32, 0u32);
++                    for y in by * BLOCK..(by + 1) * BLOCK {
++                        let at = (y * w + bx * BLOCK) * 4 + c;
++                        for i in (at..at + BLOCK * 4).step_by(4) {
++                            let (a, b) = (img.data[i], img.data[i + APART * 4]);
++                            level += u32::from(a);
++                            diff += u32::from(a.abs_diff(b));
++                        }
++                    }
++                    let n = (BLOCK * BLOCK) as f64;
++                    if (12.0..200.0).contains(&(f64::from(level) / n)) {
++                        // The mean difference of two values with this spread.
++                        found.push(f64::from(diff) / n / 1.128);
++                    }
++                }
++            }
++            if found.len() * 100 <= blocks * 3 {
++                return None;
++            }
++            let at = found.len() * 2 / 5;
++            Some(*found.select_nth_unstable_by(at, f64::total_cmp).1)
++        })
++        .fold(0.0, f64::max)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// A gray picture with even noise of up to `n` steps either way.
++    fn noisy(w: u32, h: u32, n: i32) -> Bgrx {
++        let mut r = 1u32;
++        let data = (0..w * h * 4)
++            .map(|_| {
++                r ^= r << 13;
++                r ^= r >> 17;
++                r ^= r << 5;
++                (60 + (r >> 8) as i32 % (2 * n + 1) - n) as u8
++            })
++            .collect();
++        Bgrx {
++            width: w,
++            height: h,
++            data,
++        }
++    }
++
++    #[test]
++    fn grain_is_measured_and_edges_are_not_grain() {
++        // Even noise of +-n has a spread of n / 1.73.
++        let g = grain(&noisy(640, 640, 20));
++        assert!((10.0..14.0).contains(&g), "{g}");
++        let mut flat = noisy(640, 640, 0);
++        assert!(grain(&flat) < 0.01);
++        for (i, p) in flat.data.chunks_exact_mut(4).enumerate() {
++            if i % 640 > 400 {
++                p.fill(180);
++            }
++        }
++        assert!(grain(&flat) < 0.01);
++        assert!(grain(&noisy(3, 3, 20)) < 0.01);
++    }
++
++    #[test]
++    fn only_dark_grainy_photos_of_a_fitting_size() {
++        let info = exif::Info::default();
++        let job = |img, gain| job(img, gain, Path::new("/x/IMG_1.jpg"), &info, 90);
++        let j = job(noisy(641, 701, 20), 8.0).unwrap();
++        assert_eq!((j.img.width, j.img.height), (640, 700));
++        assert_eq!((j.exif.width, j.exif.height), (640, 700));
++        assert_eq!(j.img.data.len(), 640 * 700 * 4);
++        assert!((33..47).contains(&j.strength), "{}", j.strength);
++        assert!(job(noisy(640, 640, 20), 2.0).is_none(), "good light");
++        assert!(job(noisy(640, 640, 2), 8.0).is_none(), "no grain");
++        assert!(job(noisy(640, 500, 20), 8.0).is_none(), "too small");
++    }
++
++    #[test]
++    fn talks_to_a_cleaner() {
++        let img = noisy(4, 2, 20);
++        let (ours, mut theirs) = UnixStream::pair().unwrap();
++        let t = std::thread::spawn(move || {
++            let mut r = [0; 16 + 24];
++            theirs.read_exact(&mut r).unwrap();
++            assert_eq!(&r[..4], MAGIC);
++            assert_eq!(r[4..16], [4, 0, 0, 0, 2, 0, 0, 0, 30, 0, 0, 0]);
++            theirs
++                .write_all(&[b'C', b'L', b'N', b'1', 0, 0, 0, 0])
++                .unwrap();
++            theirs.write_all(&r[16..]).unwrap();
++        });
++        let out = ask(ours, &img, 30).unwrap();
++        t.join().unwrap();
++        for (a, b) in img.data.chunks(4).zip(out.data.chunks(4)) {
++            assert_eq!(a[..3], b[..3]);
++        }
++        // One that hangs up is an error, not a wait.
++        let (ours, theirs) = UnixStream::pair().unwrap();
++        drop(theirs);
++        assert!(ask(ours, &img, 30).is_err());
++    }
++
++    #[test]
++    fn the_copy_lies_beside_the_photo() {
++        assert_eq!(
++            beside(Path::new("/p/IMG_1.jpg")),
++            Path::new("/p/IMG_1_clean.jpg")
++        );
++    }
++}
+diff --git a/crates/omacam/src/main.rs b/crates/omacam/src/main.rs
+index c5d680a..983f50b 100644
+--- a/crates/omacam/src/main.rs
++++ b/crates/omacam/src/main.rs
+@@ -1,6 +1,7 @@
+ //! omacam: a phone camera for Omarchy Mobile, shown as "Camera".
+ 
+ mod app;
++mod clean;
+ mod exif;
+ mod flash;
+ mod journal;
+@@ -142,6 +143,8 @@ pub fn spawn_backend(cli: &Cli, sink: EventSink) -> anyhow::Result<Box<dyn Backe
+             sink,
+             omacam_fake::Options {
+                 scene_light: cli.fake_light,
++                // Large enough for the photo cleaner.
++                default_size: omacam_core::backend::Size::new(800, 600),
+                 max_fps: cli.fake_fps,
+                 ..omacam_fake::Options::default()
+             },
+diff --git a/crates/omacam/src/prefs.rs b/crates/omacam/src/prefs.rs
+index 23960ee..383eaab 100644
+--- a/crates/omacam/src/prefs.rs
++++ b/crates/omacam/src/prefs.rs
+@@ -176,6 +176,16 @@ pub fn dialog(
+         &on_change,
+         |s, v| s.dark_binned = v,
+     ));
++    if crate::clean::available() {
++        taking.add(&switch(
++            "Clean up dark photos",
++            "Also saves a copy with the grain removed, a few seconds later",
++            s.clean_dark,
++            &state,
++            &on_change,
++            |s, v| s.clean_dark = v,
++        ));
++    }
+     taking.add(&later("Level", "Coming later"));
+     taking.add(&switch(
+         "Shutter sound",
+diff --git a/crates/omacam/src/settings.rs b/crates/omacam/src/settings.rs
+index e1eac2c..7275643 100644
+--- a/crates/omacam/src/settings.rs
++++ b/crates/omacam/src/settings.rs
+@@ -219,6 +219,9 @@ pub struct Settings {
+     pub fast_shutter: bool,
+     /// Photos in the dark use the preview's mode: fewer pixels, less grain.
+     pub dark_binned: bool,
++    /// Save a copy of a dark photo without its grain, where the phone has
++    /// a cleaner.
++    pub clean_dark: bool,
+     pub debug_overlay: bool,
+     pub video_resolution: VideoResolution,
+     /// Keep the Pro panel's manual values across launches (off: every
+@@ -258,6 +261,7 @@ impl Default for Settings {
+             tap_to_focus: true,
+             fast_shutter: true,
+             dark_binned: true,
++            clean_dark: false,
+             debug_overlay: false,
+             video_resolution: VideoResolution::FullHd,
+             keep_pro: false,
+@@ -396,6 +400,7 @@ mod tests {
+             tap_to_focus: false,
+             fast_shutter: false,
+             dark_binned: false,
++            clean_dark: true,
+             debug_overlay: true,
+             video_resolution: VideoResolution::Hd,
+             keep_pro: true,

@@ -1383,7 +1383,21 @@ One piece of 256x256x13, seen from the program, with the NPU at 37 to 40 C:
 A whole photo taken in the dark, 2250x3000, is 35 overlapping pieces: 4.8 s, of which the
 network 3.0 s, without visible joins. The noise has to be as the sensor made it: at the
 camera's full 27 megapixels the grain is already smeared into blobs, which the network keeps
-as if they were detail, so the photo is halved first. Not in the camera app yet.
+as if they were detail, so the photo is halved first. With the program compiled with
+optimization, and everything from sending the photo to having it back: 3.3 s.
+
+**In the camera** (on our phone, 1 January 2027; not in the image). The camera's patch 0013
+sends a dark, grainy photo to a socket, `/run/photo-clean.sock`, with a strength from the
+grain it measures (3.3 times its spread, 15 to 60), and saves what comes back as a copy. Behind the
+socket systemd starts the program for one photo, in the small Android folder, with no
+network, no capabilities and no device but the NPU and its memory. The 8 bits leave a
+slight tint at some strengths; giving each color its own average back removes it. The
+driver loads at boot and the NPU stays off until the first photo. If the phone stops while
+the NPU is busy, a mark stays behind and the next boot leaves the NPU alone.
+
+- The driver has to know the NPU's hardware version before its first use: the compiler asks
+  for that first, took our 0 for an unknown chip, and the first network after a boot failed.
+  Now the question switches the NPU on once.
 
 Stock's night mode has a noise remover of its own (ArcSoft, in
 `libarcsoft_super_night_raw.so`). It has a switch for the NPU, but the one place that

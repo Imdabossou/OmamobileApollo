@@ -219,7 +219,9 @@
 #    a room lit by a blue lamp stays blue, without four times the red grain.
 #  - 0069-software_isp-Fade-the-colour-of-noise-in-the-shadows.patch:
 #    black in the dark is black, not red dots.
-#  - pkgrel 4.35, so it sorts above Arch Linux ARM's 0.7.2-4.
+#  - 0070-software_isp-debayer_egl-Correct-weak-hot-pixels-in-.patch:
+#    weak hot pixels were red dots in every dark photo, in the same places.
+#  - pkgrel 4.36, so it sorts above Arch Linux ARM's 0.7.2-4.
 #
 # Maintainers of the original: David Runge, Carl Smedstad.
 
@@ -232,7 +234,7 @@ pkgname=(
   python-libcamera
 )
 pkgver=0.7.2
-pkgrel=4.35
+pkgrel=4.36
 pkgdesc="A complex camera support library for Linux, Android, and ChromeOS (Omamobile: gs201 CSIS)"
 arch=(aarch64)
 url="https://libcamera.org/"
@@ -335,6 +337,7 @@ source=(
   0067-ipa-simple-Default-to-30-fps.patch
   0068-ipa-simple-awb-Stay-near-the-colours-of-real-light.patch
   0069-software_isp-Fade-the-colour-of-noise-in-the-shadows.patch
+  0070-software_isp-debayer_egl-Correct-weak-hot-pixels-in-.patch
 )
 sha512sums=('a5656356617a01a7e8feb535380869d38b7c58139c7f99385af355629d3e1927bbd8847f7bec755c753c72f6b065df76de53c15f9af2e5901e83e7a144a2ddcd'
             '8b54cbdf6ed767ae8d52a14480a4653f4f3a1c2187c4ccf7ceb65eaa60c819cce514122591d6e0c2dfc39d7482739f8fdd4090dbaf63701445510eefc88fb19f'
@@ -407,7 +410,8 @@ sha512sums=('a5656356617a01a7e8feb535380869d38b7c58139c7f99385af355629d3e1927bbd
             '7150e570cee6578356719d4c351609892c51933cfd6ac4a9f1e5a6326168412f0d12f05793074635b69828520d31f5cc9e69d5bea223e722f809ec35f2d7b4ee'
         '670307af74bd7e63bede9222ecc41ed095763ccf787443091b1cdc6c1bff4c859b1454d8684de4eef69af0de10253460263b1ab2bda408276504c131d7666428'
             '24a1da0a66aa05ced1f823810693810a9b311c544e849ab66fcbaf6a4e6b7baa9dbdfd84fe0126b6153f26b273dcac81e933d51c44d3436170ebd53081076e81'
-            'bf8f96e7c40de3d3f404e97264d0775e9824c2e2fbb8eadba08d8daec683a4d2a80e9d4b1a78b0275a9bf24a2a87d73d7fad904fdb484aa4c304e0bd47fbb138')
+            'bf8f96e7c40de3d3f404e97264d0775e9824c2e2fbb8eadba08d8daec683a4d2a80e9d4b1a78b0275a9bf24a2a87d73d7fad904fdb484aa4c304e0bd47fbb138'
+            'd1fdadcffaf2381d34c5912225a803459bc81214c164399d7565f315a9883e8b7b4e1011f44f1c30da5c18890d7394332d8e7d15d2357c3c01497221f8cbdec9')
 b2sums=('1dbd3f78f8d9a2484331798b18b871d7585b5928988e91d586366049d85e3f126e7cfc58494400e69feeec99a77894252d582f0d8f183508e5d1b8220e70f3d5'
         '4a0e24feed22d32b83b0ec49c9a7616b77deb26cae82c17a38b54a81a0468e982852147bc2d5e3b611ba014ddbd7647acfe2e68591542420da73945ba1c0d6c2'
         'cba8b638543a16bf80c2ae7dc0737f3874476fd1ff694639b459184725848e193518778d0336eef3d55ba4329d9bc63981d0aa8d8d9b5507c9ade4f17f7f407d'
@@ -479,7 +483,8 @@ b2sums=('1dbd3f78f8d9a2484331798b18b871d7585b5928988e91d586366049d85e3f126e7cfc5
         '1b93e78412c58119984b02d6d87206357989e71bd7d61685ca7fcd89f891bafb46095b123a10f5141259a6b1e5d5c648a039772e06a8fc350809347445d1cf76'
         'c26d11b0557783578e7fba1f1ad0e8ccee566bca7908779311f20aace4aca7ecc1f2d592b805a154c4c66f54d1d8cfc1af1cc6816e99e625337ce97b08852215'
         'de937c4962dfd05def26cd433aa6970a99f67a7743ec292731dd72da8f0e2596adca669b6952bbb072fd9bb1098c23e53b97ea3b5f7c733f17290610681ed82a'
-        '6ce071966c3aafa09c7d8abb183ecdff15b84dfd02256b1c9bb1bacb4073e0aa1ac7a8e58cbfc4996c3350309dee3e56aa02133448836b351d728c13e29990a9')
+        '6ce071966c3aafa09c7d8abb183ecdff15b84dfd02256b1c9bb1bacb4073e0aa1ac7a8e58cbfc4996c3350309dee3e56aa02133448836b351d728c13e29990a9'
+        '02f1409bd9a8f7812082e3b9779d61f5289898caf2e27cc7d479e62fdfe1ecef67f0ffb7b20f827e26bc0b5557596d813cd32cbdb7acd344852c94e2c2f1684a')
 
 _pick() {
   local p="$1" f d; shift
@@ -564,6 +569,7 @@ prepare() {
   patch -Np1 < ../0067-ipa-simple-Default-to-30-fps.patch
   patch -Np1 < ../0068-ipa-simple-awb-Stay-near-the-colours-of-real-light.patch
   patch -Np1 < ../0069-software_isp-Fade-the-colour-of-noise-in-the-shadows.patch
+  patch -Np1 < ../0070-software_isp-debayer_egl-Correct-weak-hot-pixels-in-.patch
 
   # add version, so that utils/gen-version.sh may rely on it
   printf "%s\n" "$pkgver" > .tarball-version

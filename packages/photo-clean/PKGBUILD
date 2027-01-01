@@ -8,7 +8,7 @@
 # Mi 10T Pro takes its Snapdragon 865 about two seconds.
 pkgname=photo-clean
 pkgver=0.2.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Takes the grain out of dark photos, for the camera"
 arch=(aarch64)
 url="https://github.com/Imdabossou/OmamobileApollo"
@@ -18,7 +18,7 @@ checkdepends=(python)
 options=('!debug')
 source=(photo-clean.cpp photo-clean-raw.socket photo-clean-raw@.service
         sensors pmrid.param pmrid.bin LICENSE.pmrid)
-sha256sums=('8b590c96ce047c58f799ac5b2b3cf6b4f7ac67f4ce4443ab0e1dbe69e1ca82c7'
+sha256sums=('28116a1b4aef7764d99426426cceff596571f4d8af6a594afd1b8276b119a882'
             '9a15e563abea35c9bf39b90a64e3056f0e7d0c447d1d5b007aa433c0f6777ae2'
             '97479b891fc177f0cfc590a35f798297fb21d9d9689809935e873c4a960fb260'
             '53f547e9c06e335686a13c359b0e14f15ea00110e64f894dda6d2091692785f8'

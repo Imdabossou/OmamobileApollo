@@ -1,0 +1,152 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 20:00:00 +0000
+Subject: [PATCH] software_isp: debayer_egl: Correct weak hot pixels in the dark
+
+Two photos of a dark desk at the highest gain had about 200 red dots in the
+same places: hot pixels, too weak for the correction's threshold of 0.08 of
+full scale, but brightened as much as the rest of the picture.
+
+Correct one from three steps of the top 8 bits on, if it is as far above its
+brightest neighbour as that is above black, and the four pixels right beside
+it, of the other colours, have less than half its level. Light would reach
+those as well, so points of light stay. On raw frames of a dim room at the
+sensor's highest gain this finds over half of the hot pixels that stand out by
+25 of 1023 (none before), and changes about 20 other samples of 6.8 million.
+
+---
+ src/libcamera/shaders/dpc_packed.frag      | 32 +++++++++++++++++++++++-------
+ src/libcamera/software_isp/debayer_egl.cpp |  6 ++++--
+ src/libcamera/software_isp/debayer_egl.h   |  3 ++-
+ 3 files changed, 31 insertions(+), 10 deletions(-)
+
+diff --git a/src/libcamera/shaders/dpc_packed.frag b/src/libcamera/shaders/dpc_packed.frag
+index 97d3542..44f7bd6 100644
+--- a/src/libcamera/shaders/dpc_packed.frag
++++ b/src/libcamera/shaders/dpc_packed.frag
+@@ -39,6 +39,15 @@ precision highp float;
+  */
+ #define DPC_MIN_EXCESS	0.08
+ 
++/*
++ * In the dark the gain makes a weaker hot pixel just as visible. One is
++ * corrected from three steps of the top 8 bits on, if it is as far above its
++ * brightest neighbour as that is above black, and the four pixels right beside
++ * it, of the other colours, have less than half its level: light would have
++ * reached them too.
++ */
++#define DPC_DARK_EXCESS	0.0115
++
+ varying vec2 textureOut;
+ 
+ uniform sampler2D tex_y;
+@@ -46,6 +55,8 @@ uniform sampler2D tex_y;
+ uniform vec2 tex_bytes;
+ /* Pixels per row */
+ uniform float tex_width;
++/* The level of black, on the same scale */
++uniform float black;
+ 
+ float fetch_pixel(float px, float y)
+ {
+@@ -55,8 +66,8 @@ float fetch_pixel(float px, float y)
+ 				     (y + 0.5) / tex_bytes.y)).r;
+ }
+ 
+-/* Two pixels away, mirrored back in at the edges: the same colour. */
+-float step2(float v, float d, float size)
++/* A pixel d away, mirrored back in at the edges. Two away is the same colour. */
++float near(float v, float d, float size)
+ {
+ 	float n = v + d;
+ 	return (n < 0.0 || n > size - 1.0) ? v - d : n;
+@@ -76,10 +87,10 @@ void main(void)
+ 		return;
+ 	}
+ 
+-	float xl = step2(px, -2.0, tex_width);
+-	float xr = step2(px, 2.0, tex_width);
+-	float yu = step2(pos.y, -2.0, tex_bytes.y);
+-	float yd = step2(pos.y, 2.0, tex_bytes.y);
++	float xl = near(px, -2.0, tex_width);
++	float xr = near(px, 2.0, tex_width);
++	float yu = near(pos.y, -2.0, tex_bytes.y);
++	float yd = near(pos.y, 2.0, tex_bytes.y);
+ 
+ 	float n0 = fetch_pixel(xl, yu);
+ 	float n1 = fetch_pixel(px, yu);
+@@ -93,7 +104,14 @@ void main(void)
+ 	float hi = max(max(max(n0, n1), max(n2, n3)), max(max(n4, n5), max(n6, n7)));
+ 	float lo = min(min(min(n0, n1), min(n2, n3)), min(min(n4, n5), min(n6, n7)));
+ 
+-	if (c - hi > max(DPC_MIN_EXCESS, hi))
++	float beside = max(max(fetch_pixel(near(px, -1.0, tex_width), pos.y),
++			       fetch_pixel(near(px, 1.0, tex_width), pos.y)),
++			   max(fetch_pixel(px, near(pos.y, -1.0, tex_bytes.y)),
++			       fetch_pixel(px, near(pos.y, 1.0, tex_bytes.y))));
++
++	if (c - hi > max(DPC_MIN_EXCESS, hi) ||
++	    (c - hi > max(DPC_DARK_EXCESS, hi - black) &&
++	     beside - black < 0.5 * (c - black)))
+ 		c = hi;
+ 	else if (lo - c > max(DPC_MIN_EXCESS, 0.5 * lo))
+ 		c = lo;
+diff --git a/src/libcamera/software_isp/debayer_egl.cpp b/src/libcamera/software_isp/debayer_egl.cpp
+index 258a3a1..c08a0fb 100644
+--- a/src/libcamera/software_isp/debayer_egl.cpp
++++ b/src/libcamera/software_isp/debayer_egl.cpp
+@@ -671,6 +671,7 @@ int DebayerEGL::initDpcShaders()
+ 	dpcUniformTexture_ = glGetUniformLocation(dpcProgramId_, "tex_y");
+ 	dpcUniformBytes_ = glGetUniformLocation(dpcProgramId_, "tex_bytes");
+ 	dpcUniformWidth_ = glGetUniformLocation(dpcProgramId_, "tex_width");
++	dpcUniformBlack_ = glGetUniformLocation(dpcProgramId_, "black");
+ 	dpcUniformProjMatrix_ = glGetUniformLocation(dpcProgramId_, "proj_matrix");
+ 	dpcUniformStrideFactor_ = glGetUniformLocation(dpcProgramId_, "stride_factor");
+ 
+@@ -682,7 +683,7 @@ int DebayerEGL::initDpcShaders()
+ 	return 0;
+ }
+ 
+-int DebayerEGL::correctDefects(eGLImage &eglImageIn)
++int DebayerEGL::correctDefects(eGLImage &eglImageIn, float blackLevel)
+ {
+ 	static const GLfloat vcoordinates[4][2] = {
+ 		{ -1.0f, -1.0f },
+@@ -719,6 +720,7 @@ int DebayerEGL::correctDefects(eGLImage &eglImageIn)
+ 	glUniform1i(dpcUniformTexture_, eglImageIn.texture_unit_uniform_id_);
+ 	glUniform2f(dpcUniformBytes_, dpcImage_->width_, dpcImage_->height_);
+ 	glUniform1f(dpcUniformWidth_, width_);
++	glUniform1f(dpcUniformBlack_, blackLevel);
+ 	glUniformMatrix4fv(dpcUniformProjMatrix_, 1, GL_FALSE, identity);
+ 	glUniform1f(dpcUniformStrideFactor_, 1.0f);
+ 
+@@ -838,7 +840,7 @@ int DebayerEGL::debayerGPU(FrameBuffer *input, FrameBuffer *output, const Debaye
+ 		return -ENOMEM;
+ 
+ 	eGLImage *bayer = eglImageIn;
+-	if (dpcImage_ && !correctDefects(*eglImageIn))
++	if (dpcImage_ && !correctDefects(*eglImageIn, params.blackLevel[1]))
+ 		bayer = dpcImage_.get();
+ 
+ 	const bool post = postImage_ && (params.sharpen > 0.0f || params.denoise > 0.0f ||
+diff --git a/src/libcamera/software_isp/debayer_egl.h b/src/libcamera/software_isp/debayer_egl.h
+index 0af7449..4e3cdcb 100644
+--- a/src/libcamera/software_isp/debayer_egl.h
++++ b/src/libcamera/software_isp/debayer_egl.h
+@@ -117,7 +117,7 @@ private:
+ 
+ 	/* A pass before the debayer: defective pixel correction (packed raw) */
+ 	int initDpcShaders();
+-	int correctDefects(eGLImage &eglImageIn);
++	int correctDefects(eGLImage &eglImageIn, float blackLevel);
+ 	/* The packed format's shader define, or nullptr: no correction */
+ 	const char *dpcFormat_ = nullptr;
+ 	GLuint dpcProgramId_ = 0;
+@@ -127,6 +127,7 @@ private:
+ 	GLint dpcUniformTexture_;
+ 	GLint dpcUniformBytes_;
+ 	GLint dpcUniformWidth_;
++	GLint dpcUniformBlack_;
+ 	GLint dpcUniformProjMatrix_;
+ 	GLint dpcUniformStrideFactor_;
+ 

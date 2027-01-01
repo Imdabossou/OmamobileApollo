@@ -523,6 +523,20 @@ that gives the photo's numbers without the patch (black at 6.6, 3.4, 3.8 of 255)
 gives an even black with it; colours darker than about 25 of 255 pale at that
 gain.
 
+**Hot pixels (2027-01-01).** Two more photos of the dark desk still had red dots, and about
+200 of them sat in the same places in both (24 would by chance): pixels of the sensor that
+glow by themselves. The correction in libcamera's patch 0055 takes only those that stand
+out by 82 of 1023, but at the highest gain 15 show already. Patch 0070 also takes weak
+ones, if they stand alone: twice as high as all eight of their colour around them, and the
+four others right beside them less than half as high, which light would have reached. On
+raw frames of a dim room it finds over half of the strong ones, where the old rule found
+none, and changes about 20 other samples of 6.8 million. `photo-clean` 0.2.0-2 does the
+same in all 10 bits before its network, which took them for detail: of 400 added to a dark
+frame 314 were still plain to see without it, and none with it.
+
+On the phone (1280x960 preview, highest gain, averages of 6 frames), dots that stood out by
+10 of 255 went from 20 without any correction to 7, those by 40 from 5 to none.
+
 ### The 108 megapixel mode (2026-12-25)
 
 The stock full mode (12032x9024) streams: kernel patch 0040 adds it, offered

@@ -65,6 +65,10 @@ Seen on the phone and not fixed yet:
 - **The shell** crashed twice on an error from the sound server, once in a call.
   Fixed in the next release: it stayed up through five restarts of the sound
   server ([notes](device/apollo/NOTES.md#the-shells-crash-2026-12-31)).
+- **Red dots in dark photos.** Some are pixels of the sensor that glow by themselves:
+  a fix for those is being tried. The rest is grain, which "Clean up dark photos" in
+  the camera's settings takes out of a second copy
+  ([notes](device/apollo/NOTES.md#red-dots-in-the-dark-2026-12-28)).
 - **LibreOffice's start window** is cut off at the edge.
 
 ## What is next
@@ -186,7 +190,7 @@ In [`omamobile-device-apollo`](packages/omamobile-device-apollo); all *device*.
 
 | Program | For | What the patches do |
 | --- | --- | --- |
-| [`libcamera`](packages/libcamera) | device | This phone's four sensors, their colour, 27 and 108 MP |
+| [`libcamera`](packages/libcamera) | device | This phone's four sensors, their colour, 27 and 108 MP; in the dark, less red grain and no glowing (hot) pixels |
 | | general | Exposure that knows the lens's dark corners, focus in dim light and again on a new scene, the focus motor off when idle, clean picture edges, no colour cast at the start, 30 fps |
 | [`omacam`](packages/omacam) (Camera) | device | Macro, 108 MP, the lamp, less grain in the dark, 60 fps and 4K video, video by the phone's own encoder, QR codes and a scanner, a clean copy of dark photos where a service does that |
 | | general | Shorter exposures against hand shake, a sharper preview, focus on what the zoom shows, no photo out of turn |

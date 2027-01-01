@@ -126,19 +126,63 @@ struct Planes {
 	}
 };
 
-// PMRID's own sensor and its grain at the sensitivity (ISO 1600) it works at.
-static constexpr float ISO = 1600;
-static constexpr float PK = .0005995267f * ISO + .00868861f;
-static constexpr float PV = 7.11772e-7f * ISO * ISO + 6.514934e-4f * ISO + .11492713f;
-static constexpr float PWHITE = 959, PSCALE = 256;
-static constexpr int STEP = 32;
-
 static int mirrored(int i, int n)
 {
 	if (i < 0)
 		i = -i;
 	return i < n ? i : 2 * (n - 1) - i;
 }
+
+// Stuck pixels stand alone: far above all eight of their color around them, and
+// above the four others right beside them, which light would have reached too.
+// They become the average of the eight. Returns how many there were.
+static int unstick(Planes &p, Noise n, const uint32_t from[4])
+{
+	static constexpr float SPREADS = 4;
+	int which[4]; // plane of each place in a block
+	for (int c = 0; c < 4; c++)
+		which[from[c]] = c;
+	const Planes was = p;
+	int found = 0;
+	#pragma omp parallel for num_threads(THREADS) reduction(+ : found)
+	for (int j = 0; j < p.h; j++)
+		for (int i = 0; i < p.w; i++)
+			for (int at = 0; at < 4; at++) {
+				const auto &same = was.c[which[at]];
+				const float x = same[size_t(j) * p.w + i];
+				if (x < SPREADS * std::sqrt(n.v))
+					continue;
+				float high = -1e9f, sum = 0;
+				for (int dj = -1; dj <= 1; dj++)
+					for (int di = -1; di <= 1; di++)
+						if (dj || di) {
+							const float v = same[size_t(mirrored(j + dj, p.h)) * p.w +
+									     mirrored(i + di, p.w)];
+							high = std::max(high, v), sum += v;
+						}
+				const float level = std::max(high, 0.f);
+				if (x - high <= std::max(SPREADS * std::sqrt(n.k * level + n.v), level))
+					continue;
+				// Beside it: in its own block, and in the next one on its side.
+				const auto &across = was.c[which[at ^ 1]], &along = was.c[which[at ^ 2]];
+				const int ni = std::clamp(i + (at & 1 ? 1 : -1), 0, p.w - 1);
+				const int nj = std::clamp(j + (at & 2 ? 1 : -1), 0, p.h - 1);
+				const float beside = std::max({ across[size_t(j) * p.w + i], across[size_t(j) * p.w + ni],
+								along[size_t(j) * p.w + i], along[size_t(nj) * p.w + i] });
+				if (beside >= x / 2)
+					continue;
+				p.c[which[at]][size_t(j) * p.w + i] = sum / 8;
+				found++;
+			}
+	return found;
+}
+
+// PMRID's own sensor and its grain at the sensitivity (ISO 1600) it works at.
+static constexpr float ISO = 1600;
+static constexpr float PK = .0005995267f * ISO + .00868861f;
+static constexpr float PV = 7.11772e-7f * ISO * ISO + 6.514934e-4f * ISO + .11492713f;
+static constexpr float PWHITE = 959, PSCALE = 256;
+static constexpr int STEP = 32;
 
 // Twice, the second time on the photo turned by half a turn: the average of the
 // two answers has fewer of the network's own mistakes.
@@ -434,6 +478,8 @@ int main(int argc, char **argv)
 		for (size_t i = 0; i < in.c[c].size(); i++)
 			in.c[c][i] = photo[i * 4 + from[c]] - h.black;
 
+	const int stuck = unstick(in, noise, from);
+
 	Dark dark(in, noise);
 	std::thread other;
 	if (second && levels && dark.choose(levels))
@@ -459,8 +505,8 @@ int main(int argc, char **argv)
 	const uint32_t answer[2] = { MAGIC, 0 };
 	if (!put(reply, answer, sizeof(answer)) || !put(reply, photo.data(), photo.size() * 2))
 		return 1;
-	fprintf(stderr, "photo-clean: %ux%u at gain %.1f in %d ms, %d of them the first network; ", h.width,
-		h.height, h.gain, ms(start), first);
+	fprintf(stderr, "photo-clean: %ux%u at gain %.1f in %d ms, %d of them the first network; %d stuck pixels; ",
+		h.width, h.height, h.gain, ms(start), first, stuck);
 	if (dark.ok)
 		fprintf(stderr, "very dark, strength %u up to level %.0f\n", dark.level.strength, dark.top);
 	else if (dark.level.strength)

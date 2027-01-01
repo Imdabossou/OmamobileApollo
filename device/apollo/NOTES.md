@@ -1395,8 +1395,8 @@ slight tint at some strengths; giving each color its own average back removes it
 driver loads at boot and the NPU stays off until the first photo. If the phone stops while
 the NPU is busy, a mark stays behind and the next boot leaves the NPU alone.
 
-- The same network on the GPU (`packages/photo-clean`: ncnn on Mesa's Vulkan driver, all
-  open) gives the same picture, 46 dB from full precision, in 34 s. One 256x256 piece in
+- The same network on the GPU (`packages/photo-clean` 0.1.0, since replaced: ncnn on
+  Mesa's Vulkan driver, all open) gives the same picture, 46 dB from full precision, in 34 s. One 256x256 piece in
   one go is too long for the kernel: msm takes half a second without progress for a hang
   and resets the GPU. So each layer is sent by itself, 0.1 s at most. ncnn's default method
   (Winograd in blocks of 6) took 67 s, blocks of 2 take 34 s, and a plain convolution
@@ -1412,7 +1412,10 @@ is closed and wants several raw frames.
 
 How: Android's own compiler does the translation, in a small folder with Android's C
 library and loader and nothing else of Android (16 MB). The libraries are Qualcomm's and
-closed, so they are not in this repository. A small library of ours loaded before them
+closed, so they are not in this repository. They need not be: all 11 files are on the
+phone's own Android partitions, as the fingerprint reader's are, and a script that reads
+them from there, read-only and only in versions that were tried, gave the same answers bit
+for bit (1 January 2027). A small library of ours loaded before them
 turns `/dev/ion` into `/dev/dma_heap/system`. The calls (`hexagon_hta_nn_*` in
 `libhta_hexagon_runtime.so`) have the shape of Qualcomm's published nnlib. Found on the way:
 
@@ -1461,6 +1464,74 @@ goes off again, also when the power switch doesn't answer. Found on the way:
 compiler from a network to NPU code as well as the calls that load and run it, and needs
 only Android's C library, its log and `libcdsprpc.so` (two mapping calls). Its one user is
 `libhta.so`, which Qualcomm's SNPE uses for its "AIP" runtime.
+
+## Less grain from the raw picture (2027-01-01)
+
+FFDNet, above, cleans the finished photo, whose grain the camera's processing has already
+smeared, and wipes fine texture away with it. The raw picture is the better place: there
+the grain follows a simple law, and can be measured. Two frames of the same still scene,
+one taken from the other, give it. For the main camera's mode with the large pixels
+(3008x2256, 10 bits), a value x above black has a variance of
+
+    0.01835 g x + 0.75 + 0.00432 g^2        at analog gain g
+
+(the first part from the pairs, the rest from frames with the lens covered).
+
+**PMRID** (Megvii, 2020, Apache-2.0) is a network for raw pictures, made small enough for a
+phone's processor. It was taught the grain of one sensor; multiplying our picture by a
+factor and adding a shift gives ours the same grain. It needs 57 times fewer sums a pixel
+than FFDNet: 0.7 s for a whole picture on the four fast cores, in 16-bit numbers.
+Cleaning the picture a second time, turned upside down, and taking the average adds 1.2
+to 1.6 dB, so `packages/photo-clean` does that: 1.4 s in all.
+
+**YOND** (MIT, its small network of 11 million weights) is for even grain of any strength,
+and the raw grain can be made even by a square root. It is too slow for the processor here
+but not for the NPU: 48 pieces, both ways round, take 2.1 s, and 0.2 s to get ready. Making it run there in 8 bits took a few changes:
+
+- The NPU halves a picture with the padding at the other end, so picture and weights go in
+  mirrored.
+- Two sets of values with different scales must not be joined in 8 bits: each gets a 1x1
+  convolution of its own, and the two are added (4.5 dB).
+- Its answer has a slow drift that grain can't have; a wide average of it is taken off.
+- The network's strength is fixed when it is compiled. Two are enough (21 and 32 of 255):
+  the strongest whose range still covers the picture's bright parts. Where the picture is
+  brighter than that, near lamps, the other network's result stays.
+
+The two make different mistakes, so for very dark pictures the answer is two thirds YOND
+and one third PMRID. Measured on pictures of known truth (18 averaged frames of a dim
+room, darkened, with exact grain added), in dB, higher is better, run on the phone's NPU:
+
+| Gain 32, light | Untouched | PMRID both ways | With the NPU |
+|---|---|---|---|
+| dim | 47.0 | 58.7 | not used |
+| 1/2 of it | 43.0 | 57.2 | not used |
+| 1/4 | 38.5 | 54.9 | 55.3 |
+| 1/12 | 30.4 | 49.0 | 51.0 |
+| 1/40 | 20.6 | 40.3 | 44.1 |
+
+These include a last step against the faint blotches of color that both networks leave in
+the darkest parts: where the color, against the green beside it, varies less around a
+place than what is left of the grain would, it becomes the average there.
+
+On the phone, start to end, a full picture takes 1.4 s without the NPU and 2.9 s with it.
+Beside the running camera the first is 2.5 s, and the copy is saved 4 s after the photo.
+The dark scenes are computed ones. Photos of one real dark scene at gain 32 came out
+without the grain, with the weave of the cloth kept; more of them are still to be judged,
+and no real photo was dark enough for the NPU's part yet.
+
+In the camera (patch 0014) a still at a gain of 8 or more then comes from the large
+pixels' mode with its raw picture beside it, and the clean picture gets the same finish as
+a merged burst. The GPU shows the raw picture's left 3000 columns and top 2250 rows,
+shrunk to 2992x2244, so the clean copy is cut there. Sensors without a measurement go the
+old way, if there is a cleaner for that.
+
+The automatic white balance, and the normal photo, see only the upper 8 of the sensor's
+10 bits, so 1.5 steps are missing on average. In the dark that is a good part of blue, and
+the balance makes up for it; the clean picture has all the bits and came out bluish. Its
+gains are lowered so that the brightest tenth keeps the colors of the normal photo.
+
+Still open: of the ultrawide and macro cameras only the grain
+in the dark is measured yet, not how it grows with light.
 
 ## A call to a sleeping phone (2026-12-28)
 

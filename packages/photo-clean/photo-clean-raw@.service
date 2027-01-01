@@ -1,5 +1,5 @@
 [Unit]
-Description=Takes the grain out of one photo
+Description=Cleans one raw photo
 CollectMode=inactive-or-failed
 
 [Service]
@@ -7,21 +7,19 @@ ExecStart=/usr/lib/photo-clean/photo-clean
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
-RuntimeMaxSec=90
-MemoryMax=1G
-Nice=5
+# The second cleaner's socket, if there is one, is the same group's.
 DynamicUser=yes
-# It reads strangers' pixels and needs the GPU, nothing else.
+SupplementaryGroups=video
+RuntimeMaxSec=60
+MemoryMax=1500M
+Nice=5
 DevicePolicy=closed
-DeviceAllow=char-drm rw
+PrivateDevices=yes
 CapabilityBoundingSet=
 NoNewPrivileges=yes
 PrivateNetwork=yes
-PrivateTmp=yes
-ProtectHome=yes
 ProtectSystem=strict
-ProtectClock=yes
-ProtectHostname=yes
+ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
@@ -31,5 +29,6 @@ RestrictAddressFamilies=AF_UNIX
 RestrictNamespaces=yes
 RestrictRealtime=yes
 LockPersonality=yes
-SystemCallFilter=@system-service
+MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
+SystemCallFilter=@system-service

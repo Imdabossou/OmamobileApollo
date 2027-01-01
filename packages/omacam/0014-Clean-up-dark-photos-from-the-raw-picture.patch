@@ -1,0 +1,1017 @@
+From: Imdabossou <14366649+Imdabossou@users.noreply.github.com>
+Subject: [PATCH] Clean up dark photos from the raw picture
+
+A cleaner that gets the sensor's raw picture does better than one that gets the
+finished photo: the grain of a sensor is known from measurements, and no
+processing has smeared it yet. Where one listens on /run/photo-clean-raw.sock,
+and the lens's sensor is in its list, "Clean up dark photos" now works that way.
+
+A single still at a gain of 8 or more then comes from the preview's mode, whose
+larger pixels collect more light, with its raw picture beside it. The photo is
+saved as always; the raw picture goes to the cleaner, and what comes back gets
+the same finish as a merged burst and the same cut as the photo, and is saved as
+IMG_..._clean.jpg. Other photos go the way they went.
+
+The automatic white balance has seen only the upper 8 of the sensor's 10 bits,
+which in the dark makes up for blue and red that the clean picture still has, so
+its gains are lowered to give the bright parts the colors they have in the photo.
+
+diff --git a/crates/omacam-core/src/backend.rs b/crates/omacam-core/src/backend.rs
+index 87eb543..162105b 100644
+--- a/crates/omacam-core/src/backend.rs
++++ b/crates/omacam-core/src/backend.rs
+@@ -281,6 +281,9 @@ pub struct StreamRequest {
+     /// it at the processed frame's size ([`Frame::raw`]): a Night or HDR
+     /// burst merges the raw frames.
+     pub raw: bool,
++    /// A raw frame some rows taller than the processed one will do: the
++    /// caller cuts it to what the processed one shows.
++    pub taller: bool,
+     /// Capture raw frames of this size beside the processed ones, from the
+     /// sensor's full mode ([`RawFrame::blocks`]). They are large: only
+     /// frames after the first [`Command::SetControls`] bring theirs.
+diff --git a/crates/omacam-core/src/capture.rs b/crates/omacam-core/src/capture.rs
+index 6035b06..8e4fa35 100644
+--- a/crates/omacam-core/src/capture.rs
++++ b/crates/omacam-core/src/capture.rs
+@@ -36,6 +36,10 @@
+ //! costs the photo: if the camera doesn't take the exposure, or the settled
+ //! one is short enough already, the settled frame's exposure is kept.
+ //!
++//! Clean mode is a single still that settles the same way in the preview's
++//! mode, and brings its raw picture along: a cleaner takes the grain out of
++//! that.
++//!
+ //! Full mode (a lens with `full` in the table) is one frame of every pixel
+ //! on its own, raw. The software ISP can't read that mode's pattern, so its
+ //! exposure loop and white balance mean nothing there: the preview's values
+@@ -185,6 +189,8 @@ pub enum Mode {
+     Short(ShortSpec),
+     /// Every pixel of the sensor, raw.
+     FullRes(FullSpec),
++    /// A frame from the preview's mode with its raw picture, for a cleaner.
++    Clean,
+     /// Several frames from the still mode at one locked exposure.
+     Burst(BurstSpec),
+ }
+@@ -280,6 +286,8 @@ pub struct CaptureController {
+     short: Option<ShortSpec>,
+     /// The full mode this capture uses.
+     full: Option<FullSpec>,
++    /// This capture is for a cleaner.
++    clean: bool,
+     /// The light its frame needs, from the preview.
+     full_light: Option<f64>,
+     /// An exposure was locked: the preview must unlock it.
+@@ -324,6 +332,7 @@ impl CaptureController {
+             burst: None,
+             short: None,
+             full: None,
++            clean: false,
+             full_light: None,
+             held: false,
+         }
+@@ -354,6 +363,11 @@ impl CaptureController {
+         self.last_still.as_ref()
+     }
+ 
++    /// Whether the current (or last) capture is for a cleaner.
++    pub fn clean(&self) -> bool {
++        self.clean
++    }
++
+     /// The burst the current (or last) capture takes, if it is one.
+     pub fn burst(&self) -> Option<BurstSpec> {
+         self.burst
+@@ -400,6 +414,7 @@ impl CaptureController {
+             Mode::FullRes(spec) => Some(spec),
+             _ => None,
+         };
++        self.clean = mode == Mode::Clean;
+         self.full_light = None;
+         self.held = false;
+         match mode {
+@@ -407,7 +422,7 @@ impl CaptureController {
+                 self.state = State::QuickWait;
+                 Step::Nothing
+             }
+-            Mode::Full | Mode::Short(_) | Mode::FullRes(_) | Mode::Burst(_) => {
++            Mode::Full | Mode::Short(_) | Mode::FullRes(_) | Mode::Burst(_) | Mode::Clean => {
+                 let scanning = last.and_then(|m| m.af_state) == Some(AfState::Scanning);
+                 if autofocus && scanning {
+                     self.state = State::WaitFocus {
+diff --git a/crates/omacam-core/src/controller.rs b/crates/omacam-core/src/controller.rs
+index d91c1db..8ede346 100644
+--- a/crates/omacam-core/src/controller.rs
++++ b/crates/omacam-core/src/controller.rs
+@@ -29,6 +29,9 @@ pub const FRONT_PRESETS: [f64; 2] = [1.0, 2.0];
+ /// preview's mode ([`Options::dark_binned`]).
+ pub const DARK_GAIN: f32 = 32.0;
+ 
++/// The same for a sensor whose grain a cleaner knows ([`Options::clean`]).
++pub const CLEAN_GAIN: f32 = 8.0;
++
+ fn aspect(s: crate::backend::Size) -> f64 {
+     s.width as f64 / s.height.max(1) as f64
+ }
+@@ -60,6 +63,9 @@ pub struct Options {
+     pub dark_binned: bool,
+     /// Single stills use the sensor's full mode, if the lens has one.
+     pub full_res: bool,
++    /// The sensors whose single stills, in less light than [`CLEAN_GAIN`]
++    /// makes up for, come from the preview's mode with the raw picture.
++    pub clean: Vec<String>,
+ }
+ 
+ impl Default for Options {
+@@ -77,6 +83,7 @@ impl Default for Options {
+             fast_shutter: true,
+             dark_binned: true,
+             full_res: false,
++            clean: Vec::new(),
+         }
+     }
+ }
+@@ -621,6 +628,7 @@ impl Controller {
+                         buffers: self.opts.preview_buffers,
+                         fallbacks: Vec::new(),
+                         raw: false,
++                        taller: false,
+                         full: None,
+                     },
+                     Purpose::Still if self.capture.full().is_some() => StreamRequest {
+@@ -631,8 +639,18 @@ impl Controller {
+                         buffers: self.opts.still_buffers,
+                         fallbacks: Vec::new(),
+                         raw: true,
++                        taller: false,
+                         full: lens.full.map(|(size, _)| size),
+                     },
++                    Purpose::Still if self.capture.clean() => StreamRequest {
++                        purpose: Purpose::Still,
++                        size: lens.preview,
++                        buffers: self.opts.still_buffers,
++                        fallbacks: Vec::new(),
++                        raw: true,
++                        taller: true,
++                        full: None,
++                    },
+                     Purpose::Still => {
+                         let size = lens.still.or(lens.preview);
+                         StreamRequest {
+@@ -647,6 +665,7 @@ impl Controller {
+                                 .collect(),
+                             // A burst merges the raw frames.
+                             raw: self.opts.raw_merge && self.capture.burst().is_some(),
++                            taller: false,
+                             full: None,
+                         }
+                     }
+@@ -750,6 +769,11 @@ impl Controller {
+         self.opts.dark_binned = on;
+     }
+ 
++    /// Change whose stills in the dark bring their raw picture (a setting).
++    pub fn set_clean(&mut self, sensors: Vec<String>) {
++        self.opts.clean = sensors;
++    }
++
+     /// Change whether stills use the sensor's full mode (a setting).
+     pub fn set_full_res(&mut self, on: bool) {
+         self.opts.full_res = on;
+@@ -1192,8 +1216,12 @@ impl Controller {
+             .as_ref()
+             .and_then(|(_, m)| Some(m.analog_gain? * m.digital_gain.unwrap_or(1.0).max(1.0)));
+         let dark = self.opts.dark_binned && same_view && gain.is_some_and(|g| g >= DARK_GAIN);
++        let clean = (same_view || same_mode)
++            && gain.is_some_and(|g| g >= CLEAN_GAIN)
++            && self.opts.clean.contains(&l.sensor);
+         let mode = match (l.full, l.short_still) {
+             (Some((_, full)), _) if single && self.opts.full_res => capture::Mode::FullRes(full),
++            _ if single && clean => capture::Mode::Clean,
+             _ if same_mode || (single && dark) => capture::Mode::Quick,
+             (_, Some(short)) if single && self.opts.fast_shutter => capture::Mode::Short(short),
+             _ => self.opts.capture_mode,
+@@ -1377,7 +1405,12 @@ impl Controller {
+         }
+         let lens = self.table.get(lens_idx).clone();
+         let zoom = self.side().map(|s| s.planner.zoom()).unwrap_or(1.0);
+-        let transform = self.transform_for(&lens.id, purpose).unwrap_or_default();
++        // A cleaner's still shows what the preview's mode shows.
++        let shows = match purpose {
++            Purpose::Still if self.capture.clean() => Purpose::Preview,
++            other => other,
++        };
++        let transform = self.transform_for(&lens.id, shows).unwrap_or_default();
+         Output::Picture(Box::new(Picture {
+             transform,
+             crop: (zoom / lens.zoom).max(1.0),
+@@ -1810,6 +1843,44 @@ mirror = true
+         assert!(restarts("[1920, 1080]", 32.0, 4.0, true), "another view");
+     }
+ 
++    #[test]
++    fn a_still_for_a_cleaner_brings_the_raw_picture() {
++        let now = Instant::now();
++        let spec = TableSpec::parse(
++            "[[lens]]\nrole = \"main\"\nid = \"main\"\nzoom = 1.0\npreview = [2016, 1518]\nstill = [4080, 3072]\n",
++        )
++        .unwrap();
++        let still = |gain: f32, sensor: &str, mode: capture::Mode| {
++            let opts = Options {
++                capture_mode: mode,
++                clean: vec![sensor.into()],
++                ..Options::default()
++            };
++            let mut c = Controller::new(&spec, &cameras(), opts);
++            let g = open(&mut c, now);
++            let mut f = frame(g, "main", 33_000);
++            if let Event::Frame(f) = &mut f {
++                f.meta.analog_gain = Some(gain);
++            }
++            c.on_event(f, now);
++            let mut out = c.shutter(now);
++            out.extend(c.on_event(Event::Stopped { generation: g }, now));
++            commands(&out).into_iter().find_map(|c| match c {
++                Command::Start { stream, .. } => Some((stream.size.unwrap().width, stream.raw)),
++                _ => None,
++            })
++        };
++        let full = capture::Mode::Full;
++        assert_eq!(still(8.0, "sensor", full), Some((2016, true)));
++        assert_eq!(still(64.0, "sensor", full), Some((2016, true)));
++        assert_eq!(still(7.0, "sensor", full), Some((4080, false)), "light");
++        assert_eq!(still(8.0, "other", full), Some((4080, false)));
++        // It took the next preview frame, so what starts is the preview again.
++        assert_eq!(still(64.0, "other", full), Some((2016, false)));
++        let night = capture::Mode::Burst(capture::BurstSpec::NIGHT);
++        assert_eq!(still(8.0, "sensor", night), Some((4080, true)));
++    }
++
+     #[test]
+     fn the_half_button_shows_the_whole_ultrawide() {
+         let now = Instant::now();
+diff --git a/crates/omacam-core/src/lens.rs b/crates/omacam-core/src/lens.rs
+index cb0ecf2..ce7f1c6 100644
+--- a/crates/omacam-core/src/lens.rs
++++ b/crates/omacam-core/src/lens.rs
+@@ -45,6 +45,8 @@ impl Role {
+ pub struct Lens {
+     pub role: Role,
+     pub name: String,
++    /// The sensor's model.
++    pub sensor: String,
+     pub id: String,
+     /// Field of view relative to the main camera (the front camera's ladder
+     /// is its own, so its zoom is 1.0).
+@@ -366,6 +368,7 @@ impl TableSpec {
+                 lenses.push(Lens {
+                     role: e.role,
+                     name: e.name.clone().unwrap_or_else(|| cam.model.clone()),
++                    sensor: cam.model.clone(),
+                     id: cam.id.clone(),
+                     zoom: e.zoom,
+                     f_number: e.f_number,
+@@ -425,6 +428,7 @@ impl TableSpec {
+             lenses.push(Lens {
+                 role,
+                 name: cam.model.clone(),
++                sensor: cam.model.clone(),
+                 id: cam.id.clone(),
+                 zoom: 1.0,
+                 f_number: None,
+diff --git a/crates/omacam-libcamera/src/lib.rs b/crates/omacam-libcamera/src/lib.rs
+index 0414ba5..b9619e0 100644
+--- a/crates/omacam-libcamera/src/lib.rs
++++ b/crates/omacam-libcamera/src/lib.rs
+@@ -559,7 +559,7 @@ impl Worker {
+                 break (cfgs, status, None);
+             }
+             let layout = (!status.is_invalid())
+-                .then(|| raw_layout(&cfgs, req.full))
++                .then(|| raw_layout(&cfgs, req.full, req.taller))
+                 .flatten();
+             if layout.is_none() {
+                 tracing::warn!(
+@@ -1088,10 +1088,13 @@ fn raw_sizes(cam: &libcamera::camera::Camera<'_>) -> Vec<Size> {
+ /// raw merge reads.
+ /// How much wider than the processed frame a raw frame may be.
+ const RAW_EXTRA_COLUMNS: u32 = 16;
++/// How much taller, where the caller can use that.
++const RAW_EXTRA_ROWS: u32 = 16;
+ 
+ fn raw_layout(
+     cfgs: &libcamera::camera::CameraConfiguration,
+     full: Option<Size>,
++    taller: bool,
+ ) -> Option<(Size, u32, (u8, u8))> {
+     let (processed, raw) = (cfgs.get(0)?, cfgs.get(1)?);
+     let fmt = raw.get_pixel_format();
+@@ -1105,7 +1108,9 @@ fn raw_layout(
+     let fits = match full {
+         Some(f) => (rs.width, rs.height) == (f.width, f.height),
+         None => {
+-            ps.height == rs.height && (ps.width..=ps.width + RAW_EXTRA_COLUMNS).contains(&rs.width)
++            let rows = if taller { RAW_EXTRA_ROWS } else { 0 };
++            (ps.height..=ps.height + rows).contains(&rs.height)
++                && (ps.width..=ps.width + RAW_EXTRA_COLUMNS).contains(&rs.width)
+         }
+     };
+     fits.then(|| (Size::new(rs.width, rs.height), raw.get_stride(), first_red))
+diff --git a/crates/omacam-merge/src/lib.rs b/crates/omacam-merge/src/lib.rs
+index 3e28055..e128113 100644
+--- a/crates/omacam-merge/src/lib.rs
++++ b/crates/omacam-merge/src/lib.rs
+@@ -172,6 +172,20 @@ pub fn merge_burst(frames: &[RgbImage], params: &MergeParams) -> Result<MergeOut
+     })
+ }
+ 
++/// Finish one raw picture as the ISP would: `samples` are `w` x `h` quads, as
++/// in [`RawQuads`], in 10-bit units with the black level in them.
++pub fn finish_raw(samples: &[f32], w: usize, h: usize, finish: &RawFinish) -> RgbImage {
++    assert_eq!(samples.len(), w * h * 4);
++    let rgb = raw::finish(samples, w, h, &finish.isp, finish.first_red, finish.gain);
++    let mut image = RgbImage::new(2 * w, 2 * h);
++    image
++        .data
++        .par_iter_mut()
++        .zip(rgb.par_iter())
++        .for_each(|(o, v)| *o = v.round().clamp(0.0, 255.0) as u8);
++    image
++}
++
+ /// Merge a raw burst and finish it as the ISP would.
+ pub fn merge_raw_burst(
+     frames: &[RawQuads],
+diff --git a/crates/omacam/src/app.rs b/crates/omacam/src/app.rs
+index 59286eb..b718465 100644
+--- a/crates/omacam/src/app.rs
++++ b/crates/omacam/src/app.rs
+@@ -1391,6 +1391,7 @@ impl App {
+                     tap_to_focus: self.settings.borrow().tap_to_focus,
+                     fast_shutter: self.settings.borrow().fast_shutter,
+                     dark_binned: self.settings.borrow().dark_binned,
++                    clean: raw_cleaning(&self.settings.borrow()),
+                     full_res: self.settings.borrow().full_res,
+                     low_light: self.settings.borrow().low_light,
+                     video_fps: self.settings.borrow().video_fps,
+@@ -1695,16 +1696,16 @@ impl App {
+         }
+         let tx = self.tx.clone();
+         std::thread::spawn(move || {
+-            let result = encode_and_write(&p, &dir, &stamp, opts).map_err(|e| format!("{e:#}"));
+-            drop(p);
++            let result = encode_and_write(p, &dir, &stamp, opts).map_err(|e| format!("{e:#}"));
+             let (result, job) = match result {
+                 Ok((path, thumb, job)) => (Ok((path, thumb)), job),
+                 Err(e) => (Err(e), None),
+             };
+             let _ = tx.send_blocking(Msg::Saved(result));
+             if let Some(job) = job {
+-                let result = crate::clean::run(&job).map_err(|e| format!("{e:#}"));
+-                let _ = tx.send_blocking(Msg::Cleaned(job.original, result));
++                let original = job.original.clone();
++                let result = crate::clean::run(job).map_err(|e| format!("{e:#}"));
++                let _ = tx.send_blocking(Msg::Cleaned(original, result));
+             }
+             let _ = tx.send_blocking(Msg::SaveDone);
+         });
+@@ -3168,6 +3169,7 @@ impl App {
+             a.with_controller(|c| c.set_tap_to_focus(s.tap_to_focus));
+             a.with_controller(|c| c.set_fast_shutter(s.fast_shutter));
+             a.with_controller(|c| c.set_dark_binned(s.dark_binned));
++            a.with_controller(|c| c.set_clean(raw_cleaning(s)));
+             let now = Instant::now();
+             let out = a.with_controller(|c| {
+                 let mut out = c.set_low_light(s.low_light, now);
+@@ -3342,22 +3344,36 @@ struct PhotoOptions {
+     exif: exif::Info,
+ }
+ 
+-fn encode_and_write(
+-    p: &Picture,
+-    dir: &std::path::Path,
+-    stamp: &str,
+-    opts: PhotoOptions,
+-) -> anyhow::Result<(PathBuf, photo::Bgrx, Option<crate::clean::Job>)> {
+-    let started = Instant::now();
++/// The sensors whose photos in the dark come with their raw picture, for the
++/// cleaner.
++fn raw_cleaning(s: &Settings) -> Vec<String> {
++    if s.clean_dark {
++        crate::clean::sensors()
++    } else {
++        Vec::new()
++    }
++}
++
++/// How a photo is cut from its picture.
++#[derive(Clone, Copy)]
++struct Shape {
++    turn: u32,
++    aspect: Option<f64>,
++    portrait_aspect: Option<f64>,
++    medium: bool,
++    mirror: bool,
++}
++
++fn photo_of(p: &Picture, shape: Shape) -> anyhow::Result<photo::Bgrx> {
+     let full = p.frame.raw.as_ref().filter(|r| r.blocks);
+     let size = full.map_or(p.frame.size, |r| r.size);
+     // The view's window of the frame (zoom, its center, the photo's
+     // shape, upright as the phone is held in portrait), then turned as
+     // the phone was held.
+-    let window = omacam_core::framing::frame_window(&p.transform, size, opts.portrait_aspect);
++    let window = omacam_core::framing::frame_window(&p.transform, size, shape.portrait_aspect);
+     let rect = photo::window_rect(size.width, size.height, window);
+     let img = match (full, p.frame.data.bytes()) {
+-        (Some(r), _) => photo::develop_full(p, r, rect, opts.turn)?,
++        (Some(r), _) => photo::develop_full(p, r, rect, shape.turn)?,
+         (None, Some(data)) => {
+             let raw = photo::Raw {
+                 data,
+@@ -3366,15 +3382,32 @@ fn encode_and_write(
+                 stride: p.frame.stride,
+                 layout: p.frame.layout,
+             };
+-            photo::crop_window_and_rotate(&raw, rect, opts.turn)?
++            photo::crop_window_and_rotate(&raw, rect, shape.turn)?
+         }
+         (None, None) => anyhow::bail!("the still frame wasn't copied to memory"),
+     };
+-    let mut img = photo::crop_to_aspect(img, opts.aspect);
+-    if opts.mirror {
++    let mut img = photo::crop_to_aspect(img, shape.aspect);
++    if shape.mirror {
+         photo::mirror(&mut img);
+     }
+-    let img = if opts.medium { photo::half(&img) } else { img };
++    Ok(if shape.medium { photo::half(&img) } else { img })
++}
++
++fn encode_and_write(
++    p: Picture,
++    dir: &std::path::Path,
++    stamp: &str,
++    opts: PhotoOptions,
++) -> anyhow::Result<(PathBuf, photo::Bgrx, Option<crate::clean::Job>)> {
++    let started = Instant::now();
++    let shape = Shape {
++        turn: opts.turn,
++        aspect: opts.aspect,
++        portrait_aspect: opts.portrait_aspect,
++        medium: opts.medium,
++        mirror: opts.mirror,
++    };
++    let img = photo_of(&p, shape)?;
+     let jpeg = photo::encode_jpeg(&img, opts.quality)?;
+     let m = &p.frame.meta;
+     let gain = m.analog_gain.unwrap_or(1.0) as f64 * m.digital_gain.unwrap_or(1.0) as f64;
+@@ -3414,10 +3447,18 @@ fn encode_and_write(
+         "photo encoded"
+     );
+     let thumb = photo::thumbnail(&img);
+-    let job = opts
+-        .clean
+-        .then(|| crate::clean::job(img, gain, &path, &info, opts.quality))
+-        .flatten();
++    let raw = p.frame.raw.as_ref().is_some_and(|r| !r.blocks);
++    let job = match opts.clean {
++        true if raw => {
++            let render = Box::new(move |p: &Picture| photo_of(p, shape));
++            let job = crate::clean::raw_job(p, render, &path, &info, opts.quality);
++            Some(job)
++        }
++        true if crate::clean::takes_photos() => {
++            crate::clean::job(img, gain, &path, &info, opts.quality)
++        }
++        _ => None,
++    };
+     Ok((path, thumb, job))
+ }
+ 
+diff --git a/crates/omacam/src/clean.rs b/crates/omacam/src/clean.rs
+index 549a01d..787cd25 100644
+--- a/crates/omacam/src/clean.rs
++++ b/crates/omacam/src/clean.rs
+@@ -5,6 +5,13 @@
+ //!
+ //! The request is `CLN1`, then width, height and strength as little-endian
+ //! u32, then the RGB pixels; the answer is `CLN1`, a zero, and the pixels.
++//!
++//! A cleaner of raw pictures, on a socket of its own, does better: it knows a
++//! sensor's grain from measurements, and no processing has touched the picture
++//! yet. Its request is `CLR1`, the sensor's model in 24 bytes, then width,
++//! height and the red sample's place (column, plus 2 for the second row) as
++//! u32, analog gain and black level as f32, and the 10-bit samples as u16, 2x2
++//! block by block; the answer is `CLR1`, a zero, and the samples times 16.
+ 
+ use std::io::{Read, Write};
+ use std::os::unix::net::UnixStream;
+@@ -14,11 +21,18 @@ use std::time::Duration;
+ 
+ use anyhow::{bail, Context, Result};
+ 
++use omacam_core::controller::Picture;
++use omacam_merge::RawQuads;
++
+ use crate::exif;
+ use crate::photo::{self, Bgrx};
+ 
+ const SOCKET: &str = "/run/photo-clean.sock";
+ const MAGIC: &[u8; 4] = b"CLN1";
++const RAW_SOCKET: &str = "/run/photo-clean-raw.sock";
++const RAW_MAGIC: &[u8; 4] = b"CLR1";
++/// The raw cleaner's list of sensors: the first word of each line.
++const SENSORS: &str = "/usr/share/photo-clean/sensors";
+ /// What the cleaner takes, per side and in all.
+ const SIDES: std::ops::RangeInclusive<u32> = 512..=8192;
+ const MAX_PIXELS: u64 = 16_000_000;
+@@ -35,13 +49,47 @@ const TRIES: u32 = 3;
+ 
+ /// Whether this phone has a cleaner.
+ pub fn available() -> bool {
++    takes_photos() || !sensors().is_empty()
++}
++
++/// Whether there is a cleaner for photos without a raw picture too.
++pub fn takes_photos() -> bool {
+     Path::new(SOCKET).exists()
+ }
+ 
++/// The sensors whose raw pictures this phone can clean.
++pub fn sensors() -> Vec<String> {
++    if !Path::new(RAW_SOCKET).exists() {
++        return Vec::new();
++    }
++    listed(&std::fs::read_to_string(SENSORS).unwrap_or_default())
++}
++
++fn listed(table: &str) -> Vec<String> {
++    let mut found: Vec<String> = table
++        .lines()
++        .filter_map(|l| l.split_whitespace().next())
++        .filter(|w| !w.starts_with('#'))
++        .map(str::to_owned)
++        .collect();
++    found.dedup();
++    found
++}
++
++/// Makes the photo from a picture, as the original was made.
++pub type Render = Box<dyn Fn(&Picture) -> Result<Bgrx> + Send>;
++
++/// What there is to clean.
++enum What {
++    /// The finished photo, and how strong its grain is.
++    Photo(Bgrx, u32),
++    /// The raw picture, and how to make the photo from it.
++    Raw(Box<Picture>, Render),
++}
++
+ /// A saved photo to make a clean copy of.
+ pub struct Job {
+-    img: Bgrx,
+-    strength: u32,
++    what: What,
+     /// The photo as it was saved.
+     pub original: PathBuf,
+     exif: exif::Info,
+@@ -70,51 +118,131 @@ pub fn job(img: Bgrx, gain: f64, original: &Path, exif: &exif::Info, quality: i3
+     let grain = grain(&img);
+     tracing::debug!(grain, gain, "grain in the photo");
+     (grain >= MIN_GRAIN).then(|| Job {
+-        strength: (grain * 3.3).round().clamp(15.0, 60.0) as u32,
+         exif: exif::Info {
+             width: img.width,
+             height: img.height,
+             ..exif.clone()
+         },
+-        img,
++        what: What::Photo(img, (grain * 3.3).round().clamp(15.0, 60.0) as u32),
+         original: original.to_owned(),
+         quality,
+     })
+ }
+ 
++/// The job for a photo whose raw picture came along.
++pub fn raw_job(
++    picture: Picture,
++    render: Render,
++    original: &Path,
++    exif: &exif::Info,
++    quality: i32,
++) -> Job {
++    Job {
++        what: What::Raw(Box::new(picture), render),
++        original: original.to_owned(),
++        exif: exif.clone(),
++        quality,
++    }
++}
++
+ /// Clean it, one photo at a time, and save the copy beside the original.
+-pub fn run(job: &Job) -> Result<(PathBuf, Bgrx)> {
++pub fn run(job: Job) -> Result<(PathBuf, Bgrx)> {
+     static ONE: Mutex<()> = Mutex::new(());
+     let _one = ONE
+         .lock()
+         .unwrap_or_else(std::sync::PoisonError::into_inner);
+     let started = std::time::Instant::now();
+-    // It takes one photo at a time, and turns the next one away until it has
+-    // put everything from the last one back.
+-    let mut tries = 0;
+-    let clean = loop {
+-        let answer = UnixStream::connect(SOCKET)
+-            .context("no cleaner")
+-            .and_then(|s| ask(s, &job.img, job.strength));
+-        match answer {
+-            Ok(clean) => break clean,
+-            Err(e) if tries == TRIES => return Err(e),
+-            Err(e) => tracing::debug!(error = %format!("{e:#}"), "cleaner busy"),
++    let (clean, how) = match job.what {
++        What::Photo(img, strength) => (
++            patient(SOCKET, |s| ask(s, &img, strength))?,
++            format!("strength {strength}"),
++        ),
++        What::Raw(picture, render) => {
++            let request = raw_request(&picture)?;
++            let samples = patient(RAW_SOCKET, |s| ask_raw(s, &request))?;
++            drop(request);
++            let picture = photo::finish_clean(*picture, &samples)?;
++            (render(&picture)?, "raw".to_owned())
+         }
+-        tries += 1;
+-        std::thread::sleep(Duration::from_millis(700));
+     };
+-    let jpeg = exif::insert(&photo::encode_jpeg(&clean, job.quality)?, &job.exif);
++    let info = exif::Info {
++        width: clean.width,
++        height: clean.height,
++        ..job.exif
++    };
++    let jpeg = exif::insert(&photo::encode_jpeg(&clean, job.quality)?, &info);
+     let path = beside(&job.original);
+     photo::write_atomically(&path, &jpeg)?;
+     tracing::info!(
+-        strength = job.strength,
++        how,
+         ms = started.elapsed().as_millis() as u64,
+         "photo cleaned"
+     );
+     Ok((path, photo::thumbnail(&clean)))
+ }
+ 
++/// Ask a cleaner. It takes one photo at a time, and turns the next one away
++/// until it has put everything from the last one back.
++fn patient<T>(socket: &str, ask: impl Fn(UnixStream) -> Result<T>) -> Result<T> {
++    let mut tries = 0;
++    loop {
++        let answer = UnixStream::connect(socket)
++            .context("no cleaner")
++            .and_then(&ask);
++        match answer {
++            Ok(clean) => return Ok(clean),
++            Err(e) if tries == TRIES => return Err(e),
++            Err(e) => tracing::debug!(error = %format!("{e:#}"), "cleaner busy"),
++        }
++        tries += 1;
++        std::thread::sleep(Duration::from_millis(700));
++    }
++}
++
++fn raw_request(p: &Picture) -> Result<Vec<u8>> {
++    let raw = p.frame.raw.as_ref().context("no raw picture")?;
++    let sensor = raw.isp.sensor_model.as_deref().unwrap_or_default();
++    let black = raw.isp.black_level.context("no black level")? / 64.0;
++    let (w, h) = (raw.size.width, raw.size.height);
++    let quads = RawQuads::from_csi2p10(&raw.data, w as usize, h as usize, raw.stride as usize)?;
++    let mut r = Vec::with_capacity(48 + quads.data.len() * 2);
++    r.extend_from_slice(RAW_MAGIC);
++    let mut name = [0; 24];
++    let n = sensor.len().min(23);
++    name[..n].copy_from_slice(&sensor.as_bytes()[..n]);
++    r.extend_from_slice(&name);
++    let red = u32::from(raw.first_red.0) + 2 * u32::from(raw.first_red.1);
++    for v in [w, h, red] {
++        r.extend_from_slice(&v.to_le_bytes());
++    }
++    for v in [p.frame.meta.analog_gain.context("no gain")?, black] {
++        r.extend_from_slice(&v.to_le_bytes());
++    }
++    r.extend(quads.data.iter().flat_map(|v| v.to_le_bytes()));
++    Ok(r)
++}
++
++fn ask_raw(mut stream: UnixStream, request: &[u8]) -> Result<Vec<f32>> {
++    stream.set_read_timeout(Some(Duration::from_secs(60)))?;
++    stream.set_write_timeout(Some(Duration::from_secs(60)))?;
++    stream.write_all(request).context("the cleaner hung up")?;
++    let mut head = [0; 8];
++    stream
++        .read_exact(&mut head)
++        .context("the cleaner gave no answer")?;
++    if &head[..4] != RAW_MAGIC || head[4..] != [0; 4] {
++        bail!("the cleaner failed");
++    }
++    let mut samples = vec![0; request.len() - 48];
++    stream
++        .read_exact(&mut samples)
++        .context("the cleaner stopped halfway")?;
++    Ok(samples
++        .chunks_exact(2)
++        .map(|b| f32::from(u16::from_le_bytes([b[0], b[1]])) / 16.0)
++        .collect())
++}
++
+ /// `IMG_1.jpg` becomes `IMG_1_clean.jpg`.
+ fn beside(original: &Path) -> PathBuf {
+     let stem = original.file_stem().unwrap_or_default().to_string_lossy();
+@@ -257,10 +385,13 @@ mod tests {
+         let info = exif::Info::default();
+         let job = |img, gain| job(img, gain, Path::new("/x/IMG_1.jpg"), &info, 90);
+         let j = job(noisy(641, 701, 20), 8.0).unwrap();
+-        assert_eq!((j.img.width, j.img.height), (640, 700));
+         assert_eq!((j.exif.width, j.exif.height), (640, 700));
+-        assert_eq!(j.img.data.len(), 640 * 700 * 4);
+-        assert!((33..47).contains(&j.strength), "{}", j.strength);
++        let What::Photo(img, strength) = j.what else {
++            panic!("not a photo");
++        };
++        assert_eq!((img.width, img.height), (640, 700));
++        assert_eq!(img.data.len(), 640 * 700 * 4);
++        assert!((33..47).contains(&strength), "{strength}");
+         assert!(job(noisy(640, 640, 20), 2.0).is_none(), "good light");
+         assert!(job(noisy(640, 640, 2), 8.0).is_none(), "no grain");
+         assert!(job(noisy(640, 500, 20), 8.0).is_none(), "too small");
+@@ -291,6 +422,33 @@ mod tests {
+         assert!(ask(ours, &img, 30).is_err());
+     }
+ 
++    #[test]
++    fn talks_to_a_raw_cleaner() {
++        let mut request = vec![0; 48];
++        request.extend([1, 2, 16, 0]);
++        let (ours, mut theirs) = UnixStream::pair().unwrap();
++        let t = std::thread::spawn(move || {
++            let mut r = [0; 52];
++            theirs.read_exact(&mut r).unwrap();
++            theirs.write_all(b"CLR1\0\0\0\0\x08\x04\x10\0").unwrap();
++            // The next one's sensor it doesn't know.
++            let _ = theirs.read_exact(&mut r);
++        });
++        assert_eq!(ask_raw(ours, &request).unwrap(), [64.5, 1.0]);
++        t.join().unwrap();
++        let (ours, mut theirs) = UnixStream::pair().unwrap();
++        theirs.write_all(b"CLR1\x01\0\0\0").unwrap();
++        assert!(ask_raw(ours, &request).is_err());
++    }
++
++    #[test]
++    fn reads_the_list_of_sensors() {
++        let table =
++            "# what was measured\n\ns5khmx 3008 0.01 1 2\ns5khmx 6016 0.01 1 2\nov13b10 1 2 3 4\n";
++        assert_eq!(listed(table), ["s5khmx", "ov13b10"]);
++        assert!(listed("").is_empty());
++    }
++
+     #[test]
+     fn the_copy_lies_beside_the_photo() {
+         assert_eq!(
+diff --git a/crates/omacam/src/photo.rs b/crates/omacam/src/photo.rs
+index 396efa6..51ba59f 100644
+--- a/crates/omacam/src/photo.rs
++++ b/crates/omacam/src/photo.rs
+@@ -5,7 +5,7 @@
+ use std::path::{Path, PathBuf};
+ 
+ use anyhow::{bail, Context, Result};
+-use omacam_core::backend::PixelLayout;
++use omacam_core::backend::{PixelLayout, Size};
+ 
+ /// Side of the square thumbnail (twice the button, for scale 2).
+ pub const THUMB: u32 = 112;
+@@ -283,10 +283,12 @@ const TUNING_DIRS: [&str; 2] = [
+ ];
+ 
+ /// The ISP's finish for a raw burst, from a frame's metadata and the
+-/// sensor's tuning file (the look and the detail base values).
++/// sensor's tuning file (the look and the detail base values), with the
++/// detail's strengths for a picture as grainy as at `gain`.
+ fn raw_finish(
+     p: &omacam_core::controller::Picture,
+     raw: &omacam_core::backend::RawFrame,
++    gain: f32,
+ ) -> omacam_merge::IspParams {
+     use omacam_merge::isp::{contrast_exp, with_saturation, Detail, IspParams, Tuning};
+     let isp = &raw.isp;
+@@ -306,7 +308,6 @@ fn raw_finish(
+     let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+     let meta = &p.frame.meta;
+     let gains = meta.color_gains.unwrap_or([1.0, 1.0]);
+-    let gain = meta.analog_gain.unwrap_or(1.0) * meta.digital_gain.unwrap_or(1.0).max(1.0);
+     IspParams {
+         // SensorBlackLevels count on a 16-bit scale; the ISP takes the
+         // 8 high bits.
+@@ -325,6 +326,75 @@ fn raw_finish(
+     }
+ }
+ 
++/// A picture's gain, analog times digital.
++fn gain_of(p: &omacam_core::controller::Picture) -> f32 {
++    let m = &p.frame.meta;
++    m.analog_gain.unwrap_or(1.0) * m.digital_gain.unwrap_or(1.0).max(1.0)
++}
++
++/// The automatic white balance, and the processed picture, have only the upper
++/// 8 of the sensor's 10 bits, so 1.5 steps are missing on average: nothing in
++/// daylight, but in the dark that is a good part of a weak color, and the gain
++/// makes up for it. The clean picture has all the bits: this is the gain with
++/// which its `green` parts get the colors they have in the processed one.
++fn full_gain(gain: f32, green: f32) -> f32 {
++    const MISSING: f32 = 1.5;
++    let green = green.max(MISSING);
++    green / (MISSING + (green - MISSING) / gain.max(0.1))
++}
++
++/// The mean green, above black, of a picture's brightest tenth.
++fn bright_green(samples: &[f32], first_red: (u8, u8), black: f32) -> f32 {
++    let red = first_red.0 as usize + 2 * first_red.1 as usize;
++    // One block in 16 says enough.
++    let mut green: Vec<f32> = samples
++        .chunks_exact(4)
++        .step_by(16)
++        .map(|q| (q[red ^ 1] + q[red ^ 2]) / 2.0 - black)
++        .collect();
++    if green.is_empty() {
++        return 0.0;
++    }
++    let from = green.len() * 9 / 10;
++    let (_, at, above) = green.select_nth_unstable_by(from, f32::total_cmp);
++    (above.iter().sum::<f32>() + *at) / (above.len() + 1) as f32
++}
++
++/// The picture a raw frame gives once its grain is gone: `samples` is what
++/// [`omacam_merge::finish_raw`] takes, the rest comes from the picture it was
++/// taken with.
++pub fn finish_clean(
++    picture: omacam_core::controller::Picture,
++    samples: &[f32],
++) -> Result<omacam_core::controller::Picture> {
++    let raw = picture.frame.raw.as_ref().context("no raw picture")?;
++    // No grain to hide: as in the best light.
++    let mut isp = raw_finish(&picture, raw, 1.0);
++    if picture.settings.white_balance.is_auto() {
++        let green = bright_green(samples, raw.first_red, isp.black * 1020.0);
++        tracing::debug!(green, gains = ?isp.awb, "white balance of the clean picture");
++        isp.awb = [
++            full_gain(isp.awb[0], green),
++            1.0,
++            full_gain(isp.awb[2], green),
++        ];
++    }
++    let finish = omacam_merge::RawFinish {
++        isp,
++        first_red: (raw.first_red.0 as usize, raw.first_red.1 as usize),
++        gain: picture.frame.meta.digital_gain.unwrap_or(1.0).max(1.0),
++    };
++    let (w, h) = (raw.size.width as usize / 2, raw.size.height as usize / 2);
++    let seen = shown(raw.size, picture.frame.size);
++    merge_pool()?.install(|| {
++        let image = omacam_merge::finish_raw(samples, w, h, &finish);
++        let image = crop(image, seen.0, seen.1);
++        let mut picture = picture_from(picture, &image);
++        picture.frame.size = Size::new(image.width as u32, image.height as u32);
++        Ok(picture)
++    })
++}
++
+ /// Develop a full mode's raw frame ([`omacam_merge::tetra`]): the part `rect`
+ /// (x, y, w, h, in the raw frame's pixels) turned clockwise by `rotation`.
+ pub fn develop_full(
+@@ -334,7 +404,7 @@ pub fn develop_full(
+     rotation: u32,
+ ) -> Result<Bgrx> {
+     let started = std::time::Instant::now();
+-    let isp = raw_finish(p, raw);
++    let isp = raw_finish(p, raw, gain_of(p));
+     let meta = &p.frame.meta;
+     // What the preview's exposure had on top of this frame's.
+     let digital = meta.digital_gain.unwrap_or(1.0);
+@@ -433,7 +503,7 @@ fn merge_burst_in_pool(
+     if let Some((quads, first_red)) = raw_quads(&frames) {
+         let raw = frames[0].frame.raw.as_ref().expect("checked");
+         let finish = omacam_merge::RawFinish {
+-            isp: raw_finish(&frames[0], raw),
++            isp: raw_finish(&frames[0], raw, gain_of(&frames[0])),
+             first_red,
+             // HDR's burst stays at its own exposure through the finish, so
+             // the look doesn't wash out bright colors, and the fusion brings
+@@ -452,7 +522,8 @@ fn merge_burst_in_pool(
+         );
+         // The processed frame is the raw frame's left part.
+         let picture = frames.swap_remove(out.reference);
+-        let image = crop_width(out.image, picture.frame.size.width as usize);
++        let size = picture.frame.size;
++        let image = crop(out.image, size.width as usize, size.height as usize);
+         return Ok(picture_from(picture, &image));
+     }
+     // One frame at a time (a Picture isn't Sync); to_rgb runs its rows
+@@ -487,21 +558,42 @@ fn merge_burst_in_pool(
+     Ok(picture_from(frames.swap_remove(out.reference), &out.image))
+ }
+ 
+-/// The left `width` columns of an image.
+-fn crop_width(image: omacam_merge::RgbImage, width: usize) -> omacam_merge::RgbImage {
+-    if width >= image.width {
++/// How much of a raw frame its processed one shows, in columns and rows from
++/// the top left. libcamera's GPU debayer makes a picture eight columns
++/// narrower than the raw one, and a smaller one by shrinking that until one
++/// side fits and cutting the other.
++fn shown(raw: Size, processed: Size) -> (usize, usize) {
++    let own = (raw.width.saturating_sub(8) & !3).max(1);
++    let shrunk = (f64::from(processed.width) / f64::from(own))
++        .max(f64::from(processed.height) / f64::from(raw.height.max(1)))
++        .min(1.0);
++    let part = |side: u32, whole: u32| {
++        let side = (f64::from(side) / shrunk).round() as usize & !1;
++        side.min(whole as usize)
++    };
++    (
++        part(processed.width, raw.width),
++        part(processed.height, raw.height),
++    )
++}
++
++/// The left `width` columns and top `height` rows of an image.
++fn crop(image: omacam_merge::RgbImage, width: usize, height: usize) -> omacam_merge::RgbImage {
++    let (width, height) = (width.min(image.width), height.min(image.height));
++    if (width, height) == (image.width, image.height) {
+         return image;
+     }
+     let data = image
+         .data
+         .chunks_exact(image.width * 3)
++        .take(height)
+         .flat_map(|row| &row[..width * 3])
+         .copied()
+         .collect();
+     omacam_merge::RgbImage {
+         width,
++        height,
+         data,
+-        ..image
+     }
+ }
+ 
+@@ -533,15 +625,48 @@ mod tests {
+     use super::*;
+ 
+     #[test]
+-    fn crop_width_keeps_the_left_columns() {
++    fn bright_parts_keep_their_colors_with_all_the_bits() {
++        // Gray of 12 in green and 4.5 in blue, read as 10.5 and 3.
++        assert!((full_gain(3.5, 12.0) - 12.0 / 4.5).abs() < 1e-4);
++        assert!((full_gain(2.0, 400.0) - 2.0).abs() < 0.01, "daylight");
++        assert_eq!(full_gain(3.5, 0.0), 1.0, "nothing to go by");
++        // 1600 blocks, of which every 16th counts; a tenth of those is bright.
++        let samples: Vec<f32> = (0..1600)
++            .flat_map(|i| {
++                let green = if i / 16 < 10 { 104.0 } else { 70.0 };
++                [green, 300.0, 900.0, green]
++            })
++            .collect();
++        assert_eq!(bright_green(&samples, (1, 0), 64.0), 40.0);
++        assert_eq!(bright_green(&[], (1, 0), 64.0), 0.0);
++    }
++
++    #[test]
++    fn a_clean_picture_shows_what_the_processed_one_does() {
++        let s = |raw: (u32, u32), processed: (u32, u32)| {
++            shown(Size::new(raw.0, raw.1), Size::new(processed.0, processed.1))
++        };
++        // The S5KGN1's, and the Mi 10T Pro's three.
++        assert_eq!(s((4080, 3072), (4072, 3072)), (4072, 3072));
++        assert_eq!(s((3008, 2256), (2992, 2244)), (3000, 2250));
++        assert_eq!(s((2104, 1560), (2096, 1560)), (2096, 1560));
++        assert_eq!(s((2592, 1944), (2584, 1940)), (2584, 1940));
++        // No larger than the raw one, whatever the processed one is.
++        assert_eq!(s((16, 16), (16, 16)), (16, 16));
++    }
++
++    #[test]
++    fn crop_keeps_the_top_left() {
+         let image = omacam_merge::RgbImage {
+             width: 3,
+             height: 2,
+             data: (0..18).collect(),
+         };
+-        let c = crop_width(image, 2);
++        let c = crop(image, 2, 2);
+         assert_eq!((c.width, c.height), (2, 2));
+         assert_eq!(c.data, [0, 1, 2, 3, 4, 5, 9, 10, 11, 12, 13, 14]);
++        let c = crop(c, 9, 1);
++        assert_eq!((c.width, c.height, c.data.len()), (2, 1, 6));
+     }
+ 
+     /// A 4x2 XRGB frame whose pixel (x, y) has blue = 10x + y.

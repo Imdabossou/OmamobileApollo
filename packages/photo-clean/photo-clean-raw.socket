@@ -1,8 +1,8 @@
 [Unit]
-Description=Takes the grain out of dark photos
+Description=Less grain in raw photos, for the camera
 
 [Socket]
-ListenStream=/run/photo-clean.sock
+ListenStream=/run/photo-clean-raw.sock
 SocketMode=0660
 SocketGroup=video
 Accept=yes

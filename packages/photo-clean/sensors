@@ -1,0 +1,4 @@
+# The grain that was measured of a sensor's mode: variance of a 10-bit sample x above
+# black at analog gain g = K g x + V0 + V2 g^2
+# model width K V0 V2
+s5khmx 3008 0.01835 0.75 0.00432

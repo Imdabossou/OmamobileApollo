@@ -47,7 +47,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | IR blaster | ✅ Works | A TV switched on and off and its menu opened and closed from the Remote app ([Omaremote](https://github.com/Imdabossou/Omaremote)) | |
 | Sleep | 🟡 Partly | Sleeps and wakes, also with the modem on and data back after it. The deepest sleep is implemented and under testing (a release's `boot-deep-sleep.img`); the chip has not been seen to reach it yet. The modem is away for some seconds after waking, and the battery's use asleep isn't measured. A call wakes it ([notes](device/apollo/NOTES.md#what-kept-it-out-of-its-deepest-sleep-2026-12-2728)) | `omarchy-toggle omamobile-sleep on` |
 | Compute DSP (CDSP) | 🟡 Partly | A processor in the chip for camera and AI work. It starts since 2026-12-31, and programs can reach it (FastRPC): the secure firmware refused it while its connection to the memory was off. In the next release; nothing uses it yet ([notes](device/apollo/NOTES.md#the-compute-dsp-2026-12-28)) | |
-| AI processor (NPU) | 🟡 Partly | A separate block in the chip for neural networks, which Android uses. Linux has no driver for it that we know of, so we wrote one, with its clock driver. On 1 January 2027 it ran its first real neural network on our system: an open one that removes the grain from a photo taken in the dark, in about 3 seconds, right at all six of its speeds. It still needs Qualcomm's closed compiler from the phone's Android to prepare a network, so this runs on our own phone only and is not in the image ([notes](device/apollo/NOTES.md#the-npu-2026-12-31)) | |
+| AI processor (NPU) | 🟡 Partly | A separate block in the chip for neural networks, which Android uses. Linux has no driver for it that we know of, so we wrote one, with its clock driver. On 1 January 2027 it ran its first real neural network on our system: an open one that removes the grain from a photo taken in the dark, in about 3 seconds, right at all six of its speeds. The camera on our own phone uses it for photos taken in the dark. It still needs Qualcomm's closed compiler. Like the fingerprint reader's files, that can be read from the phone's own Android partitions, so it need not be in our image; that works on our phone, and the driver and the rest are to come in a later image, marked as a trial ([notes](device/apollo/NOTES.md#the-npu-2026-12-31)) | |
 | Clock | ✅ Works | Kept across restarts | |
 | Restart on a hang | ✅ Works | The hardware watchdog, with the crash log kept ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-watchdog enable` |
 | Camera stabiliser | ✅ Works | Held in one hand, the picture moves about a third as much from frame to frame with it on (0.21 against 0.71 pixels of 640; [notes](device/apollo/NOTES.md#the-wide-cameras-stabiliser-2026-12-25)) | |
@@ -91,12 +91,13 @@ In this order, as far as it is planned:
 - **Better photos.** Stock's come from Xiaomi's closed software, some of it on
   the CDSP. The CDSP runs now, which alone changes no photo, but our camera could
   use it, for example to join several frames in the dark. The GPU can do that too.
-  After that, an option to clean up noise (the red dots in low light) with a
-  small neural network. On our own phone the NPU does that (about 3 seconds a
-  photo), and the camera has the setting. For the public image there is
-  [`photo-clean`](packages/photo-clean), which does the same on the GPU with open
-  software only. It works, but takes 34 seconds a photo, so it is not in the image
-  yet: it needs a smaller network.
+  The noise (the red dots in low light) has its option now, "Clean up dark
+  photos", to be tried in real dark scenes. The main camera's raw picture is
+  cleaned by a small open neural network on the processor, in about 4 seconds
+  ([`photo-clean`](packages/photo-clean), to come with the next image). On our own
+  phone the NPU helps with the darkest photos. Next: the same
+  for the ultrawide and macro cameras, whose grain has to be measured first
+  ([notes](device/apollo/NOTES.md#less-grain-from-the-raw-picture-2027-01-01)).
 - **Android apps** without Waydroid, which used a lot of battery. We are
   experimenting with the
   [Android Translation Layer](https://gitlab.com/android_translation_layer/android_translation_layer),
@@ -245,7 +246,7 @@ In [`omamobile-shell`](packages/omamobile-shell) and [`omamobile-settings`](pack
 | LibreOffice opens without its welcome and tips windows | general |
 | Up from the edge closes the quick settings, also with many notifications | general |
 | A pull down anywhere on the open quick settings shows every tile | general |
-| "Clean up dark photos" in the camera's settings, off by default: also saves a copy without the grain, a few seconds later. It shows only on a phone with a service that does the cleaning. Ours runs on the NPU with closed software, so it is on our own phone and not in the image; one for everyone is [next](#what-is-next) | general |
+| "Clean up dark photos" in the camera's settings, off by default: also saves a copy without the grain, a few seconds later. With it on, photos in dim light come from the mode with the larger pixels (6.7 instead of 27 megapixels), and the main camera's raw picture is cleaned by a small neural network on the processor ([`photo-clean`](packages/photo-clean)). On our own phone the NPU helps with very dark ones. The setting shows only where such a service is installed. Comes with the next image | general |
 | The camera reads QR codes: join a Wi-Fi network (tried with a Pixel's code, 2026-12-31), open a link or copy text, always asking first; and a quick settings tile that opens it as a scanner. Comes with the next image | general |
 | The call chip in the bar brings the Phone app to the front | general |
 | A short vibration when a fingerprint unlocks the phone | general |

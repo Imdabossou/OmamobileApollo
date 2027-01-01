@@ -1,42 +1,58 @@
 # SPDX-License-Identifier: MIT
 #
-# photo-clean: takes the grain out of dark photos, on the GPU. The camera
-# (omacam's patch 0013) sends a photo to /run/photo-clean.sock and saves what
-# comes back as a copy; its setting shows while the socket exists. The
-# network is FFDNet, run by ncnn through Vulkan. model.py made its files.
-# A trial, in no image yet: a full photo takes an Adreno 650 34 seconds.
+# photo-clean: takes the grain out of dark photos, on the processor. The camera
+# (omacam's patch 0014) sends a photo's raw picture to /run/photo-clean-raw.sock
+# and saves what comes back as a copy; its setting shows while the socket exists.
+# The network is PMRID, run by ncnn. model.py made its files. It works for the
+# sensors in the file "sensors", whose grain was measured: a full photo of the
+# Mi 10T Pro takes its Snapdragon 865 about two seconds.
 pkgname=photo-clean
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Takes the grain out of dark photos, for the camera"
 arch=(aarch64)
 url="https://github.com/Imdabossou/OmamobileApollo"
-license=('MIT')
-depends=(gcc-libs glibc ncnn systemd vulkan-driver)
+license=('MIT AND Apache-2.0')
+depends=(gcc-libs glibc ncnn systemd)
+checkdepends=(python)
 options=('!debug')
-source=(photo-clean.cpp photo-clean.socket photo-clean@.service
-        ffdnet.param ffdnet.bin LICENSE.ffdnet)
-sha256sums=('c7ab270ea76132021afed19d53e93308c1bf9bd15ccf4306dec4e673ea3f1608'
-            '8305b6a318a5ed4d7fa03373b090323a26e39b1d9f980028eaa7f6001ed4e398'
-            '6ee4efe280d9a4f94329063ffdc0ad6de351b3b24cc8123f0615b84ca605adbe'
-            '6f7a16e47eb59ac4ef64396d17d8e5b29b7004f3b2d227cd52f8fe14ad865df9'
-            '9d7693fdb4f15f1460650aea18f3656363a7e96b3e7ae16105a05842240cc54c'
-            '448e69b705d64f21bf8cb86562301e0edd99ac79026064ddd75af8242b067be5')
+source=(photo-clean.cpp photo-clean-raw.socket photo-clean-raw@.service
+        sensors pmrid.param pmrid.bin LICENSE.pmrid)
+sha256sums=('8b590c96ce047c58f799ac5b2b3cf6b4f7ac67f4ce4443ab0e1dbe69e1ca82c7'
+            '9a15e563abea35c9bf39b90a64e3056f0e7d0c447d1d5b007aa433c0f6777ae2'
+            '97479b891fc177f0cfc590a35f798297fb21d9d9689809935e873c4a960fb260'
+            '53f547e9c06e335686a13c359b0e14f15ea00110e64f894dda6d2091692785f8'
+            'add7d4bee48e347b0f55f7fedfecb8eae6348668dac8ca1f849d6f9cdfa6503d'
+            'c788a4c2da5dac1397d416b07d737cf6629ffc4766d711d26c654f9b56682540'
+            'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4')
 
 build() {
-  g++ -std=c++17 $CPPFLAGS $CXXFLAGS -Wall -Wextra photo-clean.cpp -o photo-clean $LDFLAGS -lncnn
+  g++ -std=c++17 $CPPFLAGS $CXXFLAGS -O3 -fopenmp -Wall -Wextra photo-clean.cpp -o photo-clean $LDFLAGS -lncnn
 }
 
 check() {
   # Not a request: an error, and nothing in the answer.
   [[ -z $(./photo-clean . </dev/null) ]]
+  # A flat gray picture: back as it was, but for the scale of 16.
+  mkdir -p t && cp pmrid.param pmrid.bin t/ && echo 'test 1024 0.01835 0.81 0.00318' >t/sensors
+  python3 - <<'PY'
+import struct, subprocess
+w, h, v = 1024, 1024, 300
+ask = struct.pack('<4s24s3I2f', b'CLR1', b'test', w, h, 1, 8, 64) + struct.pack('<H', v) * (w * h)
+out = subprocess.run(['./photo-clean', 't'], input=ask, stdout=subprocess.PIPE, check=True).stdout
+assert out[:8] == b'CLR1\0\0\0\0' and len(out) == 8 + w * h * 2, 'no clean picture'
+got = struct.unpack(f'<{w * h}H', out[8:])
+assert abs(sum(got) / len(got) / 16 - v) < 3, sum(got) / len(got) / 16
+ask = ask[:4] + b'nobody'.ljust(24, b'\0') + ask[28:]
+assert subprocess.run(['./photo-clean', 't'], input=ask, stdout=subprocess.PIPE).stdout == b'CLR1\1\0\0\0'
+PY
 }
 
 package() {
   install -Dm755 photo-clean "$pkgdir/usr/lib/photo-clean/photo-clean"
-  install -Dm644 -t "$pkgdir/usr/share/photo-clean" ffdnet.param ffdnet.bin
-  install -Dm644 -t "$pkgdir/usr/lib/systemd/system" photo-clean.socket photo-clean@.service
+  install -Dm644 -t "$pkgdir/usr/share/photo-clean" sensors pmrid.param pmrid.bin
+  install -Dm644 -t "$pkgdir/usr/lib/systemd/system" photo-clean-raw.socket photo-clean-raw@.service
   install -d "$pkgdir/usr/lib/systemd/system/sockets.target.wants"
-  ln -s ../photo-clean.socket "$pkgdir/usr/lib/systemd/system/sockets.target.wants/"
-  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE.ffdnet
+  ln -s ../photo-clean-raw.socket "$pkgdir/usr/lib/systemd/system/sockets.target.wants/"
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE.pmrid
 }

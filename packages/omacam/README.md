@@ -26,6 +26,8 @@ It lives in its own repository, [github.com/omamobile/omacam](https://github.com
   these from a review, `0009` a preview in screen pixels, `0010` autofocus on
   what the zoom shows, `0011` photos in the dark from the preview's mode, for
   less grain, `0012` QR codes and a scanner (`omacam --scan`), `0013` a clean
-  copy of dark photos, where a service on the phone does that.
+  copy of dark photos, where a service on the phone does that, `0014` from the
+  raw picture, where the service ([`photo-clean`](../photo-clean)) knows the
+  sensor.
   `cargo run --release -p omacam-merge --example tetra_bench 2048 1536` times
   the developing.

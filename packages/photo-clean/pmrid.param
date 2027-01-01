@@ -1,0 +1,147 @@
+7767517
+145 167
+Input in 0 1 b0 
+Split sb0 1 2 b0 b0_0 b0_1 
+Convolution l1 1 1 b0_0 b1 0=16 1=3 3=1 4=1 5=1 6=576 9=1
+Split sb1 1 3 b1 b1_0 b1_1 b1_2 
+ConvolutionDepthWise l2 1 1 b1_0 b2 0=16 1=3 3=2 4=1 5=0 6=144 7=16
+Convolution l3 1 1 b2 b3 0=64 1=1 5=1 6=1024
+ConvolutionDepthWise l4 1 1 b1_1 b4 0=16 1=5 3=2 4=2 5=0 6=400 7=16
+Convolution l5 1 1 b4 b5 0=16 1=1 5=1 6=256 9=1
+ConvolutionDepthWise l6 1 1 b5 b6 0=16 1=5 3=1 4=2 5=0 6=400 7=16
+Convolution l7 1 1 b6 b7 0=64 1=1 5=1 6=1024
+BinaryOp l8 2 1 b7 b3 b8 0=0
+ReLU l9 1 1 b8 b9 
+Split sb9 1 2 b9 b9_0 b9_1 
+ConvolutionDepthWise l10 1 1 b9_0 b10 0=64 1=5 3=1 4=2 5=0 6=1600 7=64
+Convolution l11 1 1 b10 b11 0=16 1=1 5=1 6=1024 9=1
+ConvolutionDepthWise l12 1 1 b11 b12 0=16 1=5 3=1 4=2 5=0 6=400 7=16
+Convolution l13 1 1 b12 b13 0=64 1=1 5=1 6=1024
+BinaryOp l14 2 1 b13 b9_1 b14 0=0
+ReLU l15 1 1 b14 b15 
+Split sb15 1 3 b15 b15_0 b15_1 b15_2 
+ConvolutionDepthWise l16 1 1 b15_0 b16 0=64 1=3 3=2 4=1 5=0 6=576 7=64
+Convolution l17 1 1 b16 b17 0=128 1=1 5=1 6=8192
+ConvolutionDepthWise l18 1 1 b15_1 b18 0=64 1=5 3=2 4=2 5=0 6=1600 7=64
+Convolution l19 1 1 b18 b19 0=32 1=1 5=1 6=2048 9=1
+ConvolutionDepthWise l20 1 1 b19 b20 0=32 1=5 3=1 4=2 5=0 6=800 7=32
+Convolution l21 1 1 b20 b21 0=128 1=1 5=1 6=4096
+BinaryOp l22 2 1 b21 b17 b22 0=0
+ReLU l23 1 1 b22 b23 
+Split sb23 1 2 b23 b23_0 b23_1 
+ConvolutionDepthWise l24 1 1 b23_0 b24 0=128 1=5 3=1 4=2 5=0 6=3200 7=128
+Convolution l25 1 1 b24 b25 0=32 1=1 5=1 6=4096 9=1
+ConvolutionDepthWise l26 1 1 b25 b26 0=32 1=5 3=1 4=2 5=0 6=800 7=32
+Convolution l27 1 1 b26 b27 0=128 1=1 5=1 6=4096
+BinaryOp l28 2 1 b27 b23_1 b28 0=0
+ReLU l29 1 1 b28 b29 
+Split sb29 1 3 b29 b29_0 b29_1 b29_2 
+ConvolutionDepthWise l30 1 1 b29_0 b30 0=128 1=3 3=2 4=1 5=0 6=1152 7=128
+Convolution l31 1 1 b30 b31 0=256 1=1 5=1 6=32768
+ConvolutionDepthWise l32 1 1 b29_1 b32 0=128 1=5 3=2 4=2 5=0 6=3200 7=128
+Convolution l33 1 1 b32 b33 0=64 1=1 5=1 6=8192 9=1
+ConvolutionDepthWise l34 1 1 b33 b34 0=64 1=5 3=1 4=2 5=0 6=1600 7=64
+Convolution l35 1 1 b34 b35 0=256 1=1 5=1 6=16384
+BinaryOp l36 2 1 b35 b31 b36 0=0
+ReLU l37 1 1 b36 b37 
+Split sb37 1 2 b37 b37_0 b37_1 
+ConvolutionDepthWise l38 1 1 b37_0 b38 0=256 1=5 3=1 4=2 5=0 6=6400 7=256
+Convolution l39 1 1 b38 b39 0=64 1=1 5=1 6=16384 9=1
+ConvolutionDepthWise l40 1 1 b39 b40 0=64 1=5 3=1 4=2 5=0 6=1600 7=64
+Convolution l41 1 1 b40 b41 0=256 1=1 5=1 6=16384
+BinaryOp l42 2 1 b41 b37_1 b42 0=0
+ReLU l43 1 1 b42 b43 
+Split sb43 1 2 b43 b43_0 b43_1 
+ConvolutionDepthWise l44 1 1 b43_0 b44 0=256 1=5 3=1 4=2 5=0 6=6400 7=256
+Convolution l45 1 1 b44 b45 0=64 1=1 5=1 6=16384 9=1
+ConvolutionDepthWise l46 1 1 b45 b46 0=64 1=5 3=1 4=2 5=0 6=1600 7=64
+Convolution l47 1 1 b46 b47 0=256 1=1 5=1 6=16384
+BinaryOp l48 2 1 b47 b43_1 b48 0=0
+ReLU l49 1 1 b48 b49 
+Split sb49 1 2 b49 b49_0 b49_1 
+ConvolutionDepthWise l50 1 1 b49_0 b50 0=256 1=5 3=1 4=2 5=0 6=6400 7=256
+Convolution l51 1 1 b50 b51 0=64 1=1 5=1 6=16384 9=1
+ConvolutionDepthWise l52 1 1 b51 b52 0=64 1=5 3=1 4=2 5=0 6=1600 7=64
+Convolution l53 1 1 b52 b53 0=256 1=1 5=1 6=16384
+BinaryOp l54 2 1 b53 b49_1 b54 0=0
+ReLU l55 1 1 b54 b55 
+Split sb55 1 3 b55 b55_0 b55_1 b55_2 
+ConvolutionDepthWise l56 1 1 b55_0 b56 0=256 1=3 3=2 4=1 5=0 6=2304 7=256
+Convolution l57 1 1 b56 b57 0=512 1=1 5=1 6=131072
+ConvolutionDepthWise l58 1 1 b55_1 b58 0=256 1=5 3=2 4=2 5=0 6=6400 7=256
+Convolution l59 1 1 b58 b59 0=128 1=1 5=1 6=32768 9=1
+ConvolutionDepthWise l60 1 1 b59 b60 0=128 1=5 3=1 4=2 5=0 6=3200 7=128
+Convolution l61 1 1 b60 b61 0=512 1=1 5=1 6=65536
+BinaryOp l62 2 1 b61 b57 b62 0=0
+ReLU l63 1 1 b62 b63 
+Split sb63 1 2 b63 b63_0 b63_1 
+ConvolutionDepthWise l64 1 1 b63_0 b64 0=512 1=5 3=1 4=2 5=0 6=12800 7=512
+Convolution l65 1 1 b64 b65 0=128 1=1 5=1 6=65536 9=1
+ConvolutionDepthWise l66 1 1 b65 b66 0=128 1=5 3=1 4=2 5=0 6=3200 7=128
+Convolution l67 1 1 b66 b67 0=512 1=1 5=1 6=65536
+BinaryOp l68 2 1 b67 b63_1 b68 0=0
+ReLU l69 1 1 b68 b69 
+Split sb69 1 2 b69 b69_0 b69_1 
+ConvolutionDepthWise l70 1 1 b69_0 b70 0=512 1=5 3=1 4=2 5=0 6=12800 7=512
+Convolution l71 1 1 b70 b71 0=128 1=1 5=1 6=65536 9=1
+ConvolutionDepthWise l72 1 1 b71 b72 0=128 1=5 3=1 4=2 5=0 6=3200 7=128
+Convolution l73 1 1 b72 b73 0=512 1=1 5=1 6=65536
+BinaryOp l74 2 1 b73 b69_1 b74 0=0
+ReLU l75 1 1 b74 b75 
+Split sb75 1 2 b75 b75_0 b75_1 
+ConvolutionDepthWise l76 1 1 b75_0 b76 0=512 1=5 3=1 4=2 5=0 6=12800 7=512
+Convolution l77 1 1 b76 b77 0=128 1=1 5=1 6=65536 9=1
+ConvolutionDepthWise l78 1 1 b77 b78 0=128 1=5 3=1 4=2 5=0 6=3200 7=128
+Convolution l79 1 1 b78 b79 0=512 1=1 5=1 6=65536
+BinaryOp l80 2 1 b79 b75_1 b80 0=0
+ReLU l81 1 1 b80 b81 
+ConvolutionDepthWise l82 1 1 b81 b82 0=512 1=3 3=1 4=1 5=0 6=4608 7=512
+Convolution l83 1 1 b82 b83 0=64 1=1 5=1 6=32768 9=1
+Split sb83 1 2 b83 b83_0 b83_1 
+ConvolutionDepthWise l84 1 1 b83_0 b84 0=64 1=3 3=1 4=1 5=0 6=576 7=64
+Convolution l85 1 1 b84 b85 0=64 1=1 5=1 6=4096 9=1
+ConvolutionDepthWise l86 1 1 b85 b86 0=64 1=3 3=1 4=1 5=0 6=576 7=64
+Convolution l87 1 1 b86 b87 0=64 1=1 5=1 6=4096
+BinaryOp l88 2 1 b87 b83_1 b88 0=0
+Deconvolution l89 1 1 b88 b89 0=64 1=2 3=2 5=1 6=16384
+ConvolutionDepthWise l90 1 1 b55_2 b90 0=256 1=3 3=1 4=1 5=0 6=2304 7=256
+Convolution l91 1 1 b90 b91 0=64 1=1 5=1 6=16384 9=1
+BinaryOp l92 2 1 b89 b91 b92 0=0
+Split sb92 1 2 b92 b92_0 b92_1 
+ConvolutionDepthWise l93 1 1 b92_0 b93 0=64 1=3 3=1 4=1 5=0 6=576 7=64
+Convolution l94 1 1 b93 b94 0=64 1=1 5=1 6=4096 9=1
+ConvolutionDepthWise l95 1 1 b94 b95 0=64 1=3 3=1 4=1 5=0 6=576 7=64
+Convolution l96 1 1 b95 b96 0=64 1=1 5=1 6=4096
+BinaryOp l97 2 1 b96 b92_1 b97 0=0
+Deconvolution l98 1 1 b97 b98 0=32 1=2 3=2 5=1 6=8192
+ConvolutionDepthWise l99 1 1 b29_2 b99 0=128 1=3 3=1 4=1 5=0 6=1152 7=128
+Convolution l100 1 1 b99 b100 0=32 1=1 5=1 6=4096 9=1
+BinaryOp l101 2 1 b98 b100 b101 0=0
+Split sb101 1 2 b101 b101_0 b101_1 
+ConvolutionDepthWise l102 1 1 b101_0 b102 0=32 1=3 3=1 4=1 5=0 6=288 7=32
+Convolution l103 1 1 b102 b103 0=32 1=1 5=1 6=1024 9=1
+ConvolutionDepthWise l104 1 1 b103 b104 0=32 1=3 3=1 4=1 5=0 6=288 7=32
+Convolution l105 1 1 b104 b105 0=32 1=1 5=1 6=1024
+BinaryOp l106 2 1 b105 b101_1 b106 0=0
+Deconvolution l107 1 1 b106 b107 0=32 1=2 3=2 5=1 6=4096
+ConvolutionDepthWise l108 1 1 b15_2 b108 0=64 1=3 3=1 4=1 5=0 6=576 7=64
+Convolution l109 1 1 b108 b109 0=32 1=1 5=1 6=2048 9=1
+BinaryOp l110 2 1 b107 b109 b110 0=0
+Split sb110 1 2 b110 b110_0 b110_1 
+ConvolutionDepthWise l111 1 1 b110_0 b111 0=32 1=3 3=1 4=1 5=0 6=288 7=32
+Convolution l112 1 1 b111 b112 0=32 1=1 5=1 6=1024 9=1
+ConvolutionDepthWise l113 1 1 b112 b113 0=32 1=3 3=1 4=1 5=0 6=288 7=32
+Convolution l114 1 1 b113 b114 0=32 1=1 5=1 6=1024
+BinaryOp l115 2 1 b114 b110_1 b115 0=0
+Deconvolution l116 1 1 b115 b116 0=16 1=2 3=2 5=1 6=2048
+ConvolutionDepthWise l117 1 1 b1_2 b117 0=16 1=3 3=1 4=1 5=0 6=144 7=16
+Convolution l118 1 1 b117 b118 0=16 1=1 5=1 6=256 9=1
+BinaryOp l119 2 1 b116 b118 b119 0=0
+Split sb119 1 2 b119 b119_0 b119_1 
+ConvolutionDepthWise l120 1 1 b119_0 b120 0=16 1=3 3=1 4=1 5=0 6=144 7=16
+Convolution l121 1 1 b120 b121 0=16 1=1 5=1 6=256 9=1
+ConvolutionDepthWise l122 1 1 b121 b122 0=16 1=3 3=1 4=1 5=0 6=144 7=16
+Convolution l123 1 1 b122 b123 0=16 1=1 5=1 6=256
+BinaryOp l124 2 1 b123 b119_1 b124 0=0
+Convolution l125 1 1 b124 b125 0=4 1=3 3=1 4=1 5=1 6=576
+BinaryOp l126 2 1 b0_1 b125 out 0=0

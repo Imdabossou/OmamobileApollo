@@ -1341,7 +1341,7 @@ whose right answer is its own input, came back exact: 32,768 values of 32,768, 0
 the firmware's own clock. Then 300 times in a row, and at four other sizes up to
 224x224x3 to 32 channels (split in two layers by the compiler), 510 more runs with
 no wrong value, no IOMMU fault, and the NPU asleep again a second later. That is one kind
-of operation: a real network and the battery are untested.
+of operation; a real network follows below. The battery is untested.
 
 **Its six speeds work** (same night). The table comes from the stock device tree; the
 driver raises the voltage before the clocks, and changes only between runs. 480 runs, all
@@ -1356,9 +1356,39 @@ right, the NPU at 32 to 36 C. The firmware's own time, in microseconds:
 | 5 | 920 MHz | 41 | 364 | 520 |
 | 6 | 1000 MHz | 41 | 338 | 504 |
 
-The first evening's 22 ms for the last one was also meant to be speed 1. Since the driver
-starts at full speed it is twenty times faster, so the cores probably ran from the crystal
-(19.2 MHz) before; not looked into.
+These are middle values of an even mix: the driver then still had the clock bug below,
+so every second run was some fifty times slower and hid behind them. That bug probably also
+explains the first evening's 22 ms for the last column.
+
+**Its two cores take turns, and one had no clock** (found and fixed 1 January 2027). With
+a longer network every second run took 55 times as long (6.0 s instead of 0.11 s), at
+any speed and any size, with the right answer. Both cores' clocks have to change together,
+so our clock driver passes each change of `npu_cc_cal_hm0_clk_src` on to
+`npu_cc_cal_hm1_clk_src`. But the kernel's shared clock operations only remember a setting
+until the clock is enabled, and nobody enabled the second one: it stayed on the 19.2 MHz
+crystal. Now enabling, disabling and each change reach both. After that, 60 runs at six
+speeds were all alike.
+
+**It cleans a photo** (same night). FFDNet, an open noise remover (12 convolutions of 3x3,
+96 channels, MIT licence), in 8 bits with one scale per layer. Done plainly that turns the
+picture blue; evening out the weights between neighbouring layers and then correcting each
+layer's average brings it to 40 dB of the full-precision result, with no tint to see. The
+NPU's answers are the computed ones but for rounding: never more than 3 steps of 255 off.
+One piece of 256x256x13, seen from the program, with the NPU at 37 to 40 C:
+
+| Speed | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| ms | 225 | 174 | 140 | 110 | 93 | 88 |
+
+A whole photo taken in the dark, 2250x3000, is 35 overlapping pieces: 4.8 s, of which the
+network 3.0 s, without visible joins. The noise has to be as the sensor made it: at the
+camera's full 27 megapixels the grain is already smeared into blobs, which the network keeps
+as if they were detail, so the photo is halved first. Not in the camera app yet.
+
+Stock's night mode has a noise remover of its own (ArcSoft, in
+`libarcsoft_super_night_raw.so`). It has a switch for the NPU, but the one place that
+starts it turns that off, and the library holds no code for the NPU that we could find. It
+is closed and wants several raw frames.
 
 How: Android's own compiler does the translation, in a small folder with Android's C
 library and loader and nothing else of Android (16 MB). The libraries are Qualcomm's and

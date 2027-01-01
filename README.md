@@ -47,7 +47,7 @@ switched off: run it as root, one per boot, so a fault points at one thing.
 | IR blaster | ✅ Works | A TV switched on and off and its menu opened and closed from the Remote app ([Omaremote](https://github.com/Imdabossou/Omaremote)) | |
 | Sleep | 🟡 Partly | Sleeps and wakes, also with the modem on and data back after it. The deepest sleep is implemented and under testing (a release's `boot-deep-sleep.img`); the chip has not been seen to reach it yet. The modem is away for some seconds after waking, and the battery's use asleep isn't measured. A call wakes it ([notes](device/apollo/NOTES.md#what-kept-it-out-of-its-deepest-sleep-2026-12-2728)) | `omarchy-toggle omamobile-sleep on` |
 | Compute DSP (CDSP) | 🟡 Partly | A processor in the chip for camera and AI work. It starts since 2026-12-31, and programs can reach it (FastRPC): the secure firmware refused it while its connection to the memory was off. In the next release; nothing uses it yet ([notes](device/apollo/NOTES.md#the-compute-dsp-2026-12-28)) | |
-| AI processor (NPU) | 🟡 Partly | A separate block in the chip for neural networks, which Android uses. Linux has no driver for it that we know of, so we wrote one, with its clock driver. On 1 January 2027 it ran its first neural network on our system: a small test picture filter, every value right, and it does so at all six of its speeds. It still needs Qualcomm's closed compiler from the phone's Android to prepare a network, no app uses it, and none of this is in the image yet ([notes](device/apollo/NOTES.md#the-npu-2026-12-31)) | |
+| AI processor (NPU) | 🟡 Partly | A separate block in the chip for neural networks, which Android uses. Linux has no driver for it that we know of, so we wrote one, with its clock driver. On 1 January 2027 it ran its first real neural network on our system: an open one that removes the grain from a photo taken in the dark, in about 5 seconds, right at all six of its speeds. It still needs Qualcomm's closed compiler from the phone's Android to prepare a network, no app uses it, and none of this is in the image yet ([notes](device/apollo/NOTES.md#the-npu-2026-12-31)) | |
 | Clock | ✅ Works | Kept across restarts | |
 | Restart on a hang | ✅ Works | The hardware watchdog, with the crash log kept ([notes](device/apollo/NOTES.md#prepared-not-yet-switched-on)) | `apollo-watchdog enable` |
 | Camera stabiliser | ✅ Works | Held in one hand, the picture moves about a third as much from frame to frame with it on (0.21 against 0.71 pixels of 640; [notes](device/apollo/NOTES.md#the-wide-cameras-stabiliser-2026-12-25)) | |
@@ -92,7 +92,9 @@ In this order, as far as it is planned:
   the CDSP. The CDSP runs now, which alone changes no photo, but our camera could
   use it, for example to join several frames in the dark. The GPU can do that too.
   After that, an option to clean up noise (the red dots in low light) with a
-  small neural network: on the GPU first, or on the NPU, which now runs test networks.
+  small neural network. That works on the NPU in a test (about 5 seconds a photo);
+  next it has to get into the camera, and for the public image it needs a way
+  without Qualcomm's closed compiler, such as the GPU.
 - **Android apps** without Waydroid, which used a lot of battery. We are
   experimenting with the
   [Android Translation Layer](https://gitlab.com/android_translation_layer/android_translation_layer),

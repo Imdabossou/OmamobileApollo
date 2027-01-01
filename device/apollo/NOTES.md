@@ -1299,7 +1299,7 @@ also join several frames.
 ## The NPU (2026-12-31)
 
 The Snapdragon 865 also has an NPU: a block of its own for neural networks, apart
-from the CDSP. Nothing uses it here yet, but its firmware starts (below). Read from the stock ROM:
+from the CDSP. It runs small test networks here (below), but no app uses it yet. Read from the stock ROM:
 
 - **Its start** goes the CDSP's way: signed firmware (`npu.mdt`, `npu.b00` to `b06`,
   1.6 MB, in the `modem` image), which TrustZone checks and starts, PAS id 0x17,
@@ -1312,8 +1312,7 @@ from the CDSP. Nothing uses it here yet, but its firmware starts (below). Read f
   which is GPL.
 - **Above the kernel:** Android's `libnpu.so` turns a network into what the firmware
   runs, and talks to `/dev/msm_npu`. It is closed and built for Android; `libhta.so`
-  is its user. Without a replacement for it, or a way to run it, a started NPU does
-  nothing.
+  is its user.
 
 In order: the clock controller and a start of the firmware, then the driver, then one
 small network through `libnpu.so`.
@@ -1329,14 +1328,34 @@ loopback command with 0x4e505521 came back with the same number, status 0, and i
 listed its abilities (property 0x1005: 0x2007, 5; meaning unknown). It refused to give
 its version (property 0x1004, status 0x10004). The messages go through queues in its
 own memory, with 0x40 written to 0x17c00010 as the doorbell; the answers were polled,
-its interrupts aren't used yet. It has not run a network.
+its interrupts weren't used yet.
 
 **A driver of our own runs on the phone** (`/dev/msm_npu`, with the calls of the vendor's;
 31 December 2026, 21:41). It maps memory for the NPU (4 KB and 32 MB), starts the firmware,
 gets its answers through the interrupt, and after a second without work switches the NPU
 off with the firmware kept, then wakes it again: four rounds of that, no error. Tried only
-in the first minute after a restart; it has not run a network, and what it uses in battery
-isn't measured.
+in the first minute after a restart; what it uses in battery isn't measured.
+
+**It runs a neural network** (1 January 2027). A test network of ours, one 3x3 convolution
+whose right answer is its own input, came back exact: 32,768 values of 32,768, 0.175 ms by
+the firmware's own clock. Then 300 times in a row, and at four other sizes up to
+224x224x3 to 32 channels (22 ms, split in two layers by the compiler), 510 more runs with
+no wrong value, no IOMMU fault, and the NPU asleep again a second later. All at the
+lowest of its six speeds. That is one kind of operation: a real network, the other speeds
+and the battery are untested.
+
+How: Android's own compiler does the translation, in a small folder with Android's C
+library and loader and nothing else of Android (16 MB). The libraries are Qualcomm's and
+closed, so they are not in this repository. A small library of ours loaded before them
+turns `/dev/ion` into `/dev/dma_heap/system`. The calls (`hexagon_hta_nn_*` in
+`libhta_hexagon_runtime.so`) have the shape of Qualcomm's published nnlib. Found on the way:
+
+- It keeps the pointers to constants, so those must stay in memory until it has compiled.
+- A convolution with one output compiles; with its range as two more outputs, as in
+  nnlib, the compiler gives error 5.
+- It unmaps a network's memory before it unloads the network. Our driver refuses that,
+  so the library in between swaps the two; the driver should learn it.
+- Closing within moments of a run can hang: its worker thread misses the signal.
 
 Its first two runs hung the phone, not at the power-down as first written here but at the
 start: the driver touched the general interrupt registers of the NPU (0x6030, 0x9058 and
@@ -1372,8 +1391,7 @@ goes off again, also when the power switch doesn't answer. Found on the way:
 
 **What sits above it** (from the stock vendor image, 2026-12-31): `libnpu.so` holds the
 compiler from a network to NPU code as well as the calls that load and run it, and needs
-only Android's C library, its log and `libcdsprpc.so` (two mapping calls). So it may run
-here on a bionic C library with `/dev/msm_npu` and `/dev/ion` in place. Its one user is
+only Android's C library, its log and `libcdsprpc.so` (two mapping calls). Its one user is
 `libhta.so`, which Qualcomm's SNPE uses for its "AIP" runtime.
 
 ## A call to a sleeping phone (2026-12-28)

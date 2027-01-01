@@ -1339,10 +1339,26 @@ in the first minute after a restart; what it uses in battery isn't measured.
 **It runs a neural network** (1 January 2027). A test network of ours, one 3x3 convolution
 whose right answer is its own input, came back exact: 32,768 values of 32,768, 0.175 ms by
 the firmware's own clock. Then 300 times in a row, and at four other sizes up to
-224x224x3 to 32 channels (22 ms, split in two layers by the compiler), 510 more runs with
-no wrong value, no IOMMU fault, and the NPU asleep again a second later. All at the
-lowest of its six speeds. That is one kind of operation: a real network, the other speeds
-and the battery are untested.
+224x224x3 to 32 channels (split in two layers by the compiler), 510 more runs with
+no wrong value, no IOMMU fault, and the NPU asleep again a second later. That is one kind
+of operation: a real network and the battery are untested.
+
+**Its six speeds work** (same night). The table comes from the stock device tree; the
+driver raises the voltage before the clocks, and changes only between runs. 480 runs, all
+right, the NPU at 32 to 36 C. The firmware's own time, in microseconds:
+
+| Speed | Calculation cores | 32x32x32 | 128x128, 32 to 64 | 224x224, 3 to 32 |
+|---|---|---|---|---|
+| 1 | 300 MHz | 158 | 1125 | 1079 |
+| 2 | 406 MHz | 169 | 824 | 839 |
+| 3 | 533 MHz | 160 | 621 | 760 |
+| 4 | 730 MHz | 49 | 455 | 594 |
+| 5 | 920 MHz | 41 | 364 | 520 |
+| 6 | 1000 MHz | 41 | 338 | 504 |
+
+The first evening's 22 ms for the last one was also meant to be speed 1. Since the driver
+starts at full speed it is twenty times faster, so the cores probably ran from the crystal
+(19.2 MHz) before; not looked into.
 
 How: Android's own compiler does the translation, in a small folder with Android's C
 library and loader and nothing else of Android (16 MB). The libraries are Qualcomm's and
@@ -1353,16 +1369,18 @@ turns `/dev/ion` into `/dev/dma_heap/system`. The calls (`hexagon_hta_nn_*` in
 - It keeps the pointers to constants, so those must stay in memory until it has compiled.
 - A convolution with one output compiles; with its range as two more outputs, as in
   nnlib, the compiler gives error 5.
-- It unmaps a network's memory before it unloads the network. Our driver refuses that,
-  so the library in between swaps the two; the driver should learn it.
+- It unmaps a network's memory before it unloads the network, so the driver keeps that
+  memory until the network goes.
 - Closing within moments of a run can hang: its worker thread misses the signal.
 
-Its first two runs hung the phone, not at the power-down as first written here but at the
-start: the driver touched the general interrupt registers of the NPU (0x6030, 0x9058 and
-0x905c in the clock block) before the firmware was loaded, which the vendor does only once
-it says ready. With several things brought back to the order of the trial at once (those
-registers, the processor's power control right after power-up, no fast polling while it
-starts) the hang was gone; those registers are the likely cause, not proven alone.
+**Hangs at its start.** Two of its first runs hung the phone, and so did one on 1 January,
+105 seconds after a restart: the firmware said it was ready, and the first message to it
+stopped every bus. Two explanations written here before (the power-down, then the general
+interrupt registers) were wrong or not all of it. Android starts and wakes the NPU at its
+highest level and slows it down afterwards; our driver started it at the lowest voltage.
+The good starts came soon after a restart, when other parts hold the shared CX rail up; on
+an idle phone nothing does. Since the driver does as Android, it started on a phone that
+had been idle for 16 minutes and woke four times. One cold start, so likely, not proven.
 
 How: a clock driver for mainline, generated
 from the downstream one (43 of its 44 clocks: the trace clock has no source here), and
